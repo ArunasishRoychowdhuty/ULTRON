@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from .desktop_lock import acquire_json_file_lock
 from .memory_store import append_audit, connect_db, save_memory, utc_now
 from .paths import get_app_root, get_data_root, get_scratch_root, get_skills_root
 
@@ -371,7 +372,6 @@ sys.exit(0 if passed else 2)
 
         # Do not write generated instructions into the active repository skill tree
         # before approval. The dashboard/Hermes sync receives only owner-enabled skills.
-        git_commit = ""
 
         save_memory(
             f"Skill candidate '{skill['name']}' v{skill['version']} passed its benchmark and is awaiting owner activation (accuracy=100%, score={score}).",
@@ -390,7 +390,6 @@ sys.exit(0 if passed else 2)
             promoted=False,
             rolled_back=False,
             pending_activation=True,
-            git_commit=git_commit,
             cases_passed=passed_count,
             cases_total=len(cases),
             reason="Sandbox and benchmark passed; saved disabled and awaiting explicit owner activation.",
@@ -487,17 +486,18 @@ sys.exit(0 if passed else 2)
 
     def _save_skill_to_registry(self, skill: dict[str, Any]) -> None:
         self.skills_json.parent.mkdir(parents=True, exist_ok=True)
-        data = {"items": []}
-        if self.skills_json.exists():
-            try:
-                data = json.loads(self.skills_json.read_text(encoding="utf-8"))
-            except Exception:
-                data = {"items": []}
-        items = [x for x in data.get("items", []) if x.get("id") != skill["id"]]
-        items.insert(0, skill)
-        tmp = self.skills_json.with_suffix(f".{uuid.uuid4()}.tmp")
-        tmp.write_text(json.dumps({"items": items}, indent=2), encoding="utf-8")
-        tmp.replace(self.skills_json)
+        with acquire_json_file_lock("skills.json", owner="skill_factory"):
+            data = {"items": []}
+            if self.skills_json.exists():
+                try:
+                    data = json.loads(self.skills_json.read_text(encoding="utf-8"))
+                except Exception:
+                    data = {"items": []}
+            items = [x for x in data.get("items", []) if x.get("id") != skill["id"]]
+            items.insert(0, skill)
+            tmp = self.skills_json.with_suffix(f".{uuid.uuid4()}.tmp")
+            tmp.write_text(json.dumps({"items": items}, indent=2), encoding="utf-8")
+            tmp.replace(self.skills_json)
 
         with connect_db() as conn:
             conn.execute(
@@ -525,22 +525,3 @@ sys.exit(0 if passed else 2)
                     skill.get("updatedAt", utc_now()),
                 ),
             )
-
-    def _git_snapshot_skills(self, message: str) -> str:
-        git_exe = shutil.which("git")
-        if not git_exe:
-            return ""
-        skills_git = self.skills_root
-        try:
-            if not (skills_git / ".git").exists():
-                subprocess.run([git_exe, "init"], cwd=str(skills_git), capture_output=True, check=True)
-                subprocess.run([git_exe, "config", "user.name", "ULTRON Skill Factory"], cwd=str(skills_git), capture_output=True, check=True)
-                subprocess.run([git_exe, "config", "user.email", "ultron@local.invalid"], cwd=str(skills_git), capture_output=True, check=True)
-            subprocess.run([git_exe, "add", "."], cwd=str(skills_git), capture_output=True, check=True)
-            commit = subprocess.run([git_exe, "commit", "-m", message], cwd=str(skills_git), capture_output=True, text=True)
-            if commit.returncode == 0:
-                rev = subprocess.run([git_exe, "rev-parse", "--short", "HEAD"], cwd=str(skills_git), capture_output=True, text=True)
-                return rev.stdout.strip()
-        except Exception:
-            return ""
-        return ""

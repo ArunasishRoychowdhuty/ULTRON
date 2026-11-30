@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
 import { readJson, updateJson, APP_ROOT, DATA_ROOT, WORKSPACE_ROOT, logEvent } from "../memory/store.mjs";
 import { addMemoryRecord, searchMemoryFTS, appendAuditEntry } from "../memory/memory-db.mjs";
+import { getSystemGraphStatus, searchSystemGraph, refreshSystemGraphIfChanged } from "../knowledge/system-graph.mjs";
 import { syncWithHermes, syncHermesMemory } from "../memory/hermes-sync.mjs";
 import { getEngineeringStatus, runEngineeringInspect, runEngineeringPropose } from "../../engines/code-engine/bridge.mjs";
 import { runNativeWindowsPerceive, runWindowsDesktopCommand, runAntigravityCli, AGY_PYTHON_EXE } from "./native-and-agy.mjs";
@@ -24,8 +25,20 @@ import {
 } from "./browser-automation.mjs";
 import { localLlmStatus, get8GBRamProfile } from "../../engines/local-llm/index.mjs";
 import { analyzeDesktopWithMirage, getMirageStatus } from "../desktop/mirage-client.mjs";
+import { getDesktopCompanionStatus, refreshDesktopCompanion } from "../desktop/companion.mjs";
+import { getPrivilegedBrokerStatus } from "../system/privileged-broker.mjs";
+import { executePrivilegedOperation } from "../system/privileged-operations.mjs";
+import { getAdaptiveRecoveryStats } from "../orchestrator/adaptive-recovery.mjs";
+import { compileSkillMacro, listSkillMacros, runCompiledMacro } from "../skills/macro-compiler.mjs";
 
 export const toolDefinitions = [
+  { type:"function", function:{ name:"system_graph_status", description:"Inspect the persistent ULTRON System Brain Graph, indexing freshness, subsystem counts and architecture artifact paths.", parameters:{type:"object",properties:{},additionalProperties:false} } },
+  { type:"function", function:{ name:"system_graph_search", description:"Search linked ULTRON subsystem notes and retrieve relevant source files, entry points, capabilities and dependencies for a task. Notes are structural hints; verify live state before acting.", parameters:{type:"object",properties:{query:{type:"string",minLength:2,maxLength:500},limit:{type:"integer",minimum:1,maximum:12}},required:["query"],additionalProperties:false} } },
+  { type:"function", function:{ name:"system_graph_rebuild", description:"Refresh ULTRON's persistent source architecture graph and linked subsystem notes. Scans only allowlisted source/document files and excludes secrets, runtime state and large binaries.", parameters:{type:"object",properties:{},additionalProperties:false} } },
+  { type:"function", function:{ name:"desktop_companion_status", description:"Inspect whether ULTRON's user-session Desktop Companion is running, which native bridge is available, and when its last safe telemetry heartbeat succeeded.", parameters:{type:"object",properties:{},additionalProperties:false} } },
+  { type:"function", function:{ name:"desktop_companion_refresh", description:"Refresh read-only Desktop Companion telemetry for the current interactive Windows session. This does not capture screenshots or perform input actions.", parameters:{type:"object",properties:{},additionalProperties:false} } },
+  { type:"function", function:{ name:"privileged_broker_status", description:"Check whether the separate ACL-protected ULTRON Privileged OS Broker service is installed, connected and reporting its allowlisted capabilities. Read-only.", parameters:{type:"object",properties:{},additionalProperties:false} } },
+  { type:"function", function:{ name:"privileged_service_query", description:"Query the live state of an allowlisted Windows service through the LocalSystem Broker. Read-only; services are restricted to Spooler, BITS, W32Time, Dnscache, EventLog, MpsSvc and WinDefend.", parameters:{type:"object",properties:{service:{type:"string",enum:["Spooler","BITS","W32Time","Dnscache","EventLog","MpsSvc","WinDefend"]}},required:["service"],additionalProperties:false} } },
   { type:"function", function:{ name:"search_memory", description:"Search the user's 5-tier ULTRON memory (personal, episodic, semantic, procedural, failure) via FTS5 full-text index.", parameters:{type:"object",properties:{query:{type:"string"},tier:{type:"string",enum:["personal","episodic","semantic","procedural","failure"]}},required:["query"],additionalProperties:false} } },
   { type:"function", function:{ name:"save_memory", description:"Save a concise useful fact, pattern, or failure lesson to ULTRON's 5-tier memory (synced with SQLite FTS5 & Hermes).", parameters:{type:"object",properties:{text:{type:"string"},category:{type:"string",enum:["personal","project","preference","procedure","episodic","semantic","procedural","failure"]},rootCause:{type:"string"},verifiedFix:{type:"string"}},required:["text","category"],additionalProperties:false} } },
   { type:"function", function:{ name:"propose_skill", description:"Propose a reusable skill based on a successful repeatable workflow. The skill is created disabled and must be enabled by the owner.", parameters:{type:"object",properties:{name:{type:"string"},description:{type:"string"},instructions:{type:"string"},category:{type:"string",enum:["coding","research","system","custom"]}},required:["name","description","instructions","category"],additionalProperties:false} } },
@@ -34,7 +47,9 @@ export const toolDefinitions = [
   { type:"function", function:{ name:"propose_file_change", description:"Stage a proposed code/file change for owner review. It does not modify the project until the owner approves it in the ULTRON dashboard.", parameters:{type:"object",properties:{workspace:{type:"string"},file:{type:"string"},content:{type:"string"},reason:{type:"string"}},required:["workspace","file","content","reason"],additionalProperties:false} } },
   { type:"function", function:{ name:"engineering_status", description:"Check whether the local Prime Agent code engine CLI is installed and report its version.", parameters:{type:"object",properties:{},additionalProperties:false} } },
   { type:"function", function:{ name:"engineering_inspect", description:"Run Prime Agent code engine read-only inspection on a disposable copy of an approved workspace.", parameters:{type:"object",properties:{workspace:{type:"string"},objective:{type:"string"},maxRuntimeSeconds:{type:"integer"}},required:["workspace","objective"],additionalProperties:false} } },
-  { type:"function", function:{ name:"engineering_propose_changes", description:"Run Prime Agent code engine on a disposable sandbox copy of a workspace and automatically stage all changed files into ULTRON Control Center's Pending Approvals queue.", parameters:{type:"object",properties:{workspace:{type:"string"},objective:{type:"string"},reason:{type:"string"},maxRuntimeSeconds:{type:"integer"}},required:["workspace","objective"],additionalProperties:false} } },
+  { type:"function", function:{ name:"engineering_propose_changes", description:"Run Prime Agent code engine on a disposable sandbox copy of a workspace and automatically stage all changed files into ULTRON Control Center Pending Approvals queue.", parameters:{type:"object",properties:{workspace:{type:"string"},objective:{type:"string"},reason:{type:"string"},maxRuntimeSeconds:{type:"integer"}},required:["workspace","objective"],additionalProperties:false} } },
+  { type:"function", function:{ name:"self_improvement_propose", description:"Let ULTRON propose changes to its own source code. Prime Agent edits only a disposable copy of core/, apps/control-center/, engines/ and tests/, verifies changes, prepares a sanitized Notepad review packet, and stages diffs in Pending Approvals. Original files are not changed until the owner approves. externalReview opens ChatGPT for owner handoff; no silent upload.", parameters:{type:"object",properties:{objective:{type:"string",minLength:8,maxLength:2000},reason:{type:"string",maxLength:1000},externalReview:{type:"boolean"}},required:["objective"],additionalProperties:false} } },
+  { type:"function", function:{ name:"adaptive_recovery_stats", description:"Read ULTRON's persistent per-method recovery success rates, attempt counts and recent failures.", parameters:{type:"object",properties:{category:{type:"string"}},additionalProperties:false} } },
   { type:"function", function:{ name:"sync_hermes", description:"Synchronize ULTRON memory and skills bidirectionally with the local Hermes runtime.", parameters:{type:"object",properties:{},additionalProperties:false} } },
   { type:"function", function:{ name:"windows_metrics", description:"Read Windows desktop metrics and the current foreground window through ULTRON's native C++20 agent.", parameters:{type:"object",properties:{},additionalProperties:false} } },
   { type:"function", function:{ name:"windows_power_status", description:"Read AC, battery, charging and battery-saver telemetry through the native Windows agent.", parameters:{type:"object",properties:{},additionalProperties:false} } },
@@ -43,7 +58,7 @@ export const toolDefinitions = [
   { type:"function", function:{ name:"windows_uia_read_text", description:"Read visible non-password text or control value from a window via UI Automation TextPattern/ValuePattern.", parameters:{type:"object",properties:{hwnd:{type:"integer"},target:{type:"string"},maxChars:{type:"integer",minimum:1,maximum:20000}},additionalProperties:false} } },
   { type:"function", function:{ name:"windows_uia_action", description:"Interact semantically with a visible window UI element via UIA patterns (invoke, toggle, select, expand, collapse, set_text) without needing mouse clicks.", parameters:{type:"object",properties:{targetHwnd:{type:"integer"},target:{type:"string"},action:{type:"string",enum:["auto","invoke","toggle","select","expand","collapse","set_text"]},value:{type:"string",maxLength:2000},purpose:{type:"string",minLength:8,maxLength:300},dryRun:{type:"boolean"}},required:["targetHwnd","target","action","purpose"],additionalProperties:false} } },
   { type:"function", function:{ name:"windows_screen_capture", description:"Capture the current desktop or a specific window (when hwnd is set) to a local BMP under ULTRON's private data directory and verify rendered pixel content.", parameters:{type:"object",properties:{hwnd:{type:"integer"}},additionalProperties:false} } },
-  { type:"function", function:{ name:"mirage_analyze_desktop", description:"Analyze a local desktop screenshot with the optional Cactus Mirage vision model. Returns visual observations only; never performs UI actions or grants permission.", parameters:{type:"object",properties:{sections:{type:"string",enum:["objects,text","objects","text"]},timeoutMs:{type:"integer",minimum:5000,maximum:90000}},additionalProperties:false} } },
+  { type:"function", function:{ name:"mirage_analyze_desktop", description:"Analyze a local desktop screenshot or foreground window with the optional Cactus Mirage vision model. Returns visual observations only; never performs UI actions or grants permission.", parameters:{type:"object",properties:{sections:{type:"string",enum:["objects,text","objects","text"]},hwnd:{type:"integer"},timeoutMs:{type:"integer",minimum:5000,maximum:90000}},additionalProperties:false} } },
   { type:"function", function:{ name:"windows_focus", description:"Focus a visible window by HWND or title. This is a normal user-session action and is blocked by ULTRON's emergency kill-switch.", parameters:{type:"object",properties:{hwnd:{type:"integer"},title:{type:"string"}},additionalProperties:false} } },
   { type:"function", function:{ name:"windows_manage_window", description:"Minimize, maximize, restore or move/resize a visible user window by HWND. Closing windows is intentionally not exposed for unattended execution.", parameters:{type:"object",properties:{hwnd:{type:"integer"},action:{type:"string",enum:["minimize","maximize","restore","move_resize"]},x:{type:"integer"},y:{type:"integer"},width:{type:"integer"},height:{type:"integer"},purpose:{type:"string",minLength:8,maxLength:300}},required:["hwnd","action","purpose"],additionalProperties:false} } },
   { type:"function", function:{ name:"windows_type_text", description:"Type ordinary non-sensitive text into a verified foreground application window. First call windows_list and use its HWND; shell/terminal, registry editor, Task Manager and installer targets are blocked. Never use this for passwords, payments, messages, external submissions, or privileged commands.", parameters:{type:"object",properties:{targetHwnd:{type:"integer"},text:{type:"string",maxLength:1200},purpose:{type:"string",minLength:8,maxLength:300}},required:["targetHwnd","text","purpose"],additionalProperties:false} } },
@@ -69,7 +84,10 @@ export const toolDefinitions = [
   { type:"function", function:{ name:"browser_eval", description:"Evaluate a JavaScript expression in the active browser page context.", parameters:{type:"object",properties:{expression:{type:"string"}},required:["expression"],additionalProperties:false} } },
   { type:"function", function:{ name:"browser_close", description:"Close the active headless browser session and clean up temporary browser state.", parameters:{type:"object",properties:{},additionalProperties:false} } },
   { type:"function", function:{ name:"local_llm_status", description:"Inspect local OpenAI-compatible LLM servers (Ollama, llama.cpp), installed GGUF models, and 8 GB RAM profile.", parameters:{type:"object",properties:{},additionalProperties:false} } },
-  { type:"function", function:{ name:"mujoco_render", description:"Check MuJoCo headless renderer readiness or render RGB/depth/segmentation frames via engines/mujoco-engine/renderer.py.", parameters:{type:"object",properties:{mode:{type:"string",enum:["status","render"]},width:{type:"integer",minimum:64,maximum:1920},height:{type:"integer",minimum:64,maximum:1080},camera:{type:"string"},outputPath:{type:"string"}},additionalProperties:false} } }
+  { type:"function", function:{ name:"mujoco_render", description:"Check MuJoCo headless renderer readiness or render RGB/depth/segmentation frames via engines/mujoco-engine/renderer.py.", parameters:{type:"object",properties:{mode:{type:"string",enum:["status","render"]},width:{type:"integer",minimum:64,maximum:1920},height:{type:"integer",minimum:64,maximum:1080},camera:{type:"string"},outputPath:{type:"string"}},additionalProperties:false} } },
+  { type:"function", function:{ name:"list_skill_macros", description:"List compiled deterministic zero-LLM skill macros and their latency stats.", parameters:{type:"object",properties:{},additionalProperties:false} } },
+  { type:"function", function:{ name:"compile_skill_macro", description:"Compile a verified repeatable sequence of safe desktop/system tools into a zero-LLM deterministic macro.", parameters:{type:"object",properties:{name:{type:"string"},description:{type:"string"},triggers:{type:"array",items:{type:"string"}},steps:{type:"array",items:{type:"object"}}},required:["name","steps"],additionalProperties:false} } },
+  { type:"function", function:{ name:"run_skill_macro", description:"Execute a compiled deterministic skill macro with zero LLM inference calls.", parameters:{type:"object",properties:{macro:{type:"string"},dryRun:{type:"boolean"}},required:["macro"],additionalProperties:false} } }
 ];
 
 function resolveProject(workspace,file="") {
@@ -97,6 +115,28 @@ export async function assertSafeProjectPath(workspace,file) {
   const resolved=resolveProject(workspace,file);
   await assertNoSymlinkPath(resolved.root,resolved.target);
   return resolved;
+}
+
+const SELF_EDITABLE_ROOTS = Object.freeze(["core", "apps/control-center", "engines", "tests"]);
+const SELF_EDITABLE_EXTENSIONS = new Set([".md", ".txt", ".json", ".js", ".mjs", ".ts", ".tsx", ".css", ".html", ".py", ".yaml", ".yml", ".ps1", ".sql"]);
+
+export async function assertSafeSelfEditPath(file) {
+  const rel = String(file || "").replace(/\\/g, "/").trim();
+  if (!rel || rel.startsWith("/") || /^[A-Za-z]:/.test(rel) || rel.split("/").some(part => !part || part === "." || part === "..")) {
+    throw new Error("Self-edit path must be a clean relative source path.");
+  }
+  if (!SELF_EDITABLE_ROOTS.some(root => rel === root || rel.startsWith(root + "/"))) {
+    throw new Error("Self-edit is restricted to core/, apps/control-center/, engines/ and tests/.");
+  }
+  if (!SELF_EDITABLE_EXTENSIONS.has(path.extname(rel).toLowerCase())) {
+    throw new Error("This self-source file type is not enabled for staged edits.");
+  }
+  if (/(^|\/)(?:\.env[^/]*|secrets?|credentials?)(?:\/|$)/i.test(rel)) {
+    throw new Error("Self-edit cannot access secrets or credentials.");
+  }
+  const target = path.resolve(APP_ROOT, rel);
+  await assertNoSymlinkPath(APP_ROOT, target);
+  return { root: APP_ROOT, target };
 }
 function launch(exe,args=[]) {
   return new Promise((resolve,reject)=>{
@@ -228,6 +268,18 @@ else:
     raise ValueError(f"Unsupported mode: {mode}")
 `;
 export async function executeTool(name,args={}) {
+  if(name==="desktop_companion_status") return getDesktopCompanionStatus();
+  if(name==="desktop_companion_refresh") return refreshDesktopCompanion();
+  if(name==="privileged_broker_status") return getPrivilegedBrokerStatus();
+  if(name==="privileged_service_query") return executePrivilegedOperation({action:"query_service",service:args.service});
+  if(name==="system_graph_status") return getSystemGraphStatus();
+  if(name==="system_graph_search") return searchSystemGraph(String(args.query||""), { limit: args.limit || 5 });
+  if(name==="system_graph_rebuild") {
+    const result = await refreshSystemGraphIfChanged({ force: true });
+    const graph = result.graph;
+    appendAuditEntry({trustTier:"L1",action:"system_graph_rebuild",actor:"ultron",detail:{fileCount:graph.stats.fileCount,groupCount:graph.stats.groupCount,dependencyCount:graph.stats.dependencyCount}});
+    return {ok:true,refreshed:true,generatedAt:graph.generatedAt,stats:graph.stats,storage:result.graph ? (await getSystemGraphStatus()).storage : ""};
+  }
   if(name==="search_memory"){
     const { items } = searchMemoryFTS(String(args.query||""), { tier: args.tier || null, limit: 12 });
     return items;
@@ -287,6 +339,15 @@ export async function executeTool(name,args={}) {
   if(name==="engineering_propose_changes"){
     return runEngineeringPropose(args);
   }
+  if(name==="self_improvement_propose"){
+    const objective=String(args.objective||"").trim();
+    if(objective.length<8)throw new Error("A specific self-improvement objective is required.");
+    appendAuditEntry({trustTier:"L2",action:"self_improvement_started",actor:"ultron",detail:{objectiveLength:objective.length,externalReview:Boolean(args.externalReview)}});
+    return runEngineeringPropose({workspace:"ultron-self",objective,reason:args.reason||objective,externalReview:Boolean(args.externalReview)});
+  }
+  if(name==="adaptive_recovery_stats"){
+    return getAdaptiveRecoveryStats({category:args.category||null});
+  }
   if(name==="sync_hermes"){
     return syncWithHermes();
   }
@@ -304,7 +365,7 @@ export async function executeTool(name,args={}) {
   if(name==="mirage_analyze_desktop") {
     const status = getMirageStatus();
     if (!status.pythonExists || !status.workerExists) return {ok:false,error:"mirage_adapter_unavailable",status};
-    const result = await analyzeDesktopWithMirage({sections:args.sections||"objects,text",timeoutMs:args.timeoutMs||45000});
+    const result = await analyzeDesktopWithMirage({sections:args.sections||"objects,text",hwnd:args.hwnd||0,timeoutMs:args.timeoutMs||45000});
     appendAuditEntry({trustTier:"L1",action:"mirage_analyze_desktop",actor:"ultron",detail:{ok:Boolean(result.ok),stage:result.stage||"inference",latencyMs:result.latency_ms||null}});
     return result;
   }
@@ -344,10 +405,12 @@ export async function executeTool(name,args={}) {
   }
   if(name==="get_pc_status")return {platform:os.platform(),release:os.release(),hostname:os.hostname(),cpu:os.cpus()[0]?.model||"unknown",cores:os.cpus().length,totalMemoryGB:+(os.totalmem()/1024**3).toFixed(1),freeMemoryGB:+(os.freemem()/1024**3).toFixed(1),uptimeHours:+(os.uptime()/3600).toFixed(1)};
   if(name==="launch_app"){
+    assertKillSwitchInactive("application launch");
     const apps={notepad:"notepad.exe",calculator:"calc.exe",explorer:"explorer.exe",edge:"msedge.exe",chrome:"chrome.exe",vscode:"code.exe"},exe=apps[args.app];
     if(!exe)throw new Error("Application is not allowlisted.");await launch(exe);await logEvent("computer","ULTRON launched an application",{app:args.app});return {launched:args.app};
   }
   if(name==="open_url"){
+    assertKillSwitchInactive("browser");
     const u=new URL(String(args.url));if(!["http:","https:"].includes(u.protocol))throw new Error("Only HTTP/HTTPS URLs are allowed.");
     await launch("rundll32.exe",["url.dll,FileProtocolHandler",u.toString()]);await logEvent("computer","ULTRON opened a webpage",{host:u.host});return {opened:u.toString()};
   }
@@ -420,6 +483,16 @@ export async function executeTool(name,args={}) {
     const parsed=JSON.parse(res.stdout);
     appendAuditEntry({trustTier:"L1",action:"mujoco_render",actor:"ultron",detail:{width,height,camera,outputPath:parsed.outputPath}});
     return parsed;
+  }
+  if(name==="list_skill_macros"){
+    return {ok:true,macros:await listSkillMacros()};
+  }
+  if(name==="compile_skill_macro"){
+    const macro=await compileSkillMacro({name:args.name,description:args.description||"",triggers:args.triggers||[],steps:args.steps,source:"agent"});
+    return {ok:true,macro};
+  }
+  if(name==="run_skill_macro"){
+    return runCompiledMacro(args.macro,{dryRun:Boolean(args.dryRun),executor:(t,a)=>executeTool(t,a)});
   }
   throw new Error("Unknown tool: "+name);
 }

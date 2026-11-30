@@ -475,32 +475,73 @@ export function getMemoryStats() {
 
 export function appendAuditEntry({ trustTier = "L0", action, actor = "ultron", detail = {} }) {
   const db = getMemoryDb();
-  const last = db.prepare("SELECT entry_hash FROM audit_trail ORDER BY seq DESC LIMIT 1").get();
-  const prevHash = last?.entry_hash || "GENESIS";
   const id = randomUUID();
   const createdAt = new Date().toISOString();
   const detailJson = JSON.stringify(detail || {});
-  const payload = `${prevHash}|${id}|${trustTier}|${action}|${actor}|${detailJson}|${createdAt}`;
-  const entryHash = createHash("sha256").update(payload).digest("hex");
-  db.prepare(`
-    INSERT INTO audit_trail (id, trust_tier, action, actor, detail_json, prev_hash, entry_hash, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(id, trustTier, action, actor, detailJson, prevHash, entryHash, createdAt);
-  return { id, trustTier, action, actor, prevHash, entryHash, createdAt };
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const last = db.prepare("SELECT entry_hash FROM audit_trail ORDER BY seq DESC LIMIT 1").get();
+    const prevHash = last?.entry_hash || "GENESIS";
+    const payload = `${prevHash}|${id}|${trustTier}|${action}|${actor}|${detailJson}|${createdAt}`;
+    const entryHash = createHash("sha256").update(payload).digest("hex");
+    db.prepare(`
+      INSERT INTO audit_trail (id, trust_tier, action, actor, detail_json, prev_hash, entry_hash, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, trustTier, action, actor, detailJson, prevHash, entryHash, createdAt);
+    db.exec("COMMIT");
+    return { id, trustTier, action, actor, prevHash, entryHash, createdAt };
+  } catch (err) {
+    try { db.exec("ROLLBACK"); } catch {}
+    throw err;
+  }
 }
 
-export function verifyAuditChain(limit = 500) {
+export function verifyAuditChain(limit = 0) {
   const db = getMemoryDb();
-  const rows = db.prepare("SELECT * FROM audit_trail ORDER BY seq ASC LIMIT ?").all(limit);
+  const maxRows = Number(limit) > 0 ? Number(limit) : Infinity;
+  const stmt = db.prepare("SELECT * FROM audit_trail WHERE seq > ? ORDER BY seq ASC LIMIT ?");
+  let lastSeq = 0;
+  let checked = 0;
   let expectedPrev = "GENESIS";
-  for (const row of rows) {
-    if (row.prev_hash !== expectedPrev) return { valid: false, brokenAtSeq: row.seq, reason: "prev_hash mismatch" };
-    const payload = `${row.prev_hash}|${row.id}|${row.trust_tier}|${row.action}|${row.actor}|${row.detail_json}|${row.created_at}`;
-    const recomputed = createHash("sha256").update(payload).digest("hex");
-    if (recomputed !== row.entry_hash) return { valid: false, brokenAtSeq: row.seq, reason: "entry_hash mismatch" };
-    expectedPrev = row.entry_hash;
+  while (checked < maxRows) {
+    const batchSize = Math.min(1000, maxRows - checked);
+    const rows = stmt.all(lastSeq, batchSize);
+    if (!rows.length) break;
+    for (const row of rows) {
+      if (row.prev_hash !== expectedPrev) return { valid: false, brokenAtSeq: row.seq, reason: "prev_hash mismatch" };
+      const payload = `${row.prev_hash}|${row.id}|${row.trust_tier}|${row.action}|${row.actor}|${row.detail_json}|${row.created_at}`;
+      const recomputed = createHash("sha256").update(payload).digest("hex");
+      if (recomputed !== row.entry_hash) return { valid: false, brokenAtSeq: row.seq, reason: "entry_hash mismatch" };
+      expectedPrev = row.entry_hash;
+      lastSeq = row.seq;
+      checked++;
+    }
+    if (rows.length < batchSize) break;
   }
-  return { valid: true, count: rows.length, headHash: expectedPrev };
+  const remaining = maxRows < Infinity && Boolean(db.prepare("SELECT 1 FROM audit_trail WHERE seq > ? LIMIT 1").get(lastSeq));
+  return { valid: true, count: checked, headHash: expectedPrev, truncated: remaining };
+}
+
+export function listAuditEntries({ limit = 100, actionPrefix = "" } = {}) {
+  const db = getMemoryDb();
+  const max = Math.max(1, Math.min(Number(limit) || 100, 500));
+  const prefix = String(actionPrefix || "");
+  const rows = db.prepare(`
+    SELECT seq, id, trust_tier, action, actor, detail_json, prev_hash, entry_hash, created_at
+    FROM audit_trail
+    WHERE (? = '' OR substr(action, 1, length(?)) = ?)
+    ORDER BY seq DESC
+    LIMIT ?
+  `).all(prefix, prefix, prefix, max);
+  return rows.map(row => {
+    let detail = {};
+    try { detail = JSON.parse(row.detail_json || "{}"); } catch {}
+    return {
+      seq: row.seq, id: row.id, trustTier: row.trust_tier, action: row.action,
+      actor: row.actor, detail, prevHash: row.prev_hash, entryHash: row.entry_hash,
+      createdAt: row.created_at
+    };
+  });
 }
 
 export function recordStrategyOutcome({ errorClass, strategyId, success, latencyMs = 0, lastError = "" }) {

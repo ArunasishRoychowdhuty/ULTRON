@@ -182,7 +182,9 @@ export async function runWindowsDesktopCommand(command, args = {}) {
     }
     const dryRun = Boolean(args.dryRun);
     return await withDesktopInputLock("windows_uia_action", async () => {
-      const target = await verifyVisibleTarget(args.targetHwnd);
+      const target = (action === "click" || action === "center_click")
+        ? (await verifyForegroundTarget(args.targetHwnd)).target
+        : await verifyVisibleTarget(args.targetHwnd);
       const res = await runNativeAgentCommand(
         "uia_action",
         { hwnd: Number(args.targetHwnd), target: label, action, value, dryRun },

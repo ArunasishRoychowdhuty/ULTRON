@@ -30,11 +30,15 @@ set(ULTRON_WIN_LIBS
 add_executable(ultron_win_agent src/main.cpp ${ULTRON_WIN_SOURCES})
 target_link_libraries(ultron_win_agent PRIVATE ${ULTRON_WIN_LIBS})
 
+add_executable(ultron_privileged_broker src/privileged_broker.cpp)
+target_link_libraries(ultron_privileged_broker PRIVATE advapi32)
+
 add_executable(ultron_win_test tests/native_test.cpp ${ULTRON_WIN_SOURCES})
 target_link_libraries(ultron_win_test PRIVATE ${ULTRON_WIN_LIBS})
 target_include_directories(ultron_win_test PRIVATE src)
 
 if(MINGW)
   target_link_options(ultron_win_agent PRIVATE -static -static-libgcc -static-libstdc++)
+  target_link_options(ultron_privileged_broker PRIVATE -static -static-libgcc -static-libstdc++)
   target_link_options(ultron_win_test PRIVATE -static -static-libgcc -static-libstdc++)
 endif()

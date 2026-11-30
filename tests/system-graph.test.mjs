@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+import { getSystemGraphStatus, searchSystemGraph, readSystemGraphSvg } from "../core/knowledge/system-graph.mjs";
+import { executeTool, toolDefinitions } from "../core/tools/tools.mjs";
+
+const status = await getSystemGraphStatus();
+assert.equal(status.ok, true);
+assert.ok(status.stats.fileCount >= 1, "graph should index project source files");
+assert.ok(status.stats.groupCount >= 1, "graph should contain subsystem notes");
+assert.ok(status.stats.importCount >= 1, "graph should contain dependency links");
+
+const vision = await searchSystemGraph("Mirage desktop screenshot", { limit: 8 });
+assert.ok(vision.some(x => x.title === "core/desktop"), "vision query should find desktop subsystem");
+assert.ok(vision.some(x => x.title === "engines/vision"), "vision query should find vision engine");
+
+const windows = await searchSystemGraph("Windows UIA native window manager", { limit: 10 });
+assert.ok(windows.some(x => x.title === "core/system" || x.title === "engines/windows-native"), "Windows query should find native/system subsystem");
+
+const svg = await readSystemGraphSvg();
+assert.ok(svg.startsWith("<svg "), "architecture graph should render as SVG");
+assert.ok(svg.includes("ULTRON BRAIN"), "SVG should identify the ULTRON brain");
+
+for (const name of ["system_graph_status", "system_graph_search", "system_graph_rebuild"]) {
+  assert.ok(toolDefinitions.some(x => x.function?.name === name), name + " should be registered");
+}
+const toolSearch = await executeTool("system_graph_search", { query: "Control Center API", limit: 5 });
+assert.ok(Array.isArray(toolSearch), "agent tool should return search results");
+
+console.log("ULTRON system graph tests passed:", JSON.stringify(status.stats));

@@ -216,3 +216,54 @@ Do not report ULTRON as fully complete until these blockers have evidence-backed
 - `scripts/preflight.ps1`: Git detection includes WinGet package paths.
 - `.gitignore`: added `*.egg-info/`.
 - `scripts/backup-ultron.ps1`: excludes `node_modules` from ZIP.
+
+
+## Privileged operations — 2026-11-30 implementation status
+- Added `core/system/privileged-operations.mjs`: allowlisted privileged operation coordinator; owner confirmation gate; operation ID; SQLite hash-chain request/success/failure entries; result + postcondition verification; bounded failure-memory record.
+- Native Broker `restart_spooler` now reports initial/final service states and attempts restore-to-original-RUNNING-state recovery only when a restart fails after the service was initially running. No blind retry or arbitrary command fallback.
+- `core/knowledge/system-graph.mjs` now persists `system-graph-runtime.json` operational overlay with Broker, audit, recovery, graph-sync and Companion runtime components, dependency edges and recent operations. `GET /api/bridges/status` refreshes live states; `GET /api/bridges/operations` exposes audit/recovery snapshot.
+- Control Center Desktop Control panel shows hash-chain status, recovery status, graph runtime status and recent privileged operation history.
+- Verification: `node tests/privileged-operations.test.mjs`, `node tests/system-graph.test.mjs`, and `node tests/system-bridge.test.mjs` passed. Native Broker C++ rebuild passed. The system-bridge test observed broker disconnected because the service was intentionally stopped for the secured binary reinstall.
+- Security issue found: previous LocalSystem image was in a user-writable project build folder. Installer now targets `C:\\Program Files\\ULTRON\\PrivilegedBroker\\ultron_privileged_broker.exe`, verifies SHA-256 and applies SYSTEM/Administrators full control + Users read/execute ACL.
+- **Current deployment caveat:** current remote shell is Medium Integrity; elevated installer could not be run. The Broker service is stopped after rebuild pending owner UAC approval. Do not describe the live Broker as connected until elevated installer completes and pipe status is verified.
+
+
+### Final deployment state — 2026-11-30
+- Elevated install completed successfully. Broker executable is now under `C:\\Program Files\\ULTRON\\PrivilegedBroker\\ultron_privileged_broker.exe` (not the project build folder); SHA-256 matches build. Directory and executable owner is BUILTIN\\Administrators; only SYSTEM/Administrators have full control, BUILTIN\\Users have RX.
+- `ULTRONPrivilegedBroker` is Running, Automatic, LocalSystem. Named Pipe returns `clientAuthorized:true`.
+- Control Center on port 8765 restarted with new API/UI. Live bridges API reports Broker connected, Companion running and operational Brain Graph statuses/dependencies. Watchdog was restarted.
+- Recovery policy: restore original RUNNING state after failed Spooler restart when possible; no blind retry. If a pipe disconnects after dispatch and outcome is unknown, status becomes `manual_review_required`; later verified success clears stale warning.
+- Current `/api/bridges/operations` has zero privileged-operation entries because no new action has been run through the new coordinator after deployment; global audit-chain verification is valid. Next owner-approved operation will record request and terminal result.
+
+
+### Final safety follow-up — 2026-11-30
+- Pipe disconnect after dispatch is an unknown operation outcome and now yields `manual_review_required`; no automatic retry. A later verified success clears the recovery status.
+- Regression test expanded to verify restored-after-failure, unknown-outcome/manual-review, next-success reset, hash-chain integrity and dynamically generated Companion dependency edges.
+- `scripts/uninstall-privileged-broker.ps1` now stops/deletes the service, waits for deletion and removes the Program Files install directory plus registry key.
+- Final PowerShell AST checks passed for installer and uninstaller; privileged operation, System Graph, Bridge and System Mission Runtime tests passed individually.
+
+
+### Current Windows/ULTRON integration — 2026-11-30
+- Desktop Commander device ALTRON is online. ULTRON project root: `C:\\Users\\archa\\ULTRON`.
+- `scripts/register-startup.ps1` re-registered `ULTRON-AI` with `start-ultron.ps1 -NoBrowser -WithWatchdog`, project-root WorkingDirectory, Interactive LogonType and RunLevel Limited. Limited is intentional for interactive desktop UI; do not elevate the Control Center itself.
+- Broker source is `engines/windows-native/src/privileged_broker.cpp`; protected installed image is `C:\\Program Files\\ULTRON\\PrivilegedBroker\\ultron_privileged_broker.exe`. It is Running/Automatic/LocalSystem, and source build SHA256 equals installed SHA256 `29FAC963B7AF0FD9EA763FB9D44FB91B1F29A9EBC20869F26D95548FA89A8C2E`.
+- Broker status: supported `status`, `query_service`, `restart_service`, `restart_spooler`; query allowlist Spooler, BITS, W32Time, Dnscache, EventLog, MpsSvc, WinDefend; restart allowlist Spooler, BITS, W32Time. No arbitrary shell/service identifiers, no Defender/Firewall mutation, no registry/UAC/driver/user-management changes.
+- Direct Named Pipe status returns clientAuthorized true. Direct verified query results: BITS STOPPED, WinDefend RUNNING. API `POST /api/bridges/service` for WinDefend query returned a successful postcondition and valid audit chain. Restart request without exact owner confirmation returned HTTP 400.
+- `core/orchestrator/agents.mjs` expands common Bengali/Banglish phrases, exposes a dedicated `windows_agent` DAG node on desktop intents, stores its actual tool transcript and uses actual persisted role executors for mission resume. `POST /api/missions/:id/resume` no longer makes fake “resumed” checkpoints.
+- Control Center UI now provides a service selector/query button and confirmation-gated restart button.
+- Targeted tests passing: `tests/agent-pipeline.test.mjs` and `tests/privileged-operations.test.mjs`. Full `npm test` is/was running; check `logs/full-validation-npm-test.log` for its final exit/status before claiming full-suite pass.
+
+
+### Final verification update — 2026-11-30
+- Full configured `npm test` sequence reached the final system bridge and privileged-operation suites; all test stages logged PASS, including System Mission Runtime and Browser Automation E2E.
+- Live `executeTool('privileged_service_query')` returned WinDefend RUNNING with verification.postcondition=true. Live Control Center HTML/JS includes service query and confirmation-gated restart controls.
+- No real service restart was performed during validation; only read-only service queries were executed. Missing owner confirmation on restart endpoint is verified to return HTTP 400.
+
+
+### Lightweight Optimization & Zero-LLM Macro JIT (2026-11-30 evening)
+- **Zero-Token Deterministic Skill Macro JIT (`core/skills/macro-compiler.mjs`):** compiles repeatable allowlisted tool sequences into `skill-macros.json` and runs them with zero LLM calls (`llmCalls: 0`, ~19 ms in test), exposing `list_skill_macros`, `compile_skill_macro`, and `run_skill_macro`.
+- **No-PowerShell Fast Path & Cache (`core/system/windows-manager.mjs`):** `storage` inspection now probes mounted drives in parallel via Node `fsp.statfs` (`fastPath: "node_statfs"`), and `inspectWindowsSystem` caches slow CIM/WMI categories for 15 s (bypassable via `{ fresh: true }`), leaving `power` and `session_health` always uncached.
+- **Focused Bangla Compact Tool Routing (`core/orchestrator/agents.mjs`):** split `WINDOWS_AGENT_TOOL_NAMES` into focused sub-buckets and added Bengali/English intent aliases for Mirage/eye/camera/mic/macro; reduced tool schema injection on local 2048-ctx prompts from 5,317 full-registry tokens to 3 Mirage tools or 8 hardware inspection tools.
+- **Mirage Capture Guard (`core/desktop/mirage-client.mjs`):** falls back from all-black DXGI (`contentVerified: false`) frames to `PrintWindow` on active `foregroundHwnd`, blocking blank-frame hallucination.
+- **Runtime Hygiene:** shortened `OLLAMA_KEEP_ALIVE` in `scripts/start-ollama.ps1` from `60m` to `2m`; added port listener check before duplicate launch in `scripts/start-ultron.ps1` (`EADDRINUSE` prevention); removed stale `.bak` script; fixed `tests/system-mission-runtime.test.mjs` for non-idempotent fail-fast `reconciliation_required` plus explicit crashed-mission startup reconciliation; added `tests/macro-optimizer.test.mjs`.
+- **Verification:** `npm test` (all 13 suites including `tests/macro-optimizer.test.mjs`), `pytest` (27/27 tests across Antigravity + MuJoCo), and PowerShell AST check (`PS_AST_ERRORS=0`) all passed exit code 0 after final edits.

@@ -2,6 +2,26 @@
 
 All dates use Asia/Kolkata unless noted. Entries record the reason and result, not just the file names.
 
+## 2026-11-30 — Lightweight Optimization, Zero-LLM Macro JIT & Vision/Watchdog Hardening (task-739)
+
+### Zero-Token Skill Macro JIT (`core/skills/macro-compiler.mjs`, `core/tools/tools.mjs`)
+- **Change:** Added deterministic macro compiler/runner allowing safe allowlisted tool sequences (`SAFE_MACRO_TOOLS`) to run with `llmCalls: 0`, plus `list_skill_macros`, `compile_skill_macro`, and `run_skill_macro` tools.
+- **Result:** Verified in `tests/macro-optimizer.test.mjs` (`macroDurationMs: 19`, unsafe L4/L5 steps rejected).
+
+### Focused Compact Tool Router (`core/orchestrator/agents.mjs`)
+- **Change:** Split `WINDOWS_AGENT_TOOL_NAMES` into focused intent buckets inside `selectCompactToolsForPrompt` and added Bengali/English aliases for Mirage vision, peripherals, and macros.
+- **Result:** Slashed local 2048-ctx schema payload from `5,317` tokens to `3` Mirage tools / `8` hardware tools while keeping all Bengali/Banglish tests green.
+
+### Windows System Fast Path & Cache (`core/system/windows-manager.mjs`)
+- **Change:** Replaced default `storage` PowerShell CIM spawn with parallel `fsp.statfs` (`node_statfs`) and added 15 s TTL cache (`fresh: true` bypass) for slow hardware categories (`power` and `session_health` remain uncached).
+
+### Mirage, Ollama, Watchdog & Test Fixes
+- **Mirage (`core/desktop/mirage-client.mjs`):** Automatic `PrintWindow` foreground-HWND fallback when DXGI returns an unverified black frame (`contentVerified: false`).
+- **Ollama (`scripts/start-ollama.ps1`):** Reduced `OLLAMA_KEEP_ALIVE` from `60m` to `2m` to release RAM promptly on 7.33 GB hosts.
+- **Watchdog/Startup (`scripts/start-ultron.ps1`):** Added `Get-NetTCPConnection` port-listener guard before spawning duplicate `server.mjs` (prevents `EADDRINUSE`).
+- **Cleanup & Tests:** Deleted `scripts/install-privileged-broker.ps1.pre-scfix.bak`; updated `tests/system-mission-runtime.test.mjs` for fail-fast `reconciliation_required` + crashed-mission startup reconciliation; added `tests/macro-optimizer.test.mjs`.
+- **Verification:** `npm test` (13/13 Node suites), `pytest` (27/27 Python tests), PowerShell AST (`PS_AST_ERRORS=0`) passed exit code 0.
+
 ## 2026-11-30 — Full-system integration completion (task-389, task-454, task-467, task-471, task-494, task-509)
 
 ### Desktop Input Lock fix (`core/desktop/native-client.mjs`)
@@ -270,3 +290,61 @@ No provider credentials, model choice, Windows privilege level, kill-switch stat
 - Validation: `node --check core/desktop/mirage-client.mjs` passed; `python -m py_compile engines/vision/mirage_worker.py` passed. Cactus package installation and live screenshot inference remain pending because the project virtual environment initially reported `No module named pip`.
 
 - Installed `cactus-compute` 4.3.1 in ULTRON's `.venv`; verified a real Mirage inference on the saved desktop image (4.82 s, structured object result). Registered `mirage_analyze_desktop` as an agent tool. Tool-level test confirms registration but reports capture-stage failure in the remote shell due DXGI access denied (0x80070005) and GDI errors 5/6.
+
+
+## 2026-11-30 — Privileged Operation Audit, Recovery & Brain Graph Overlay
+
+### Change
+- Added `core/system/privileged-operations.mjs` to coordinate the allowlisted `restart_spooler` action. It records request and terminal outcome as separate SQLite hash-chain events, captures Broker result and postcondition verification, assigns an operation ID, and stores bounded failure memory.
+- Extended the native Broker's Print Spooler flow to capture initial/final state and, on failure after an initially running service, attempt to restore RUNNING and verify that recovery. No blind retry or arbitrary recovery command is permitted.
+- Added a separate operational-state overlay to `core/knowledge/system-graph.mjs`, with runtime capability nodes, dependency edges, current component states and a bounded recent-operation history.
+- Added `GET /api/bridges/operations`; expanded `GET /api/bridges/status` to refresh live Broker, Companion, audit, recovery and graph-sync status.
+- Added Control Center fields for audit-chain integrity, recovery state, Brain Graph runtime statuses and recent privileged operations.
+- Added `tests/privileged-operations.test.mjs` and registered it in `npm test`.
+- Updated `docs/ULTRON_PRIVILEGED_DESKTOP_BRIDGES.md` with the audit, recovery, graph overlay and deployment model.
+
+### Verification
+- `node tests/privileged-operations.test.mjs`: PASS (request/success audit, simulated failure audit, simulated restoration, hash-chain integrity and graph dependency/status persistence).
+- `node tests/system-graph.test.mjs`: PASS (112 indexed files, 26 groups, 57 dependency groups/edges, 126 imports, 50 capabilities).
+- `node tests/system-bridge.test.mjs`: PASS for structural integration; live Broker state was disconnected during the secure rebuild window.
+- PowerShell installer parser: PASS.
+- Native Broker C++ rebuild: PASS after stopping the running service so the linker could replace the executable.
+
+### Deployment/security status
+- Identified that the previous LocalSystem image was under the user-writable project build folder. Updated installer to copy the image into Program Files, verify SHA-256, and apply an ACL granting SYSTEM/Administrators full control and BUILTIN\\Users read/execute only.
+- **Pending owner UAC approval:** the current Remote Desktop Commander shell is Medium Integrity; the updated installer cannot be run from it. The old service was stopped for the native rebuild and has not yet been reinstalled from the protected Program Files path. Do not report the live Broker as running until the owner runs the installer elevated and a pipe/status check passes.
+
+
+### Final deployment amendment — 2026-11-30
+- Corrected the installer after the first elevated attempt exposed an `icacls` syntax error: `/setowner` must be invoked separately from `/grant` and `/inheritance`. The installer now removes any explicit client-user grant, validates directory and executable ACLs/owner, verifies SHA-256, then updates and starts the service.
+- Successfully installed the Broker image at `C:\\Program Files\\ULTRON\\PrivilegedBroker\\ultron_privileged_broker.exe`. Verified hash matches the build output; owner is BUILTIN\\Administrators; directory and executable ACLs grant SYSTEM/Administrators full control and BUILTIN\\Users read/execute only.
+- Windows service verified `Running`, `Auto`, `LocalSystem`; Named Pipe status reports `clientAuthorized:true`.
+- Restarted Control Center and watchdog. Live `GET /api/bridges/status` now reports Broker connected, companion running, graph operational nodes for Broker/Audit/Recovery/Graph Sync/Companion, and dependency edges. Audit hash-chain validity is true.
+- Recovery hardening: a lost pipe response after dispatch is treated as an unknown outcome and marks `manual_review_required`; a later verified success clears stale recovery state. The UI shows manual-review warnings.
+- Test verification after these changes: privileged-operation regression (8 audit records across success/failure/unknown/recovery-clear; valid hash chain), System Brain Graph test, System Bridge integration test, and syntax checks passed. The test run confirmed the Bridge reports Broker connected after deployment.
+- Current privileged-operation history has no new action entries yet because no further mutating action has been issued through the new coordinator after deployment. The global audit chain remains valid.
+
+
+### Recovery and maintenance hardening amendment — 2026-11-30
+- Recovery coordinator now treats a lost Broker pipe response after dispatch as an unknown outcome and marks `manual_review_required`; it never blindly retries. A subsequent verified success clears the stale recovery warning and updates the Brain Graph.
+- Expanded regression test now covers success, a failed restart with successful restoration, an unknown outcome requiring manual review, and a later verified success clearing that warning. It verifies the SHA-256 audit chain and runtime dependency edges.
+- Updated the uninstall script to stop/delete the service, wait for Service Control Manager deletion, then remove the protected Program Files binary and registry SID key.
+- Rechecked PowerShell AST parsing for install and uninstall scripts; both passed.
+- Latest verification: privileged operation, System Brain Graph, System Bridge and System Mission Runtime suites passed individually. Live Control Center health, Broker pipe identity/SID, audit integrity, component statuses and UI feature markers were verified after the final server restart.
+
+
+### Windows orchestration and typed Broker update — 2026-11-30
+- Local tool routing now expands Bengali/Banglish desktop, app launch, audio, browser, file, memory, mission and service vocabulary. Regression coverage includes “নোটপ্যাড খোলো”, “পিসির সাউন্ড কমাও”, “pc er sound komao”, and “সার্ভিসের অবস্থা দেখাও”.
+- Added a dedicated `windows_agent` DAG node to detected Windows/desktop tasks. It is wired into the persistent mission pipeline between research and execute, captures tool evidence in checkpoints, and is included in review/verification/synthesis.
+- Replaced placeholder mission resume with `resumePersistedMission`: standard persisted multi-agent tasks re-enter the original run pipeline using saved checkpoints; supported custom DAG roles execute with their role-specific tool allowlists. Unsupported roles and non-idempotent interrupted steps are not blindly replayed.
+- Broker now supports allowlisted read-only service queries for Spooler, BITS, W32Time, Dnscache, EventLog, MpsSvc and WinDefend; owner-confirmed restart is limited to Spooler, BITS and W32Time. Added API `POST /api/bridges/service` and Control Center service selector/actions. Arbitrary service names, shell, registry writes, Defender/Firewall mutations, UAC bypass and unrestricted file writes remain unavailable.
+- Rebuilt and reinstalled protected LocalSystem Broker. Service is Running/Automatic/LocalSystem, build and Program Files SHA-256 hashes match, and live pipe reports status/query/restart typed actions. Direct pipe queries returned BITS STOPPED and WinDefend RUNNING with verified postconditions.
+- Control Center restarted. Live API health passed; Broker connected and SID-authorized, Desktop Companion running, Brain Graph reports five operational components; service query through the API generated verified audit records and the hash chain remained valid. Restart without owner confirmation was rejected with HTTP 400.
+- Startup task `ULTRON-AI` re-registered with interactive/limited user token, valid `-NoBrowser -WithWatchdog` arguments and project-root WorkingDirectory. This intentionally remains non-elevated; the Broker service holds the separate privilege boundary.
+- Targeted test results: Bengali/Banglish + Windows Agent + persisted resume pipeline passed; privileged operation tests passed with query/restart allowlist, explicit confirmation, manual-review and audit-chain assertions. Full `npm test` is still running at the time of this note; its final result is not yet recorded.
+
+
+### Final validation — 2026-11-30
+- Full `npm test` log completed through every configured stage: self-test, memory, DPAPI, approval, Bengali/Banglish + Windows Agent + mission resume, native client, local LLM, browser automation, system mission runtime, system graph, system bridge and privileged operations. Every stage emitted its PASS result.
+- Final live UI/API check: service selector/query/restart elements are served; `executeTool('privileged_service_query')` returned WinDefend RUNNING with verified postcondition; audit chain remained valid.
+- Final runtime state: Control Center health OK; Companion running; Broker Running/Automatic/LocalSystem; client SID authorized; installed binary hash matches build.

@@ -131,14 +131,6 @@ function registerProcessHooks() {
     }
   };
   process.on("exit", onProcessExit);
-  process.on("SIGINT", () => {
-    onProcessExit();
-    process.exit(130);
-  });
-  process.on("SIGTERM", () => {
-    onProcessExit();
-    process.exit(143);
-  });
 }
 
 /**

@@ -343,11 +343,33 @@ try {
     execute: async () => { throw new Error("Simulated process crash"); },
     verify: async () => ({ output: "verified" })
   }, { enforceMemoryBudget: false });
-  assert.equal(firstRun.status, "interrupted");
+  assert.equal(firstRun.status, "reconciliation_required");
   assert.equal(planRuns, 1);
 
+  // Also verify startup reconciler catches an abruptly killed mission left in 'interrupted' state
+  const mCrashId = "mission-hard-crash-" + randomUUID().slice(0, 8);
+  createMission({
+    missionId: mCrashId,
+    objective: "Verify startup reconciler catches interrupted mission",
+    taskType: "coding",
+    workspace: "sample-project",
+    mode: "supervised",
+    riskTier: "L1",
+    nodes: [
+      { nodeId: "plan", title: "Plan", role: "planner", dependsOn: [], idempotent: true },
+      { nodeId: "execute", title: "Execute", role: "engineer", dependsOn: ["plan"], idempotent: false }
+    ]
+  });
+  await runMissionDag(mCrashId, {
+    plan: async () => ({ output: "ok" }),
+    execute: async () => ({ output: "done" })
+  }, { enforceMemoryBudget: false });
+  const { getMemoryDb } = await import("../core/memory/memory-db.mjs");
+  const mdb = getMemoryDb();
+  mdb.prepare("UPDATE missions SET status = 'running' WHERE id = ?").run(mCrashId);
+  mdb.prepare("UPDATE task_dag SET status = 'running' WHERE task_id = ? AND node_id = 'execute'").run(mCrashId);
   const reconciledStartup = await reconcileInterruptedMissionsOnStartup();
-  assert.ok(reconciledStartup.some(r => r.missionId === mId && r.status === "reconciliation_required"));
+  assert.ok(reconciledStartup.some(r => r.missionId === mCrashId && r.status === "reconciliation_required"));
 
   // Attempting to resume before reconciliation must refuse replay of non-idempotent node
   const blockedResume = await runMissionDag(mId, {

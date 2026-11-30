@@ -54,9 +54,13 @@ try {
 
   appendAuditEntry({ trustTier: "L0", action: "observe_test", actor: "test" });
   appendAuditEntry({ trustTier: "L1", action: "stage_test", actor: "test" });
+  for (let i = 0; i < 510; i++) {
+    appendAuditEntry({ trustTier: "L0", action: "bulk_" + i, actor: "test" });
+  }
   const chain = verifyAuditChain();
   assert.equal(chain.valid, true);
-  assert.equal(chain.count, 2);
+  assert.equal(chain.count, 512);
+  assert.equal(chain.truncated, false);
 
   console.log(`PASS: 5-tier SQLite+FTS5 memory (${searchRes.durationMs}ms), failure taxonomy, strategy ranking, and audit chain.`);
 } finally {

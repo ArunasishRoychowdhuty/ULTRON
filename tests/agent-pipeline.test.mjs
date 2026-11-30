@@ -11,20 +11,43 @@ process.env.ULTRON_DATA_DIR = tmpDataDir;
 const { saveProviderConfig } = await import("../core/model-router/providers.mjs");
 const { ensureStore, readJson } = await import("../core/memory/store.mjs");
 const { closeMemoryDb } = await import("../core/memory/memory-db.mjs");
-const { runMultiAgentTask } = await import("../core/orchestrator/agents.mjs");
+const {
+  runMultiAgentTask,
+  resumePersistedMission,
+  selectCompactToolsForPrompt,
+  isWindowsAgentIntent
+} = await import("../core/orchestrator/agents.mjs");
+const {
+  createMission,
+  saveNodeCheckpoint,
+  updateMissionStatus,
+  getMission
+} = await import("../core/missions/mission-supervisor.mjs");
 
 await ensureStore();
 const server=http.createServer(async(req,res)=>{
   let body="";for await(const chunk of req)body+=chunk;
   const data=JSON.parse(body||"{}");
   const system=(data.messages||[]).find(x=>x.role==="system")?.content||"";
-  const label=system.includes("planning specialist")?"Planner":
+  const label=system.includes("Windows operator specialist")?"Windows Agent":
+    system.includes("planning specialist")?"Planner":
     system.includes("research specialist")?"Researcher":
     system.includes("engineering specialist")?"Engineer":
     system.includes("independent reviewer")?"Reviewer":"Synthesizer";
-  const engineerAlreadyUsedTool=(data.messages||[]).some(x=>x.role==="tool");
+  const userText=(data.messages||[]).find(x=>x.role==="user")?.content||"";
+  const alreadyUsedTool=(data.messages||[]).some(x=>x.role==="tool");
   let message;
-  if(label==="Engineer"&&!engineerAlreadyUsedTool&&Array.isArray(data.tools)&&data.tools.some(x=>x.function?.name==="propose_file_change")){
+  if(label==="Windows Agent"&&!alreadyUsedTool&&!userText.includes("NO_DESKTOP_TOOLS")&&Array.isArray(data.tools)&&data.tools.some(x=>x.function?.name==="list_app_adapters")){
+    message={
+      role:"assistant",
+      content:null,
+      tool_calls:[{
+        id:"mock-windows-"+randomUUID(),
+        type:"function",
+        function:{name:"list_app_adapters",arguments:"{}"}
+      }]
+    };
+  } else if(label==="Engineer"&&!alreadyUsedTool&&Array.isArray(data.tools)&&data.tools.some(x=>x.function?.name==="propose_file_change")){
     message={
       role:"assistant",
       content:null,
@@ -80,7 +103,59 @@ try{
   assert.equal(task.proposals[0].file,proposalFile);
   const changes=await readJson("changes.json",{items:[]});
   assert.equal(changes.items.find(x=>x.id===proposalId)?.status,"pending","Proposal must require owner approval.");
-  console.log("PASS: ULTRON Planner -> Researcher -> Engineer -> staged approval proposal -> Reviewer -> Synthesizer.");
+
+  const banglaNotepadTools=new Set(selectCompactToolsForPrompt("নোটপ্যাড খোলো").map(x=>x.function.name));
+  assert.ok(banglaNotepadTools.has("launch_app"),"Bangla Notepad request must expose launch_app locally.");
+  assert.ok(banglaNotepadTools.has("windows_list"),"Bangla Notepad request must expose desktop inspection locally.");
+  const banglaAudioTools=new Set(selectCompactToolsForPrompt("পিসির সাউন্ড কমাও").map(x=>x.function.name));
+  assert.ok(banglaAudioTools.has("windows_system_action"),"Bangla volume request must expose typed Windows actions locally.");
+  const banglishAudioTools=new Set(selectCompactToolsForPrompt("pc er sound komao").map(x=>x.function.name));
+  assert.ok(banglishAudioTools.has("windows_system_action"),"Banglish volume request must expose typed Windows actions locally.");
+  const bengaliServiceTools=new Set(selectCompactToolsForPrompt("সার্ভিসের অবস্থা দেখাও").map(x=>x.function.name));
+  assert.ok(bengaliServiceTools.has("privileged_service_query"),"Bengali service-status requests must expose the Broker's read-only typed query tool.");
+  assert.equal(isWindowsAgentIntent("নোটপ্যাড খোলো"),true);
+  assert.equal(isWindowsAgentIntent("পিসির সাউন্ড কমাও"),true);
+  assert.equal(isWindowsAgentIntent("Implement a README code change","coding"),false);
+
+  const windowsTaskId="ultron-windows-agent-test-"+randomUUID();
+  const windowsResult=await runMultiAgentTask(
+    "Open Notepad on the Windows desktop and inspect the available app adapters.",
+    "general",windowsTaskId,"sample-project"
+  );
+  assert.match(windowsResult.windowsAgent,/Windows Agent|Mock response/);
+  assert.ok(windowsResult.mission.dagNodes.some(n=>n.nodeId==="windows"&&n.status==="completed"));
+  assert.ok(windowsResult.mission.dagNodes.find(n=>n.nodeId==="windows").checkpoint.tools.some(x=>x.tool==="list_app_adapters"));
+
+  // Windows task where Windows Agent runs zero desktop tools must fail verification
+  await assert.rejects(
+    () => runMultiAgentTask("Focus the Calculator window on Windows desktop. NO_DESKTOP_TOOLS", "general", "ultron-windows-notool-" + randomUUID(), "sample-project"),
+    /zero successful desktop tools|Verification failed/i
+  );
+
+  const resumeId="ultron-resume-test-"+randomUUID();
+  createMission({
+    missionId:resumeId,
+    objective:"Inspect Windows desktop app adapters and summarize the result.",
+    taskType:"general",
+    workspace:"sample-project",
+    mode:"read_only",
+    riskTier:"L0",
+    nodes:[
+      {nodeId:"plan",title:"Persisted Planner",role:"planner",dependsOn:[],idempotent:true},
+      {nodeId:"inspect",title:"Persisted Windows Inspection",role:"windows_agent",dependsOn:["plan"],idempotent:true},
+      {nodeId:"final",title:"Persisted Summary",role:"orchestrator",dependsOn:["inspect"],idempotent:true}
+    ]
+  });
+  saveNodeCheckpoint(resumeId,"plan","completed",{output:"Previously completed plan checkpoint."});
+  saveNodeCheckpoint(resumeId,"inspect","interrupted",{error:"Simulated process interruption."});
+  updateMissionStatus(resumeId,"paused",{error:"Simulated restart interruption."});
+  const resumed=await resumePersistedMission(resumeId);
+  assert.equal(resumed.status,"completed","Resume must execute real registered role executors.");
+  const resumedMission=getMission(resumeId);
+  assert.equal(resumedMission.dagNodes.find(n=>n.nodeId==="inspect").status,"completed");
+  assert.equal(resumedMission.dagNodes.find(n=>n.nodeId==="inspect").checkpoint.resumedFromCheckpoint,true);
+  assert.ok(resumedMission.dagNodes.find(n=>n.nodeId==="inspect").checkpoint.tools.some(x=>x.tool==="list_app_adapters"));
+  console.log("PASS: multi-agent pipeline, Bengali/Banglish local tool routing, Windows Agent DAG node, and real persisted mission resume.");
 }finally{
   closeMemoryDb();
   server.close();

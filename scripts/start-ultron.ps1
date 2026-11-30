@@ -34,6 +34,26 @@ try {
 } catch {}
 
 if (-not $alreadyHealthy) {
+  $existingListener = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($existingListener) {
+    for ($w = 0; $w -lt 6; $w++) {
+      Start-Sleep -Milliseconds 500
+      try {
+        $h2 = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 2
+        if ($h2.ok -eq $true) {
+          Write-Host "ULTRON listener on port $Port became healthy (PID=$($existingListener.OwningProcess))." -ForegroundColor Green
+          $alreadyHealthy = $true
+          break
+        }
+      } catch {}
+    }
+    if (-not $alreadyHealthy) {
+      throw "Port $Port is already bound by PID $($existingListener.OwningProcess); refusing duplicate server launch (prevents EADDRINUSE)."
+    }
+  }
+}
+
+if (-not $alreadyHealthy) {
   $env:ULTRON_PORT = "$Port"
   $proc = Start-Process -FilePath $node -ArgumentList (Join-Path $root "apps\control-center\server\server.mjs") -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $logs "ultron.out.log") -RedirectStandardError (Join-Path $logs "ultron.err.log")
   Set-Content (Join-Path $logs "ultron.pid") $proc.Id

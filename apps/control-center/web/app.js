@@ -59,7 +59,7 @@ function page(name) {
 }
 $$(".nav-item").forEach(b => b.addEventListener("click", () => page(b.dataset.page)));
 $$("[data-go]").forEach(b => b.addEventListener("click", () => page(b.dataset.go)));
-$("#refresh-btn").addEventListener("click", () => refresh().then(() => toast("System data refreshed.")).catch(e => toast(e.message)));
+$("#refresh-btn").addEventListener("click", () => refresh({ includeEngineStatus: true }).then(() => toast("System data refreshed.")).catch(e => toast(e.message)));
 
 function renderOverview() {
   const d = state.data; if (!d) return;
@@ -106,9 +106,9 @@ function renderTasks() {
   }));
   $$("[data-mission-resume]").forEach(b => b.addEventListener("click", async () => {
     try {
-      await api("/api/missions/" + b.dataset.missionResume + "/resume", { method: "POST", body: "{}" });
+      const result = await api("/api/missions/" + b.dataset.missionResume + "/resume", { method: "POST", body: "{}" });
       await refresh();
-      toast("Mission resumed from checkpoint.");
+      toast(result.status === "resuming" ? "Mission resume started from its persisted checkpoint." : "Mission resume request accepted.");
     } catch (e) { toast(e.message); }
   }));
   $$("[data-mission-cancel]").forEach(b => b.addEventListener("click", async () => {
@@ -374,7 +374,116 @@ function hydrateChatFromServer() {
   }
 }
 
-async function refresh() { state.data = await api("/api/state"); hydrateChatFromServer(); renderOverview(); renderTasks(); renderChanges(); renderMemory(); renderSkills(); renderSettings(); renderSafetyControls(); refreshEngineStatus(); refreshDesktopControl(); }
+async function refreshSystemBridges() {
+  const panel = $("#system-bridge-panel");
+  if (!panel) return;
+  try {
+    const [d, operations] = await Promise.all([
+      api("/api/bridges/status"),
+      api("/api/bridges/operations?limit=20")
+    ]);
+    const stats = d.systemGraph?.stats || {};
+    const companion = d.companion || {};
+    const snap = companion.lastSnapshot || {};
+    const broker = d.broker || {};
+    const operational = d.systemGraph?.operationalState || {};
+    const components = operational.components || [];
+    const componentStatus = id => components.find(x => x.id === id)?.status || "unknown";
+
+    $("#bridge-graph-status").textContent = stats.fileCount != null
+      ? (stats.fileCount + " files · " + (stats.groupCount || 0) + " subsystem notes · " + (stats.dependencyCount || 0) + " edges")
+      : "Unavailable";
+    $("#bridge-companion-status").textContent = companion.running
+      ? (snap.ok === false ? "Running · telemetry degraded" : "Running · user session")
+      : "Stopped";
+    $("#bridge-broker-status").textContent = broker.connected
+      ? (broker.service + " · " + broker.serviceAccount + " · connected" + (broker.serviceBinaryProtected ? " · protected image" : ""))
+      : (broker.binaryBuilt ? "Binary built · service not installed/running" : "Not built");
+    $("#bridge-heartbeat").textContent = snap.refreshedAt || "No successful heartbeat yet";
+
+    const integrity = operations.audit?.integrity || {};
+    $("#bridge-audit-status").textContent = integrity.valid
+      ? ("VALID · " + integrity.count + " hash-chain entries")
+      : ("INVALID · " + (integrity.reason || "verification failed"));
+    $("#bridge-recovery-status").textContent = operations.recovery?.status || componentStatus("runtime:recovery-engine");
+    $("#bridge-graph-runtime").textContent = "Broker " + componentStatus("runtime:privileged-broker")
+      + " · Audit " + componentStatus("runtime:action-audit-log")
+      + " · Recovery " + componentStatus("runtime:recovery-engine");
+
+    const log = $("#bridge-operation-log");
+    if (log) {
+      log.replaceChildren();
+      const entries = operations.audit?.entries || [];
+      if (!entries.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty-state";
+        empty.textContent = "No privileged operations recorded yet.";
+        log.append(empty);
+      } else {
+        for (const entry of entries.slice(0, 12)) {
+          const detail = entry.detail || {};
+          const row = document.createElement("div");
+          row.className = "bridge-operation-item";
+          const title = document.createElement("strong");
+          title.textContent = (detail.request?.action || "Privileged operation") + " · " + (detail.phase || entry.action);
+          const meta = document.createElement("span");
+          meta.textContent = new Date(entry.createdAt).toLocaleString() + " · " + (detail.verification?.postcondition ? "verified" : detail.verification?.verified ? "verification failed" : "recorded");
+          row.append(title, meta);
+          if (detail.recovery?.attempted || detail.recovery?.status === "manual_review_required") {
+            const recovery = document.createElement("small");
+            recovery.textContent = detail.recovery.restoredOriginalState
+              ? "Recovery restored original service state"
+              : "Recovery outcome requires manual owner review";
+            row.append(recovery);
+          }
+          log.append(row);
+        }
+      }
+    }
+
+    const restart = $("#restart-spooler-btn");
+    if (restart) restart.disabled = !broker.connected || !broker.supportedActions?.includes("restart_spooler");
+    const queryService = $("#broker-query-service-btn");
+    if (queryService) queryService.disabled = !broker.connected || !broker.supportedActions?.includes("query_service");
+    const restartService = $("#broker-restart-service-btn");
+    const selectedService = $("#broker-service-select")?.value || "Spooler";
+    if (restartService) restartService.disabled = !broker.connected ||
+      !broker.supportedActions?.includes("restart_service") ||
+      !["Spooler", "BITS", "W32Time"].includes(selectedService);
+    const graphImage = $("#system-brain-image");
+    if (graphImage) graphImage.src = "/api/brain/system-graph.svg?refresh=" + Date.now();
+  } catch (error) {
+    $("#bridge-action-result").textContent = "Bridge status error: " + error.message;
+  }
+}
+
+async function searchSystemBrain() {
+  const query = $("#system-brain-search")?.value.trim() || "";
+  const output = $("#system-brain-results");
+  if (!query) { if (output) output.textContent = "Enter a subsystem, capability or file name."; return; }
+  if (output) output.textContent = "Searching graph notes…";
+  try {
+    const result = await api("/api/brain/system-graph/search?q=" + encodeURIComponent(query) + "&limit=8");
+    if (output) output.textContent = JSON.stringify(result, null, 2).slice(0, 6000);
+  } catch (error) {
+    if (output) output.textContent = error.message;
+  }
+}
+
+async function refresh({ includeEngineStatus = false } = {}) {
+  state.data = await api("/api/state");
+  hydrateChatFromServer();
+  renderOverview();
+  renderTasks();
+  renderChanges();
+  renderMemory();
+  renderSkills();
+  renderSettings();
+  renderSafetyControls();
+  if (includeEngineStatus) refreshEngineStatus();
+  refreshDesktopControl();
+  refreshSystemBridges();
+}
 
 function addMessage(role, content, meta = "") {
   const wrap = document.createElement("div"); wrap.className = role === "user" ? "user-message" : "assistant-message";
@@ -536,6 +645,93 @@ $("#save-memory-btn").addEventListener("click", async () => {
   const text = $("#memory-text").value.trim(); if (!text) return toast("Enter a memory first.");
   try { await api("/api/memory", { method: "POST", body: JSON.stringify({ text, category: $("#memory-category").value }) }); $("#memory-text").value = ""; await refresh(); toast("Memory saved."); } catch (e) { toast(e.message); }
 });
+$("#refresh-bridges-btn")?.addEventListener("click", refreshSystemBridges);
+$("#refresh-companion-btn")?.addEventListener("click", async () => {
+  const out = $("#bridge-action-result");
+  if (out) out.textContent = "Refreshing user-session Desktop Companion…";
+  try {
+    const result = await api("/api/bridges/desktop/refresh", { method: "POST", body: "{}" });
+    if (out) out.textContent = result.ok ? "Desktop Companion heartbeat refreshed." : (result.companion?.error || "Companion refresh failed.");
+    await refreshSystemBridges();
+  } catch (error) { if (out) out.textContent = error.message; toast(error.message); }
+});
+$("#restart-spooler-btn")?.addEventListener("click", async () => {
+  if (!window.confirm("Restart the Windows Print Spooler service now? Active print jobs may be interrupted.")) return;
+  const out = $("#bridge-action-result");
+  if (out) out.textContent = "Requesting owner-approved broker action…";
+  try {
+    const result = await api("/api/bridges/restart-spooler", {
+      method: "POST",
+      body: JSON.stringify({ confirmed: true, confirmation: "RESTART_SPOOLER" })
+    });
+    if (out) out.textContent = result.verification?.postcondition
+      ? "Print Spooler restarted and verified. Operation ID: " + result.operationId
+      : "Broker returned an unverified result.";
+    toast("Broker action completed.");
+    await refreshSystemBridges();
+  } catch (error) {
+    if (out) out.textContent = error.message;
+    toast(error.message);
+  }
+});
+$("#broker-service-select")?.addEventListener("change", () => {
+  const service = $("#broker-service-select").value;
+  const restart = $("#broker-restart-service-btn");
+  if (restart) restart.disabled = !["Spooler", "BITS", "W32Time"].includes(service);
+});
+$("#broker-query-service-btn")?.addEventListener("click", async () => {
+  const service = $("#broker-service-select")?.value || "Spooler";
+  const out = $("#bridge-action-result");
+  if (out) out.textContent = "Querying " + service + " through the LocalSystem Broker…";
+  try {
+    const result = await api("/api/bridges/service", {
+      method: "POST",
+      body: JSON.stringify({ action: "query_service", service })
+    });
+    if (out) out.textContent = result.verification?.postcondition
+      ? service + " state: " + result.verification.state + " · verified · Operation ID: " + result.operationId
+      : "Service state query returned an unverified result.";
+    await refreshSystemBridges();
+  } catch (error) {
+    if (out) out.textContent = error.message;
+    toast(error.message);
+  }
+});
+$("#broker-restart-service-btn")?.addEventListener("click", async () => {
+  const service = $("#broker-service-select")?.value || "Spooler";
+  if (!["Spooler", "BITS", "W32Time"].includes(service)) {
+    toast("This service is query-only.");
+    return;
+  }
+  const expected = "RESTART_SERVICE:" + service;
+  const confirmation = window.prompt(
+    "This will restart " + service + ". It may interrupt dependent work. Type exactly " + expected + " to authorize:"
+  );
+  if (confirmation !== expected) {
+    toast("Service restart was not authorized.");
+    return;
+  }
+  const out = $("#bridge-action-result");
+  if (out) out.textContent = "Requesting owner-approved restart for " + service + "…";
+  try {
+    const result = await api("/api/bridges/service", {
+      method: "POST",
+      body: JSON.stringify({ action: "restart_service", service, confirmed: true, confirmation })
+    });
+    if (out) out.textContent = result.verification?.postcondition
+      ? service + " is RUNNING and verified. Operation ID: " + result.operationId
+      : "Broker returned an unverified service result.";
+    await refreshSystemBridges();
+  } catch (error) {
+    if (out) out.textContent = error.message;
+    toast(error.message);
+  }
+});
+$("#system-brain-search-btn")?.addEventListener("click", searchSystemBrain);
+$("#system-brain-search")?.addEventListener("keydown", event => {
+  if (event.key === "Enter") searchSystemBrain();
+});
+
 $("#memory-search").addEventListener("input", renderMemory);
 $("#create-skill-btn").addEventListener("click", async () => {
   const input = { name: $("#skill-name").value.trim(), description: $("#skill-description").value.trim(), instructions: $("#skill-instructions").value.trim(), category: $("#skill-category").value };
@@ -643,5 +839,5 @@ $("#test-win-mic-btn")?.addEventListener("click", async () => {
 });
 
 restoreChat();
-refresh().catch(e => { toast("Cannot connect to ULTRON: " + e.message); $("#system-status").textContent = "OFFLINE"; });
+refresh({ includeEngineStatus: true }).catch(e => { toast("Cannot connect to ULTRON: " + e.message); $("#system-status").textContent = "OFFLINE"; });
 setInterval(() => refresh().catch(() => {}), 15000);

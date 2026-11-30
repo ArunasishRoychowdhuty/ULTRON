@@ -10,3 +10,9 @@
 .voice-select{background:#142131;border:1px solid #2a3b50;color:#b8c8d8;border-radius:7px;padding:3px 6px;font:9px 'DM Mono'}
 
 .task-create input{width:100%;background:#111c2a;border:1px solid #2a3b50;border-radius:8px;color:#e8eff7;padding:10px 12px;margin-bottom:14px;outline:none;font-size:11px}
+
+.bridge-operation-list{display:grid;gap:8px;margin-top:10px;max-height:230px;overflow:auto}
+.bridge-operation-item{display:grid;gap:4px;border:1px solid #26374b;background:#101c29;border-radius:8px;padding:9px 11px}
+.bridge-operation-item strong{font-size:10px;color:#d6e1ed;font-weight:600}
+.bridge-operation-item span,.bridge-operation-item small{font-size:9px;color:#8295aa;line-height:1.5}
+.bridge-operation-item small{color:#e0bd79}

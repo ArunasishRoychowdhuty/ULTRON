@@ -9,10 +9,11 @@ import {
   recordEpisodicMemory,
   recordFailureMemory
 } from "../memory/memory-db.mjs";
+import { getRecoveryStrategyCandidates, registerLearnedRecoveryStrategy, recordRecoveryOutcome } from "../orchestrator/adaptive-recovery.mjs";
 
 export const DEFAULT_MISSION_BUDGETS = Object.freeze({
   maxRuntimeSeconds: 900,
-  maxRetries: 1,
+  maxRetries: 8,
   minFreeRamMB: 180,
   maxSubagents: 1
 });
@@ -550,16 +551,18 @@ export async function runMissionDag(missionId, executors = {}, options = {}) {
     }
 
     const priorOutputs = Object.fromEntries(nodes.filter(n => n.status === "completed").map(n => [n.nodeId, n.checkpoint]));
-    saveNodeCheckpoint(missionId, node.nodeId, "running", { startedAt: nowIso(), idempotentOverride: false }, { incrementAttempt: true });
+    saveNodeCheckpoint(missionId, node.nodeId, "running", { startedAt: nowIso(), idempotentOverride: false, activeStrategyId: node.checkpoint?.activeStrategyId || "baseline" }, { incrementAttempt: true });
     await syncMissionToTasksJson(getMission(missionId));
     await logEvent("task", `${node.title} running`, { missionId, nodeId: node.nodeId, workspace: current.workspace });
 
     try {
-      const result = await fn(priorOutputs, current);
+      const activeStrategyId = node.checkpoint?.activeStrategyId || "baseline";
+      const result = await fn(priorOutputs, current, { ...node.checkpoint, activeStrategyId });
       const patch = result && typeof result === "object" && !Array.isArray(result)
         ? { ...result, completedAt: nowIso() }
         : { output: String(result ?? ""), completedAt: nowIso() };
       saveNodeCheckpoint(missionId, node.nodeId, "completed", patch);
+      await recordRecoveryOutcome({ strategyId: activeStrategyId, category: node.role, success: true, missionId, nodeId: node.nodeId }).catch(() => {});
       if (result && typeof result === "object" && Array.isArray(result.proposals)) {
         const cur = getMission(missionId);
         updateMissionStatus(missionId, "running", {
@@ -577,8 +580,11 @@ export async function runMissionDag(missionId, executors = {}, options = {}) {
       await logEvent("task", `${node.title} completed`, { missionId, nodeId: node.nodeId, workspace: current.workspace });
     } catch (err) {
       const msg = err?.message || String(err);
-      saveNodeCheckpoint(missionId, node.nodeId, "interrupted", { error: msg, interruptedAt: nowIso() });
-      const m = updateMissionStatus(missionId, "interrupted", { error: msg });
+      const failedAt = nowIso();
+      const activeStrategyId = node.checkpoint?.activeStrategyId || "baseline";
+      saveNodeCheckpoint(missionId, node.nodeId, "interrupted", { error: msg, interruptedAt: failedAt });
+      await recordRecoveryOutcome({ strategyId: activeStrategyId, category: node.role, success: false, missionId, nodeId: node.nodeId, error: msg }).catch(() => {});
+      let m = updateMissionStatus(missionId, "interrupted", { error: msg });
       await syncMissionToTasksJson(m);
       await recordFailureMemory({
         action: `mission_node:${node.nodeId}`,
@@ -587,7 +593,77 @@ export async function runMissionDag(missionId, executors = {}, options = {}) {
         source: "mission-supervisor"
       }).catch(() => {});
       await logEvent("error", `${node.title} interrupted: ${msg}`, { missionId, nodeId: node.nodeId });
-      return { status: "interrupted", failedNode: node.nodeId, error: msg, mission: m, executed, skipped };
+
+      const latestMission = getMission(missionId);
+      const latestNode = latestMission?.dagNodes?.find(item => item.nodeId === node.nodeId);
+      if (!isIdempotent) {
+        const reason = `Node '${node.nodeId}' failed after a potentially non-idempotent action. Inspect the external state and reconcile with the owner before retrying. Original error: ${msg}`;
+        m = updateMissionStatus(missionId, "reconciliation_required", { error: reason });
+        await syncMissionToTasksJson(m);
+        appendAuditEntry({ trustTier: current.riskTier, action: "mission_recovery_blocked_for_reconciliation", actor: "mission-supervisor", detail: { missionId, nodeId: node.nodeId } });
+        return { status: "reconciliation_required", failedNode: node.nodeId, error: reason, mission: m, executed, skipped };
+      }
+
+      const attempts = Number(latestNode?.attempts || 0);
+      const recoveryHistory = Array.isArray(latestNode?.checkpoint?.recoveryHistory) ? latestNode.checkpoint.recoveryHistory : [];
+      const elapsedAfterFailure = (Date.now() - startTime) / 1000;
+      if (typeof options.recover === "function" && attempts <= budgets.maxRetries && elapsedAfterFailure < budgets.maxRuntimeSeconds) {
+        try {
+          const attemptedIds = recoveryHistory.map(item => item.strategyId).filter(Boolean);
+          const candidates = await getRecoveryStrategyCandidates({ category: node.role, attemptedStrategyIds: attemptedIds, limit: 12 });
+          const decision = await options.recover({
+            mission: latestMission,
+            node: latestNode,
+            error: msg,
+            priorOutputs,
+            recoveryHistory,
+            candidates,
+            allowLearnedStrategy: candidates.length === 0
+          });
+          let selected = candidates.find(item => item.id === String(decision?.strategyId || ""));
+          if (!selected && candidates.length === 0 && decision?.learnedStrategy && typeof decision.learnedStrategy === "object") {
+            selected = await registerLearnedRecoveryStrategy({
+              name: decision.learnedStrategy.name,
+              instructions: decision.learnedStrategy.instructions,
+              category: node.role,
+              source: "adaptive-recovery-planner"
+            });
+          }
+          const instructions = String(decision?.instructions || selected?.instructions || "").trim().slice(0, 2500);
+          if (selected && instructions) {
+            const nextHistory = [...recoveryHistory, {
+              failedAttempt: attempts,
+              failedStrategyId: activeStrategyId,
+              strategyId: selected.id,
+              strategyName: selected.name || selected.id,
+              learnedStrategy: Boolean(selected.learned),
+              instructions,
+              error: msg.slice(0, 500),
+              selectedAt: nowIso()
+            }].slice(-16);
+            saveNodeCheckpoint(missionId, node.nodeId, "pending", {
+              recoveryHistory: nextHistory,
+              activeStrategyId: selected.id,
+              lastRecoveryDecisionAt: nowIso(),
+              error: ""
+            });
+            m = updateMissionStatus(missionId, "running", { error: "" });
+            appendAuditEntry({
+              trustTier: current.riskTier,
+              action: "mission_adaptive_recovery_scheduled",
+              actor: "adaptive-recovery",
+              detail: { missionId, nodeId: node.nodeId, failedStrategyId: activeStrategyId, nextStrategyId: selected.id, learnedStrategy: Boolean(selected.learned), attempt: attempts }
+            });
+            await syncMissionToTasksJson(m);
+            await logEvent("learning", "ULTRON selected a different recovery strategy", { missionId, nodeId: node.nodeId, strategyId: selected.id, learnedStrategy: Boolean(selected.learned), attempt: attempts });
+            continue;
+          }
+        } catch (recoveryError) {
+          await logEvent("error", "Adaptive recovery planner failed", { missionId, nodeId: node.nodeId, error: recoveryError?.message || String(recoveryError) });
+        }
+      }
+
+      return { status: "interrupted", failedNode: node.nodeId, error: msg, mission: getMission(missionId), executed, skipped };
     }
   }
 }

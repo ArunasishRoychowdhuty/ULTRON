@@ -156,6 +156,49 @@
           <div class="panel desktop-panel"><div class="eyebrow">WINDOWS SYSTEM MANAGER</div><h3>Typed Hardware & OS Inventory</h3><div class="form-row"><select id="sys-category"><option value="peripherals">Peripherals (Camera, Mic, Keyboard, Trackpad)</option><option value="summary">System Summary</option><option value="display">Display</option><option value="audio">Audio</option><option value="network">Network</option><option value="bluetooth">Bluetooth</option><option value="power">Power</option><option value="storage">Storage</option><option value="applications">Applications</option><option value="startup">Startup</option><option value="services">Services</option><option value="security">Security (Read-Only)</option><option value="updates">Updates</option><option value="devices">PnP Devices</option><option value="session_health">Session Health</option></select><button class="soft-btn" id="refresh-system-btn" type="button">Inspect</button></div><div id="system-inventory-view" class="hardware-details" style="margin-top:10px;max-height:260px;overflow:auto;">Select a category and click Inspect.</div></div>
           <div class="panel desktop-panel"><div class="eyebrow">EXPLICIT PERIPHERAL TEST</div><h3>On-Demand Camera & Mic Check</h3><p class="muted">Privacy-first: camera and microphone activate only while this explicit test is open. Zero background recording.</p><div class="task-create-bottom"><button class="soft-btn" id="test-camera-btn" type="button">Start Camera Preview</button><button class="soft-btn" id="stop-camera-btn" type="button">Stop Camera</button><button class="soft-btn" id="test-win-mic-btn" type="button">One-Shot Win Speech</button></div><video id="camera-preview" autoplay muted playsinline style="display:none;width:100%;max-height:180px;margin-top:10px;border-radius:10px;border:1px solid #294253;"></video><div id="peripheral-test-result" class="inline-result"></div></div>
         </div>
+        <div class="panel desktop-panel" id="system-bridge-panel" style="margin-top:18px;">
+          <div class="eyebrow">CONNECTED ARCHITECTURE</div><h3>System Brain Graph · Privileged OS Broker · Desktop Companion</h3>
+          <p class="muted">The graph maps capabilities. The Companion controls the visible user session. The Broker exposes only typed, ACL-protected administrative operations.</p>
+          <div class="hardware-details">
+            <div class="hardware-detail"><span>System Brain Graph</span><strong id="bridge-graph-status">Checking…</strong></div>
+            <div class="hardware-detail"><span>Desktop Companion</span><strong id="bridge-companion-status">Checking…</strong></div>
+            <div class="hardware-detail"><span>Privileged OS Broker</span><strong id="bridge-broker-status">Checking…</strong></div>
+            <div class="hardware-detail"><span>Last Companion Heartbeat</span><strong id="bridge-heartbeat">—</strong></div>
+          </div>
+          <div class="task-create-bottom" style="margin-top:12px;">
+            <button class="soft-btn" id="refresh-bridges-btn" type="button">Refresh Bridge Status</button>
+            <button class="soft-btn" id="refresh-companion-btn" type="button">Refresh Desktop Session</button>
+            <button class="soft-btn" id="restart-spooler-btn" type="button">Restart Print Spooler (Owner Approval)</button>
+          </div>
+          <div class="form-row" style="margin-top:12px;">
+            <select class="search-input" id="broker-service-select" aria-label="Windows service">
+              <option value="Spooler">Print Spooler</option>
+              <option value="BITS">Background Intelligent Transfer Service</option>
+              <option value="W32Time">Windows Time</option>
+              <option value="Dnscache">DNS Client (read only)</option>
+              <option value="EventLog">Windows Event Log (read only)</option>
+              <option value="MpsSvc">Windows Firewall (read only)</option>
+              <option value="WinDefend">Microsoft Defender (read only)</option>
+            </select>
+            <button class="soft-btn" id="broker-query-service-btn" type="button">Query Service State</button>
+            <button class="soft-btn" id="broker-restart-service-btn" type="button">Restart Allowlisted Service</button>
+          </div>
+          <p class="muted small">Service queries are read-only. Restart is limited to Spooler, BITS and Windows Time and requires an explicit confirmation prompt.</p>
+          <div class="form-row" style="margin-top:12px;">
+            <input class="search-input" id="system-brain-search" placeholder="Search ULTRON architecture…">
+            <button class="soft-btn" id="system-brain-search-btn" type="button">Search Brain</button>
+          </div>
+          <div id="system-brain-results" class="inline-result">Graph-backed subsystem search ready.</div>
+          <img id="system-brain-image" src="/api/brain/system-graph.svg" alt="ULTRON System Brain Graph" style="display:block;width:100%;max-height:340px;object-fit:contain;margin-top:12px;border-radius:12px;background:#09141e;">
+          <div class="hardware-details" style="margin-top:18px;">
+            <div class="hardware-detail"><span>Action Audit Log</span><strong id="bridge-audit-status">Checking hash chain…</strong></div>
+            <div class="hardware-detail"><span>Recovery Engine</span><strong id="bridge-recovery-status">Checking…</strong></div>
+            <div class="hardware-detail"><span>Brain Graph Operational Sync</span><strong id="bridge-graph-runtime">Checking…</strong></div>
+          </div>
+          <div class="eyebrow" style="margin-top:18px;">RECENT PRIVILEGED OPERATIONS</div>
+          <div id="bridge-operation-log" class="bridge-operation-list"><div class="empty-state">Loading action history…</div></div>
+          <div id="bridge-action-result" class="inline-result"></div>
+        </div>
       </section>
 
       <section class="page" id="page-settings">

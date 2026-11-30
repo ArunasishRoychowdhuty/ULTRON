@@ -647,6 +647,10 @@ std::string uia_action_json(
         return false;
       }
       if (!dryRun && hwnd && IsWindow(hwnd)) {
+        if (GetForegroundWindow() != hwnd) {
+          err = "Target window is not in the foreground; refusing coordinate-click fallback";
+          return false;
+        }
         RECT wrc{};
         if (GetWindowRect(hwnd, &wrc) && (cx < wrc.left || cx >= wrc.right || cy < wrc.top || cy >= wrc.bottom)) {
           err = "Element center coordinates fall outside target window bounds";

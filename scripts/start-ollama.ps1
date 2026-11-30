@@ -19,7 +19,7 @@ $envMap = @{
   OLLAMA_MAX_LOADED_MODELS = "1"
   OLLAMA_NUM_PARALLEL      = "1"
   OLLAMA_LOAD_TIMEOUT      = "15m"
-  OLLAMA_KEEP_ALIVE        = "60m"
+  OLLAMA_KEEP_ALIVE        = "2m"
 }
 
 foreach ($k in $envMap.Keys) {

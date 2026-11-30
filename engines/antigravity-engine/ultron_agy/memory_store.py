@@ -280,33 +280,58 @@ def append_audit(trust_tier: str, action: str, actor: str = "ultron-agy", detail
     now = utc_now()
     detail_json = json.dumps(detail or {}, separators=(",", ":"), sort_keys=True)
     with connect_db() as conn:
-        last = conn.execute("SELECT entry_hash FROM audit_trail ORDER BY seq DESC LIMIT 1").fetchone()
-        prev_hash = last["entry_hash"] if last else "GENESIS"
-        payload = f"{prev_hash}|{rec_id}|{trust_tier}|{action}|{actor}|{detail_json}|{now}"
-        entry_hash = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-        conn.execute(
-            """
-            INSERT INTO audit_trail (id, trust_tier, action, actor, detail_json, prev_hash, entry_hash, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (rec_id, trust_tier, action, actor, detail_json, prev_hash, entry_hash, now),
-        )
+        conn.isolation_level = None
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            last = conn.execute("SELECT entry_hash FROM audit_trail ORDER BY seq DESC LIMIT 1").fetchone()
+            prev_hash = last["entry_hash"] if last else "GENESIS"
+            payload = f"{prev_hash}|{rec_id}|{trust_tier}|{action}|{actor}|{detail_json}|{now}"
+            entry_hash = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+            conn.execute(
+                """
+                INSERT INTO audit_trail (id, trust_tier, action, actor, detail_json, prev_hash, entry_hash, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (rec_id, trust_tier, action, actor, detail_json, prev_hash, entry_hash, now),
+            )
+            conn.execute("COMMIT")
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
     return {"id": rec_id, "trustTier": trust_tier, "action": action, "entryHash": entry_hash, "createdAt": now}
 
 
-def verify_audit_chain(limit: int = 500) -> dict[str, Any]:
-    with connect_db() as conn:
-        rows = conn.execute("SELECT * FROM audit_trail ORDER BY seq ASC LIMIT ?", (limit,)).fetchall()
+def verify_audit_chain(limit: int = 0) -> dict[str, Any]:
+    max_rows = int(limit) if limit and limit > 0 else 0
     expected_prev = "GENESIS"
-    for r in rows:
-        if r["prev_hash"] != expected_prev:
-            return {"valid": False, "brokenAtSeq": r["seq"], "reason": "prev_hash mismatch"}
-        payload = f"{r['prev_hash']}|{r['id']}|{r['trust_tier']}|{r['action']}|{r['actor']}|{r['detail_json']}|{r['created_at']}"
-        recomputed = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-        if recomputed != r["entry_hash"]:
-            return {"valid": False, "brokenAtSeq": r["seq"], "reason": "entry_hash mismatch"}
-        expected_prev = r["entry_hash"]
-    return {"valid": True, "count": len(rows), "headHash": expected_prev}
+    last_seq = 0
+    checked = 0
+    with connect_db() as conn:
+        while not max_rows or checked < max_rows:
+            batch_size = min(1000, max_rows - checked) if max_rows else 1000
+            rows = conn.execute(
+                "SELECT * FROM audit_trail WHERE seq > ? ORDER BY seq ASC LIMIT ?",
+                (last_seq, batch_size),
+            ).fetchall()
+            if not rows:
+                break
+            for r in rows:
+                if r["prev_hash"] != expected_prev:
+                    return {"valid": False, "brokenAtSeq": r["seq"], "reason": "prev_hash mismatch"}
+                payload = f"{r['prev_hash']}|{r['id']}|{r['trust_tier']}|{r['action']}|{r['actor']}|{r['detail_json']}|{r['created_at']}"
+                recomputed = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+                if recomputed != r["entry_hash"]:
+                    return {"valid": False, "brokenAtSeq": r["seq"], "reason": "entry_hash mismatch"}
+                expected_prev = r["entry_hash"]
+                last_seq = r["seq"]
+                checked += 1
+            if len(rows) < batch_size:
+                break
+        remaining = bool(max_rows and conn.execute("SELECT 1 FROM audit_trail WHERE seq > ? LIMIT 1", (last_seq,)).fetchone())
+    return {"valid": True, "count": checked, "headHash": expected_prev, "truncated": remaining}
 
 
 def record_strategy_outcome(error_class: str, strategy_id: str, success: bool, latency_ms: float = 0.0, last_error: str = "") -> None:

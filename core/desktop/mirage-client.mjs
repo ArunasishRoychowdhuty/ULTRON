@@ -31,12 +31,37 @@ function runWorker(args, timeoutMs = 45000) {
 export async function analyzeDesktopWithMirage(options = {}) {
   const outputPath = path.resolve(options.outputPath || path.join(APP_ROOT, "storage", "vision", "latest-screen.png"));
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-  const capture = await runNativeAgentCommand("screen_grab", {
+  const captureTimeout = Math.max(150, Math.min(Number(options.captureTimeoutMs) || 1500, 5000));
+  const explicitHwnd = Number(options.hwnd) > 0 ? Number(options.hwnd) : 0;
+
+  let capture = await runNativeAgentCommand("screen_grab", {
+    ...(explicitHwnd ? { hwnd: explicitHwnd } : {}),
     output: outputPath,
-    timeoutMs: Math.max(150, Math.min(Number(options.captureTimeoutMs) || 1500, 5000))
+    timeoutMs: captureTimeout
   }, { timeoutMs: 10000 });
+
+  // DXGI Desktop Duplication can return an all-black frame (contentVerified=false) when dirtyRects=0.
+  // Automatically fall back to PrintWindow on the active foreground HWND before invoking Mirage.
+  if (capture?.ok && capture.contentVerified === false && !explicitHwnd) {
+    const metrics = await runNativeAgentCommand("metrics", {}, { timeoutMs: 4000 }).catch(() => null);
+    const fgHwnd = Number(metrics?.foregroundHwnd || 0);
+    if (fgHwnd > 0) {
+      const winCapture = await runNativeAgentCommand("screen_grab", {
+        hwnd: fgHwnd,
+        output: outputPath,
+        timeoutMs: captureTimeout
+      }, { timeoutMs: 10000 }).catch(() => null);
+      if (winCapture?.ok && winCapture.contentVerified) {
+        capture = { ...winCapture, fallbackFromBlankDesktopCapture: true };
+      }
+    }
+  }
+
   if (!capture?.ok || !fs.existsSync(outputPath)) {
     return { ok: false, stage: "capture", error: capture?.error || "screen_capture_unavailable", capture };
+  }
+  if (capture.contentVerified === false) {
+    return { ok: false, stage: "capture_blank_frame", error: "Captured screen frame had no verified visual content (blank/black frame).", capture };
   }
   const result = await runWorker([
     "--image", outputPath,

@@ -7,9 +7,12 @@ import { spawn } from "node:child_process";
 import { APP_ROOT, DATA_ROOT, logEvent } from "../memory/store.mjs";
 import { getMemoryDb, verifyAuditChain, appendAuditEntry } from "../memory/memory-db.mjs";
 import { getNativeAgentStatus, runNativeAgentCommand } from "../desktop/native-client.mjs";
+import { startDesktopCompanion, getDesktopCompanionStatus } from "../desktop/companion.mjs";
+import { getPrivilegedBrokerStatus } from "../system/privileged-broker.mjs";
 import { getPublicProviderConfig } from "../model-router/providers.mjs";
 import { HERMES_ROOT } from "../memory/hermes-sync.mjs";
 import { reconcileInterruptedMissionsOnStartup, listMissions } from "../missions/mission-supervisor.mjs";
+import { refreshSystemGraphIfChanged } from "../knowledge/system-graph.mjs";
 
 const LOGS_DIR = path.join(APP_ROOT, "logs");
 const MAX_LOG_BYTES = 5 * 1024 * 1024;
@@ -150,7 +153,7 @@ export async function captureRuntimeHealthSnapshot({ probeNative = false } = {})
       ? "degraded"
       : "healthy";
 
-  const auditChain = verifyAuditChain(500);
+  const auditChain = verifyAuditChain();
   const nativeStatus = getNativeAgentStatus();
   const providers = await getPublicProviderConfig().catch(() => ({}));
   const missions = listMissions(20);
@@ -199,12 +202,19 @@ export async function runStartupLifecycle({ probeNative = true } = {}) {
   const reconciledMissions = await reconcileInterruptedMissionsOnStartup().catch(() => []);
   const health = await captureRuntimeHealthSnapshot({ probeNative }).catch(() => null);
   const assistant = await getAssistantRuntimeStatus({ checkProcess: false }).catch(() => null);
+  const systemGraph = await refreshSystemGraphIfChanged().catch(err => ({ error: err.message }));
+  startDesktopCompanion();
+  const desktopCompanion = getDesktopCompanionStatus();
+  const privilegedBroker = await getPrivilegedBrokerStatus();
 
   startupSummary = {
     startedAt: new Date().toISOString(),
     rotatedLogs,
     reconciledMissions,
-    healthStatus: health?.status || "unknown"
+    healthStatus: health?.status || "unknown",
+    systemGraph: systemGraph?.graph ? { generatedAt: systemGraph.graph.generatedAt, stats: systemGraph.graph.stats, refreshed: systemGraph.refreshed } : { error: systemGraph?.error || "unavailable" },
+    desktopCompanion: { running: desktopCompanion.running, mode: desktopCompanion.mode, startedAt: desktopCompanion.startedAt },
+    privilegedBroker: { installed: privilegedBroker.installed, connected: privilegedBroker.connected, service: privilegedBroker.service, error: privilegedBroker.error || "" }
   };
 
   if (reconciledMissions.length) {
@@ -222,7 +232,7 @@ export async function runStartupLifecycle({ probeNative = true } = {}) {
       healthStatus: health?.status || "unknown"
     }
   });
-  return { startupSummary, health, assistant };
+  return { startupSummary, health, assistant, systemGraph: startupSummary.systemGraph };
 }
 
 export function startRuntimeWatchdog(intervalMs = 60_000) {

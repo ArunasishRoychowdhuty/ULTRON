@@ -13,10 +13,58 @@ export const CHANGE_BACKUPS_ROOT = path.join(DATA_ROOT, "change-backups");
 export const DB_PATH = path.join(DATA_ROOT, "ultron.db");
 
 const writeQueues = new Map();
+const SHARED_LOCK_FILES = new Set(["changes.json", "skills.json"]);
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+
+async function withSharedFileLock(file, fn, timeoutMs = 5000) {
+  const base = path.basename(file);
+  if (!SHARED_LOCK_FILES.has(base)) return fn();
+  const locksDir = path.join(DATA_ROOT, "locks");
+  await fs.mkdir(locksDir, { recursive: true });
+  const sentinel = path.join(locksDir, `json-${base}.active.json`);
+  const deadline = Date.now() + timeoutMs;
+  let handle = null;
+  while (true) {
+    try {
+      handle = await fs.open(sentinel, "wx");
+      await handle.writeFile(JSON.stringify({ owner: "ultron-node", pid: process.pid, acquiredAt: new Date().toISOString() }), "utf8");
+      await handle.close();
+      handle = null;
+      break;
+    } catch (err) {
+      if (handle) { await handle.close().catch(() => {}); handle = null; }
+      if (err?.code !== "EEXIST") throw err;
+      try {
+        const meta = JSON.parse(await fs.readFile(sentinel, "utf8"));
+        const ageMs = meta.acquiredAt ? (Date.now() - Date.parse(meta.acquiredAt)) : 0;
+        if ((meta.pid && !isPidAlive(Number(meta.pid))) || ageMs > 30000) {
+          await fs.rm(sentinel, { force: true }).catch(() => {});
+          continue;
+        }
+      } catch {}
+      if (Date.now() >= deadline) throw new Error(`Timed out waiting for shared JSON lock (${base}).`);
+      await new Promise(r => setTimeout(r, 25));
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    await fs.rm(sentinel, { force: true }).catch(() => {});
+  }
+}
 
 function enqueueFileOp(key, fn) {
   const prev = writeQueues.get(key) || Promise.resolve();
-  const next = prev.catch(() => {}).then(fn);
+  const next = prev.catch(() => {}).then(() => withSharedFileLock(key, fn));
   writeQueues.set(key, next);
   next.finally(() => {
     if (writeQueues.get(key) === next) writeQueues.delete(key);

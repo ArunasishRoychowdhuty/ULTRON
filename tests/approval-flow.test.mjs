@@ -106,6 +106,28 @@ try {
   assert.equal(approveResp.status, 200, "Owner approval route should apply the proposal.");
   assert.equal(await fs.readFile(absoluteFile, "utf8"), longBody);
 
+  // Concurrent or repeat approve must be rejected (409 or 404)
+  const repeatApprove = await fetch(baseUrl + "/api/changes/" + proposalId + "/approve", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}"
+  });
+  assert.equal(repeatApprove.status, 404, "Already-approved change must not be approved twice.");
+
+  const concurrentId = (await executeTool("propose_file_change", {
+    workspace: "sample-project",
+    file: testFile,
+    content: longBody + "\n# Second proposal\n",
+    reason: "Concurrent approve conflict check."
+  })).id;
+  const [c1, c2] = await Promise.all([
+    fetch(baseUrl + "/api/changes/" + concurrentId + "/approve", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
+    fetch(baseUrl + "/api/changes/" + concurrentId + "/approve", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
+  ]);
+  const statuses = [c1.status, c2.status].sort();
+  assert.deepEqual(statuses, [200, 409], "Concurrent approve on same change ID must succeed once and reject the second with 409.");
+  await fetch(baseUrl + "/api/changes/" + concurrentId + "/rollback", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+
   const rollbackResp = await fetch(baseUrl + "/api/changes/" + proposalId + "/rollback", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -150,6 +172,31 @@ try {
     body: JSON.stringify({ action: "open", args: { url: "https://example.com" } })
   });
   assert.equal(blockedBrowser.status, 423, "Kill-switch must halt /api/computer/browser");
+
+  const blockedLaunch = await fetch(baseUrl + "/api/computer/launch", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ app: "notepad" })
+  });
+  assert.equal(blockedLaunch.status, 423, "Kill-switch must halt /api/computer/launch");
+
+  const blockedTask = await fetch(baseUrl + "/api/tasks", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ objective: "Inspect sample-project files carefully", workspace: "sample-project" })
+  });
+  assert.equal(blockedTask.status, 423, "Kill-switch must halt /api/tasks");
+
+  await assert.rejects(
+    () => executeTool("launch_app", { app: "notepad" }),
+    /kill-switch/i,
+    "Kill-switch must block launch_app tool"
+  );
+  await assert.rejects(
+    () => executeTool("open_url", { url: "https://example.com" }),
+    /kill-switch/i,
+    "Kill-switch must block open_url tool"
+  );
 
   await assert.rejects(
     () => executeTool("browser_open", { url: "https://example.com" }),

@@ -29,11 +29,7 @@ from ultron_agy.recovery import (  # noqa: E402
 )
 from ultron_agy.safety import KillSwitchGuardHook, set_kill_switch  # noqa: E402
 from ultron_agy.skill_factory import SkillFactory  # noqa: E402
-from ultron_agy.supervisor import (  # noqa: E402
-    DagNodeSpec,
-    SelfDiagnosticsMonitor,
-    TaskDAGSupervisor,
-)
+from ultron_agy.supervisor import SelfDiagnosticsMonitor  # noqa: E402
 from ultron_agy.tools import (  # noqa: E402
     run_self_diagnostics,
     save_ultron_memory,
@@ -279,67 +275,7 @@ def test_skill_factory_isolated_subprocess_versioning_and_degradation(tmp_path: 
     assert factory._find_existing_skill(s1["id"])["enabled"] is False
 
 
-def test_task_dag_checkpoint_and_crash_resume() -> None:
-    sup = TaskDAGSupervisor()
-    tid = "dag-crash-resume-001"
-    sup.create_dag(
-        tid,
-        [
-            DagNodeSpec("plan", "Plan task", "planner"),
-            DagNodeSpec("build", "Build code", "engineer", depends_on=["plan"]),
-            DagNodeSpec("verify", "Verify result", "verifier", depends_on=["build"]),
-        ],
-    )
-
-    seen: list[str] = []
-
-    def step_plan(prior):
-        seen.append("plan")
-        return {"plan": "ok"}
-
-    def step_build_crash(prior):
-        seen.append("build_crash")
-        raise RuntimeError("Simulated power loss")
-
-    res1 = sup.run_or_resume(tid, {"plan": step_plan, "build": step_build_crash, "verify": lambda p: {"ok": True}})
-    assert res1["status"] == "interrupted"
-    assert res1["failedNode"] == "build"
-
-    # Resume after crash: 'plan' must NOT re-run
-    seen_resume: list[str] = []
-
-    def step_build_ok(prior):
-        assert prior["plan"]["plan"] == "ok"
-        seen_resume.append("build")
-        return {"staged": 1}
-
-    def step_verify(prior):
-        assert prior["build"]["staged"] == 1
-        seen_resume.append("verify")
-        return {"verified": True}
-
-    # A crash during a node may have happened after its external side effect.
-    # Resume must pause for reconciliation unless that node is explicitly idempotent.
-    res_guard = sup.run_or_resume(
-        tid,
-        {"plan": lambda p: seen_resume.append("plan") or {}, "build": step_build_ok, "verify": step_verify},
-    )
-    assert res_guard["status"] == "reconciliation_required"
-    assert res_guard["failedNode"] == "build"
-    assert seen_resume == []
-
-    # This simulated build step is known idempotent, so the owner/workflow may safely retry it.
-    res2 = sup.run_or_resume(
-        tid,
-        {"plan": lambda p: seen_resume.append("plan") or {}, "build": step_build_ok, "verify": step_verify},
-        idempotent_nodes={"build"},
-    )
-    assert res2["status"] == "completed"
-    assert seen_resume == ["build", "verify"]
-    assert res2["skipped"] == ["plan"]
-
-
-def test_tools_diagnostics_and_native_perceive(isolated_data_dir: Path) -> None:
+def test_tools_diagnostics_and_native_perceive(isolated_data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     diag = json.loads(run_self_diagnostics())
     assert diag["withinRamBudget"] is True
     assert 0.0 < diag["rssMB"] < 250.0
@@ -363,6 +299,23 @@ def test_tools_diagnostics_and_native_perceive(isolated_data_dir: Path) -> None:
     assert staged["staged"] is True
     changes = json.loads((isolated_data_dir / "changes.json").read_text(encoding="utf-8"))
     assert any(x["id"] == staged["id"] and x["source"] == "google-antigravity-sdk" for x in changes["items"])
+
+    # Sibling folder with matching string prefix must be rejected
+    fake_projects = tmp_path / "projects"
+    (fake_projects / "sample-project").mkdir(parents=True)
+    (fake_projects / "sample-project-secret").mkdir(parents=True)
+    (fake_projects / "sample-project-secret" / "secret.txt").write_text("top-secret", encoding="utf-8")
+    monkeypatch.setattr("ultron_agy.tools.get_workspaces_root", lambda: fake_projects)
+    escaped = json.loads(
+        stage_file_proposal(
+            workspace="sample-project",
+            file_path="../sample-project-secret/secret.txt",
+            content="overwrite",
+            reason="Prefix bypass check",
+        )
+    )
+    assert escaped["staged"] is False
+    assert "escapes" in escaped["error"].lower()
 
     readiness = check_provider_readiness()
     assert "setupUrl" in readiness

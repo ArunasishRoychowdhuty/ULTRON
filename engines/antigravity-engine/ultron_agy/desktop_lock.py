@@ -36,41 +36,44 @@ class DesktopLockTimeout(RuntimeError):
 
 
 @contextmanager
-def acquire_desktop_hardware_lock(owner: str = "ultron", timeout_seconds: float = 5.0) -> Iterator[None]:
-    """Acquires the single global desktop hardware lock (Goal 06).
-
-    Prevents concurrent subagents, Python tools, or Node desktop clients from colliding on
-    Win32 mouse/keyboard injection.
-    """
+def _acquire_named_lock(
+    lock_stem: str,
+    owner: str = "ultron",
+    timeout_seconds: float = 5.0,
+    *,
+    use_msvcrt: bool = True,
+) -> Iterator[None]:
+    """Acquire a cross-process lock under %LOCALAPPDATA%/ULTRON/locks."""
     locks_dir = get_locks_dir()
     locks_dir.mkdir(parents=True, exist_ok=True)
-    lock_file = locks_dir / "desktop-input.lock"
-    sentinel_file = locks_dir / "desktop-input.active.json"
+    lock_file = locks_dir / f"{lock_stem}.lock"
+    sentinel_file = locks_dir / f"{lock_stem}.active.json"
 
-    acquired_thread = _THREAD_LOCK.acquire(timeout=timeout_seconds)
+    acquired_thread = _THREAD_LOCK.acquire(timeout=timeout_seconds) if use_msvcrt else True
     if not acquired_thread:
-        raise DesktopLockTimeout(f"Timed out waiting for in-process desktop lock ({owner})")
+        raise DesktopLockTimeout(f"Timed out waiting for in-process lock ({owner})")
 
     fh = None
     locked_os = False
     sentinel_fd: int | None = None
     deadline = time.monotonic() + timeout_seconds
     try:
-        fh = open(lock_file, "a+b")
-        if fh.tell() == 0:
-            fh.write(b"ULTRON-HW-LOCK\n")
-            fh.flush()
-        fh.seek(0)
-        if msvcrt is not None:
-            while True:
-                try:
-                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
-                    locked_os = True
-                    break
-                except OSError:
-                    if time.monotonic() >= deadline:
-                        raise DesktopLockTimeout(f"Timed out waiting for OS desktop lock ({owner})")
-                    time.sleep(0.025)
+        if use_msvcrt:
+            fh = open(lock_file, "a+b")
+            if fh.tell() == 0:
+                fh.write(b"ULTRON-HW-LOCK\n")
+                fh.flush()
+            fh.seek(0)
+            if msvcrt is not None:
+                while True:
+                    try:
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                        locked_os = True
+                        break
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise DesktopLockTimeout(f"Timed out waiting for OS lock ({owner})")
+                        time.sleep(0.025)
 
         while True:
             try:
@@ -96,7 +99,7 @@ def acquire_desktop_hardware_lock(owner: str = "ultron", timeout_seconds: float 
                 except Exception:
                     pass
                 if time.monotonic() >= deadline:
-                    raise DesktopLockTimeout(f"Timed out waiting for shared desktop sentinel ({owner})")
+                    raise DesktopLockTimeout(f"Timed out waiting for shared lock ({owner})")
                 time.sleep(0.025)
         yield
     finally:
@@ -117,4 +120,24 @@ def acquire_desktop_hardware_lock(owner: str = "ultron", timeout_seconds: float 
                 except OSError:
                     pass
             fh.close()
-        _THREAD_LOCK.release()
+        if use_msvcrt:
+            _THREAD_LOCK.release()
+
+
+@contextmanager
+def acquire_desktop_hardware_lock(owner: str = "ultron", timeout_seconds: float = 5.0) -> Iterator[None]:
+    """Acquires the single global desktop hardware lock (Goal 06).
+
+    Prevents concurrent subagents, Python tools, or Node desktop clients from colliding on
+    Win32 mouse/keyboard injection.
+    """
+    with _acquire_named_lock("desktop-input", owner=owner, timeout_seconds=timeout_seconds, use_msvcrt=True):
+        yield
+
+
+@contextmanager
+def acquire_json_file_lock(filename: str, owner: str = "ultron-agy", timeout_seconds: float = 5.0) -> Iterator[None]:
+    """Cross-process lock matching Node store.mjs for shared JSON registries (changes.json, skills.json)."""
+    stem = Path(filename).name
+    with _acquire_named_lock(f"json-{stem}", owner=owner, timeout_seconds=timeout_seconds, use_msvcrt=False):
+        yield

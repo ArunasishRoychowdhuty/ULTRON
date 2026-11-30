@@ -183,6 +183,29 @@ async function inspectCategory(category) {
       };
     }
     case "storage": {
+      const letters = "CDEFGHIJKLMNOPQRSTUVWXYZ".split("");
+      const probed = await Promise.all(letters.map(async letter => {
+        const rootPath = `${letter}:\\`;
+        try {
+          const st = await fsp.statfs(rootPath);
+          const totalBytes = Number(st.blocks || 0) * Number(st.bsize || 0);
+          if (totalBytes <= 0) return null;
+          const freeBytes = Number(st.bavail ?? st.bfree ?? 0) * Number(st.bsize || 0);
+          return {
+            DeviceID: `${letter}:`,
+            VolumeName: "",
+            SizeGB: +(totalBytes / 1024 ** 3).toFixed(2),
+            FreeGB: +(freeBytes / 1024 ** 3).toFixed(2),
+            fastPath: "node_statfs"
+          };
+        } catch {
+          return null;
+        }
+      }));
+      const volumes = probed.filter(Boolean);
+      if (volumes.length) {
+        return { category, volumes };
+      }
       const ps = await runTypedPs(
         "Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Select-Object DeviceID,VolumeName,@{N='SizeGB';E={[math]::Round($_.Size/1GB,2)}},@{N='FreeGB';E={[math]::Round($_.FreeSpace/1GB,2)}} | ConvertTo-Json -Compress"
       );
@@ -272,17 +295,39 @@ async function inspectCategory(category) {
   }
 }
 
-export async function inspectWindowsSystem(category = "summary") {
+const INSPECTION_CACHE_TTL_MS = 15000;
+const CACHEABLE_CATEGORIES = new Set([
+  "display", "audio", "network", "bluetooth", "storage",
+  "applications", "startup", "services", "security", "updates", "devices", "peripherals"
+]);
+const inspectionCache = new Map();
+
+async function inspectCategoryCached(category, { fresh = false } = {}) {
+  if (!fresh && CACHEABLE_CATEGORIES.has(category)) {
+    const hit = inspectionCache.get(category);
+    if (hit && (Date.now() - hit.at) < INSPECTION_CACHE_TTL_MS) {
+      return { ...hit.data, cached: true, cacheAgeMs: Date.now() - hit.at };
+    }
+  }
+  const data = await inspectCategory(category);
+  if (CACHEABLE_CATEGORIES.has(category) && !data?.error) {
+    inspectionCache.set(category, { at: Date.now(), data });
+  }
+  return { ...data, cached: false };
+}
+
+export async function inspectWindowsSystem(category = "summary", options = {}) {
+  const fresh = Boolean(options?.fresh);
   const cat = String(category || "summary").trim().toLowerCase();
   if (cat === "summary") {
     const [display, power, storage, network, security, peripherals, session_health] = await Promise.all([
-      inspectCategory("display").catch(e => ({ category: "display", error: e.message })),
-      inspectCategory("power").catch(e => ({ category: "power", error: e.message })),
-      inspectCategory("storage").catch(e => ({ category: "storage", error: e.message })),
-      inspectCategory("network").catch(e => ({ category: "network", error: e.message })),
-      inspectCategory("security").catch(e => ({ category: "security", error: e.message })),
-      inspectCategory("peripherals").catch(e => ({ category: "peripherals", error: e.message })),
-      inspectCategory("session_health").catch(e => ({ category: "session_health", error: e.message }))
+      inspectCategoryCached("display", { fresh }).catch(e => ({ category: "display", error: e.message })),
+      inspectCategoryCached("power", { fresh: true }).catch(e => ({ category: "power", error: e.message })),
+      inspectCategoryCached("storage", { fresh }).catch(e => ({ category: "storage", error: e.message })),
+      inspectCategoryCached("network", { fresh }).catch(e => ({ category: "network", error: e.message })),
+      inspectCategoryCached("security", { fresh }).catch(e => ({ category: "security", error: e.message })),
+      inspectCategoryCached("peripherals", { fresh }).catch(e => ({ category: "peripherals", error: e.message })),
+      inspectCategoryCached("session_health", { fresh: true }).catch(e => ({ category: "session_health", error: e.message }))
     ]);
     return {
       ok: true,
@@ -293,7 +338,7 @@ export async function inspectWindowsSystem(category = "summary") {
   if (!SYSTEM_CATEGORIES.includes(cat)) {
     throw new Error(`Unsupported system category '${cat}'. Valid: summary, ${SYSTEM_CATEGORIES.join(", ")}`);
   }
-  const detail = await inspectCategory(cat);
+  const detail = await inspectCategoryCached(cat, { fresh });
   return { ok: true, ...detail };
 }
 

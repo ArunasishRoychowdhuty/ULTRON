@@ -2,6 +2,8 @@ import { spawn } from "node:child_process";
 import { readJson, writeJson } from "../memory/store.mjs";
 import { discoverLocalServer, normalizeOpenAIBase, probeOpenAIBase } from "../../engines/local-llm/probe.mjs";
 
+const revealCache = new Map();
+
 function runPowerShell(script, input) {
   return new Promise((resolve, reject) => {
     const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
@@ -24,8 +26,12 @@ async function protect(secret) {
 async function reveal(encrypted) {
   if (!encrypted) return "";
   if (process.platform !== "win32") return "";
+  if (revealCache.has(encrypted)) return revealCache.get(encrypted);
   const script = "$raw=[Console]::In.ReadToEnd(); $s=ConvertTo-SecureString $raw; [Console]::Out.Write([Net.NetworkCredential]::new('', $s).Password)";
-  return runPowerShell(script, encrypted);
+  const plain = await runPowerShell(script, encrypted);
+  if (revealCache.size >= 16) revealCache.clear();
+  revealCache.set(encrypted, plain);
+  return plain;
 }
 
 export async function getPublicProviderConfig() {
@@ -55,6 +61,7 @@ export async function saveProviderConfig(input) {
     next[key] = { apiBase, model, apiKeyEncrypted };
   }
   await writeJson("providers.json", next);
+  revealCache.clear();
   return getPublicProviderConfig();
 }
 

@@ -9,7 +9,7 @@ from typing import Any
 
 from google.antigravity import ToolContext
 
-from .desktop_lock import acquire_desktop_hardware_lock
+from .desktop_lock import acquire_desktop_hardware_lock, acquire_json_file_lock
 from .memory_store import append_audit, save_memory, search_memory_fts, utc_now
 from .paths import get_data_root, get_win_agent_exe, get_workspaces_root
 from .safety import is_kill_switch_active
@@ -296,6 +296,17 @@ def windows_send_action(
     return proc.stdout.strip() or json.dumps({"ok": False, "error": proc.stderr.strip()})
 
 
+def _has_symlink_ancestor(root: Path, target: Path) -> bool:
+    if root.is_symlink():
+        return True
+    cur = root
+    for part in target.relative_to(root).parts:
+        cur = cur / part
+        if cur.exists() and cur.is_symlink():
+            return True
+    return False
+
+
 def stage_file_proposal(workspace: str, file_path: str, content: str, reason: str, ctx: ToolContext | None = None) -> str:
     """Stage a proposed file edit into ULTRON Control Center's Pending Approvals queue (changes.json).
 
@@ -305,20 +316,26 @@ def stage_file_proposal(workspace: str, file_path: str, content: str, reason: st
         content: Complete replacement file content.
         reason: Concise explanation for the change.
     """
-    ws_root = (get_workspaces_root() / workspace).resolve()
-    projects_root = get_workspaces_root().resolve()
-    if not str(ws_root).startswith(str(projects_root)) or not ws_root.is_dir():
+    ws_clean = str(workspace or "").strip()
+    if not ws_clean or Path(ws_clean).is_absolute() or ".." in Path(ws_clean).parts:
         return json.dumps({"staged": False, "error": "Invalid workspace path"})
-    target = (ws_root / file_path).resolve()
-    if not str(target).startswith(str(ws_root)):
+    projects_root = get_workspaces_root().resolve()
+    ws_root = (projects_root / ws_clean).resolve()
+    if not ws_root.is_relative_to(projects_root) or ws_root == projects_root or not ws_root.is_dir() or ws_root.is_symlink():
+        return json.dumps({"staged": False, "error": "Invalid workspace path"})
+    rel_clean = str(file_path or "").strip()
+    if not rel_clean or Path(rel_clean).is_absolute():
+        return json.dumps({"staged": False, "error": "File path escapes workspace"})
+    target = (ws_root / rel_clean).resolve()
+    if not target.is_relative_to(ws_root) or _has_symlink_ancestor(ws_root, target):
         return json.dumps({"staged": False, "error": "File path escapes workspace"})
 
     existing = target.read_text(encoding="utf-8") if target.is_file() else None
     orig_hash = None if existing is None else hashlib.sha256(existing.encode("utf-8")).hexdigest()
     proposal = {
         "id": str(uuid.uuid4()),
-        "workspace": workspace,
-        "file": file_path.replace("\\", "/"),
+        "workspace": ws_clean,
+        "file": rel_clean.replace("\\", "/"),
         "content": content,
         "reason": reason[:1000],
         "status": "pending",
@@ -328,13 +345,14 @@ def stage_file_proposal(workspace: str, file_path: str, content: str, reason: st
     }
     changes_file = get_data_root() / "changes.json"
     changes_file.parent.mkdir(parents=True, exist_ok=True)
-    data = {"items": []}
-    if changes_file.exists():
-        data = json.loads(changes_file.read_text(encoding="utf-8"))
-    data.setdefault("items", []).insert(0, proposal)
-    tmp = changes_file.with_suffix(f".{uuid.uuid4()}.tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    tmp.replace(changes_file)
+    with acquire_json_file_lock("changes.json", owner="stage_file_proposal"):
+        data = {"items": []}
+        if changes_file.exists():
+            data = json.loads(changes_file.read_text(encoding="utf-8"))
+        data.setdefault("items", []).insert(0, proposal)
+        tmp = changes_file.with_suffix(f".{uuid.uuid4()}.tmp")
+        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        tmp.replace(changes_file)
 
     if ctx is not None:
         staged_ids = ctx.get_state("staged_proposals", [])
