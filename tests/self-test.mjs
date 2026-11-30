@@ -11,7 +11,7 @@ import { shutdownNativeAgent } from "../core/desktop/native-client.mjs";
 import { stageDirectoryDiffToQueue } from "../engines/code-engine/bridge.mjs";
 
 await ensureStore();
-assert.equal(toolDefinitions.length, 43, "Unified tool registry should expose forty-three tools");
+assert.equal(toolDefinitions.length, 44, "Unified tool registry should expose forty-four tools");
 const toolNames = new Set(toolDefinitions.map(t => t.function?.name));
 for (const expected of [
   "browser_open", "browser_navigate", "browser_snapshot", "browser_click",

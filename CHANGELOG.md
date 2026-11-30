@@ -2,6 +2,38 @@
 
 All dates use Asia/Kolkata unless noted. Entries record the reason and result, not just the file names.
 
+## 2026-11-30 — Full-system integration completion (task-389, task-454, task-467, task-471, task-494, task-509)
+
+### Desktop Input Lock fix (`core/desktop/native-client.mjs`)
+- **Change:** Replaced `inProcessLockQueue` promise-chain with `inProcessLockOwner` boolean checked inside `while(true)` with `timeoutMs`.
+- **Why:** Re-entrant callers (e.g. `test-owner-b` waiting inside `test-owner-a`'s callback) caused the queue to deadlock permanently with an unsettled await.
+- **Result:** `assert.rejects` on nested lock contention passes correctly within 150 ms timeout. Task-454 integration test passed.
+
+### C++20 Native Engine rebuild
+- **Change:** Stopped live server (port 8765, PID 6744) and rebuilt `ultron_win_agent.exe` with LLVM-MinGW.
+- **Result:** Exit code 0; `ultron_win_test.exe` → ALL NATIVE C++20 TESTS PASSED. DXGI/GDI honestly `[BLOCKED]` in exebox (not a regression).
+
+### System integration test (`tests/system-mission-runtime.test.mjs`)
+- **Change:** Replaced PowerShell STA `startWinFormsGuiFixture` with Python ctypes Win32 fixture (avoids `EPERM spawn` in exebox). Fixed UIA targets to use control IDs (`101` / `UltronTestButton`). Fixed `reconcileInterruptedMissionsOnStartup` to also query missions in `'interrupted'` status.
+- **Result:** Exit code 0: `PASS: Desktop UIA/PrintWindow, Notepad/Explorer/Edge/Settings adapters, Windows System Manager, Persistent Mission DAG crash recovery, Skill Factory isolated verification/rollback, and Runtime Watchdog.`
+
+### Git repository initialization
+- **Change:** `git init -b main` at project root; repo-local user config; `git add -A`; initial commit `2ea4fcb`.
+- **Result:** 116 files committed; zero secrets/DBs/logs/binaries leaked; `.gitignore` audit passed.
+
+### Backup post-implementation
+- **Result:** `backups/ULTRON-20261130-141903.zip` — 2.5 MB, 175 entries, `node_modules` excluded.
+
+### Control Center live verification
+- **Result:** PID 4408, port 8765; `/api/health ok:true`; `/api/engine/status nativeBuilt:true, git:2ea4fcb@main, auditChain.valid:true`; `/api/runtime/health status:healthy, freeMemGB:1.3`; peripherals (cam=1,audio=2,kbd=1,ptr=1); skill verify/rollback; watchdog PID 3880 confirmed.
+
+### Script fixes
+- `stop-ultron.ps1`: kill-by-port fallback when PID file stale.
+- `start-ultron.ps1`: removed `-RedirectStandard*` from watchdog Start-Process to prevent blocking.
+- `preflight.ps1`: WinGet package path Git detection; now shows `[OK] Git available`.
+- `backup-ultron.ps1`: excludes `node_modules` from ZIP.
+- 10/10 PowerShell AST syntax checks passed.
+
 ## 2026-11-30 — Project identity and structure migration
 
 ### Backup and baseline

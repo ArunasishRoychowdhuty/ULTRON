@@ -26,9 +26,11 @@ if (Test-Path $ollamaScript) {
 
 $alreadyHealthy = $false
 try {
-  Invoke-WebRequest -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 2 | Out-Null
-  Write-Host "ULTRON is already running at http://127.0.0.1:$Port" -ForegroundColor Green
-  $alreadyHealthy = $true
+  $h = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 2
+  if ($h.ok -eq $true) {
+    Write-Host "ULTRON is already running at http://127.0.0.1:$Port" -ForegroundColor Green
+    $alreadyHealthy = $true
+  }
 } catch {}
 
 if (-not $alreadyHealthy) {
@@ -50,7 +52,7 @@ if ($WithWatchdog) {
   }
   if (-not $wdAlive) {
     $wdScript = Join-Path $PSScriptRoot "watchdog-ultron.ps1"
-    $wdProc = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $wdScript, "-Port", "$Port") -WorkingDirectory $root -WindowStyle Hidden -PassThru
+    $wdProc = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $wdScript, "-Port", "$Port") -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $logs "watchdog.out.log") -RedirectStandardError (Join-Path $logs "watchdog.err.log")
     Set-Content $wdPidFile $wdProc.Id
     Write-Host "ULTRON watchdog started (PID=$($wdProc.Id))." -ForegroundColor Cyan
   }

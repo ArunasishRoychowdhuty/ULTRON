@@ -422,17 +422,23 @@ export class BrowserSession {
     }
 
     // Small delay to let initial JS render settle
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 300));
 
     this.currentUrl = validUrl;
-    try {
-      const titleRes = await this.sendCdp("Runtime.evaluate", {
-        expression: "document.title",
-        returnByValue: true
-      }, this.sessionId, 5000);
-      this.currentTitle = titleRes.result?.value || "";
-    } catch {
-      this.currentTitle = "";
+    let titleAttempts = 0;
+    while (titleAttempts < 3) {
+      try {
+        const titleRes = await this.sendCdp("Runtime.evaluate", {
+          expression: "document.title",
+          returnByValue: true
+        }, this.sessionId, 5000);
+        this.currentTitle = titleRes.result?.value || "";
+        if (this.currentTitle) break;
+      } catch {
+        this.currentTitle = "";
+      }
+      await new Promise((r) => setTimeout(r, 150));
+      titleAttempts++;
     }
 
     return {

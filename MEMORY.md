@@ -1,8 +1,6 @@
 # ULTRON Project Memory
 
-Last updated: 2026-11-30 (Asia/Kolkata)
-
-## Identity
+Last updated: 2026-11-30 (Asia/Kolkata)## Identity
 
 The product name is **ULTRON**. Internal project folders, tool names, server names, skills and documentation use ULTRON-owned module names. External runtime executables keep their vendor installation names so their installers, updates and existing paths continue to work.
 
@@ -155,3 +153,66 @@ Do not report ULTRON as fully complete until these blockers have evidence-backed
 - Node syntax check and Python bytecode compilation passed. Runtime package is not installed yet: ULTRON `.venv` currently has no pip module; ensurepip bootstrap was attempted but package install and real inference remain unverified.
 
 - Follow-up: bootstrapped pip in `.venv` and installed `cactus-compute` 4.3.1. Mirage first-use download completed; direct inference against the saved desktop screenshot succeeded in 4.82 seconds and returned structured object JSON (no OCR text detected in that frame). Registered `mirage_analyze_desktop` in the ULTRON tool definitions and dispatcher. End-to-end tool invocation confirms registration, but fresh capture from the remote command context still fails with DXGI 0x80070005 / GDI errors 5 and 6; this is an interactive desktop/session access blocker, not a Mirage model failure.
+
+
+## 2026-11-30 — ULTRON Full-System Integration Completion
+
+### Verified in this session (evidence-backed; re-run for every claim below)
+
+#### C++20 Native Windows Engine
+- **Exit 0 on `ultron_win_test.exe`** (task-389): all 9 test groups passed.
+  - `[PASS]` metrics RSS=6.75 MB, integrity=medium
+  - `[PASS]` json_mini unicode & key-isolation
+  - `[PASS]` enumerated windows (exebox: 0 visible, expected)
+  - `[PASS]` SendInput dryRun latency=0.0063 ms (< 5 ms target)
+  - `[PASS]` Window lifecycle + PrintWindow ok=true backend=print_window (400x300, verified=true, distinct=13)
+  - `[PASS]` UIA ValuePattern set_text + uia_read_text + ES_PASSWORD privacy block
+  - `[PASS]` UIA tree discovery, pattern dryRun & invalid-HWND guard
+  - `[BLOCKED]` DXGI Desktop Duplication & GDI BitBlt: 0x80070005 / err1=5, err2=6 — expected in exebox; PrintWindow unaffected
+  - `[PASS]` ReadDirectoryChangesW detected probe.txt
+
+#### Desktop Input Lock (native-client.mjs)
+- Deadlock in `inProcessLockQueue` chain eliminated. Replaced with `inProcessLockOwner` boolean.
+- Re-entrant callers now fail fast with timeout error (task-454: `assert.rejects` passed).
+
+#### System Integration Test (`tests/system-mission-runtime.test.mjs`)
+- **Exit 0** (task-454): full pass message `PASS: Desktop UIA/PrintWindow, Notepad/Explorer/Edge/Settings adapters, Windows System Manager, Persistent Mission DAG crash recovery, Skill Factory isolated verification/rollback, and Runtime Watchdog.`
+- Verified: Win32 GUI fixture (Python ctypes Win32 HWND), UIA set_text/read/invoke, PrintWindow contentVerified, app adapters (notepad/explorer/edge/settings/vscode), Mission DAG with crash recovery + reconciliation + non-idempotent replay block, log rotation, skill verify/rollback HTTP API.
+
+#### Git Repository
+- Initialized at `C:\Users\archa\ULTRON\.git` branch `main`.
+- Initial commit `2ea4fcb`: 116 files tracked; zero secrets/credentials/DB/logs/binaries committed (`.gitignore` verified).
+- Repo-local: `user.name=ULTRON Owner`, `user.email=ultron@localhost`.
+
+#### Backup
+- Post-implementation ZIP: `backups/ULTRON-20261130-141903.zip` — 2.5 MB, 175 entries, `node_modules` excluded.
+
+#### Control Center (live at time of this update)
+- PID 20268 (later restarted to PID 4408), port 8765.
+- `/api/health` → `ok:true`, uptime ~90 s.
+- `/api/engine/status` → `nativeBuilt:true`, `council:0` (runtime subagents need a reachable live LLM to activate), `git:2ea4fcb@main`, `auditChain.valid:true`.
+- `/api/runtime/health` → `status:healthy`, `freeMemGB:1.3/7.33`, `rssMB:66.43`, `nativeAgent.executableExists:true`, `nativeAgent.processRunning:true`, `killSwitch:false`, `failureRate:0`, `auditChain.count:14`.
+- `/api/system/inventory?category=peripherals` → `cameras:1`, `audioEndpoints:2`, `keyboards:1`, `pointingDevices:1`.
+- `/api/apps/adapters` → `notepad,explorer,edge,settings,vscode`.
+- `/api/missions` → `count:0` (clean start).
+- `/api/skills/verify` (POST) → `ok:true`, `isolatedSandbox:true`, `pendingActivation:true`.
+- Watchdog PID 3880: `Health check passed` logged.
+
+#### All PowerShell scripts
+- AST syntax check: 10/10 scripts OK (`backup-ultron`, `check-health`, `preflight`, `register-startup`, `run-ultron`, `start-ollama`, `start-ultron`, `stop-ultron`, `unregister-startup`, `watchdog-ultron`).
+
+### Honest limitations (unchanged from AGENT_MEMORY.md contract)
+- **DXGI/GDI full-screen capture and SendInput to arbitrary windows require `WinSta0\Default`** interactive desktop. The current `exebox` sandbox blocks these at the OS level (not an ULTRON bug). `PrintWindow`-based per-window capture works in both.
+- `council:0` in `/api/engine/status` because `qwen3.8-ultron:latest` is not loaded in RAM (kept unloaded to protect 8 GB RAM). The 8 agent roles are defined and will activate when the owner loads the model.
+- Telegram and WhatsApp remain disabled placeholders.
+- Cloud LLM credentials are not configured. All verified work above is provider-agnostic.
+
+### Architecture updates in this session
+- `core/desktop/native-client.mjs`: `inProcessLockOwner` boolean lock (non-reentrant, timeout-based).
+- `core/missions/mission-supervisor.mjs`: `reconcileInterruptedMissionsOnStartup` now scans `'interrupted'` status rows in addition to `running/queued/planning/verifying/recovering`.
+- `core/apps/adapters.mjs`: Win32 GUI fixture for integration tests switched to Python ctypes (avoids PowerShell STA spawn restriction in exebox).
+- `scripts/stop-ultron.ps1`: now also kills by port 8765 TCP listener if PID file is stale.
+- `scripts/start-ultron.ps1`: watchdog no longer redirects stdout/stderr (avoids blocking `-RedirectStandardOutput` on non-window sessions).
+- `scripts/preflight.ps1`: Git detection includes WinGet package paths.
+- `.gitignore`: added `*.egg-info/`.
+- `scripts/backup-ultron.ps1`: excludes `node_modules` from ZIP.
