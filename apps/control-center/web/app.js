@@ -1,0 +1,647 @@
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+const CHAT_STORAGE_KEY = "ultron.chat.history.v1";
+const SPEAK_STORAGE_KEY = "ultron.chat.speak.v1";
+const MAX_STORED_MESSAGES = 40;
+
+const state = { data: null, history: [], chatHydrated: false, busy: false, recognition: null };
+function esc(v = "") { return String(v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function toast(m) { const e = $("#toast"); e.textContent = m; e.classList.add("show"); setTimeout(() => e.classList.remove("show"), 2600); }
+async function api(url, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (options.method && options.method !== "GET" && options.method !== "DELETE") {
+    headers["content-type"] = "application/json";
+  }
+  const r = await fetch(url, { ...options, headers });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || "Request failed (" + r.status + ")");
+  return d;
+}
+
+function loadChatHistory() {
+  try {
+    const raw = localStorage.getItem(CHAT_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(m => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+      .slice(-MAX_STORED_MESSAGES);
+  } catch {
+    return [];
+  }
+}
+
+function saveChatHistory() {
+  try {
+    localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(state.history.slice(-MAX_STORED_MESSAGES)));
+  } catch {}
+}
+
+function speakText(text) {
+  const toggle = $("#speak-replies");
+  if (!toggle?.checked) return;
+  if (!("speechSynthesis" in window)) return;
+  const clean = String(text || "").replace(/[#*`_~]/g, " ").replace(/\s+/g, " ").trim();
+  if (!clean) return;
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(clean.slice(0, 1500));
+    utter.rate = 1.0;
+    window.speechSynthesis.speak(utter);
+  } catch {}
+}
+
+function page(name) {
+  $$(".page").forEach(x => x.classList.toggle("active", x.id === "page-" + name));
+  $$(".nav-item").forEach(x => x.classList.toggle("active", x.dataset.page === name));
+  $("#page-label").textContent = ({ overview: "Overview", chat: "Command Center", tasks: "Agent Tasks", memory: "Memory Core", skills: "Skill Engine", computer: "Desktop Control", settings: "Model & Settings" })[name] || name;
+}
+$$(".nav-item").forEach(b => b.addEventListener("click", () => page(b.dataset.page)));
+$$("[data-go]").forEach(b => b.addEventListener("click", () => page(b.dataset.go)));
+$("#refresh-btn").addEventListener("click", () => refresh().then(() => toast("System data refreshed.")).catch(e => toast(e.message)));
+
+function renderOverview() {
+  const d = state.data; if (!d) return;
+  $("#metric-memory").textContent = d.memory.length; $("#metric-skills").textContent = d.skills.filter(x => x.enabled !== false).length;
+  $("#metric-tasks").textContent = d.tasks.length; $("#metric-approvals").textContent = d.changes.length;
+  $("#last-updated").textContent = "UPDATED " + new Date().toLocaleTimeString();
+  $("#pc-cpu").textContent = d.pc.cpu; $("#pc-os").textContent = d.pc.platform + " · " + d.pc.release;
+  $("#pc-ram").textContent = (d.pc.totalGB - d.pc.freeGB).toFixed(1) + " / " + d.pc.totalGB + " GB";
+  $("#ram-bar").style.width = Math.min(100, (d.pc.totalGB - d.pc.freeGB) / d.pc.totalGB * 100) + "%";
+  $("#pc-uptime").textContent = d.pc.uptimeHours + "h"; $("#pc-cores").textContent = d.pc.cores + " CPU threads";
+  $("#activity-list").innerHTML = d.events.length ? d.events.slice(0, 6).map(e => '<div class="activity-row"><i class="activity-mark"></i><div class="activity-copy"><strong>' + esc(e.message) + '</strong><span>' + esc(e.type) + ' · ' + new Date(e.at).toLocaleString() + '</span></div></div>').join("") : '<div class="empty-state">No system activity yet.</div>';
+  const p = d.providers; $("#model-mode").textContent = (p.mode || "hybrid").toUpperCase() + " · " + (p.cloud.configured || p.local.configured ? "MODEL READY" : "NOT CONFIGURED");
+  $("#system-status").textContent = "ONLINE"; $("#chat-model-name").textContent = p.cloud.configured ? p.cloud.model : (p.local.configured ? p.local.model : "Model not configured");
+  $("#chat-model-desc").textContent = p.cloud.configured ? "Cloud reasoning available; hybrid routing enabled." : p.local.configured ? "Local model connected." : "Set up a local or cloud model to enable reasoning.";
+  renderHardware(d.pc);
+}
+function renderHardware(pc) { $("#desktop-hardware").innerHTML = [["Operating system", pc.platform + " " + pc.release], ["Processor", pc.cpu], ["Logical cores", pc.cores], ["Installed memory", pc.totalGB + " GB"], ["Free memory", pc.freeGB + " GB"], ["System uptime", pc.uptimeHours + " hours"]].map(x => '<div class="hardware-detail"><span>' + esc(x[0]) + '</span><strong>' + esc(x[1]) + '</strong></div>').join(""); }
+function renderTasks() {
+  const tasks = state.data?.tasks || [];
+  const missionsById = new Map((state.data?.missions || []).map(m => [m.id, m]));
+  $("#task-list").innerHTML = tasks.length ? tasks.map(t => {
+    const m = missionsById.get(t.id);
+    const nodes = m?.dagNodes || t.dagNodes || t.stages || [];
+    const status = m?.status || t.status || "unknown";
+    const canReconcile = status === "reconciliation_required";
+    const canResume = status === "paused" || status === "interrupted";
+    const canCancel = ["running", "queued", "planning", "paused", "interrupted", "reconciliation_required"].includes(status);
+    const controls = (canReconcile || canResume || canCancel)
+      ? '<div class="task-create-bottom" style="margin-top:10px;">' +
+        (canReconcile ? '<button class="primary-btn" data-mission-reconcile="confirm_completed" data-mission-id="' + esc(t.id) + '">Confirm External Step Done</button><button class="soft-btn" data-mission-reconcile="retry_node" data-mission-id="' + esc(t.id) + '">Authorize Retry</button>' : '') +
+        (canResume ? '<button class="primary-btn" data-mission-resume="' + esc(t.id) + '">Resume Checkpoint</button>' : '') +
+        (canCancel ? '<button class="soft-btn" data-mission-cancel="' + esc(t.id) + '">Cancel</button>' : '') +
+        '</div>'
+      : '';
+    return '<article class="panel task-card"><div class="task-card-top"><div><div class="eyebrow">' + esc(t.taskType || "AGENT MISSION") + (m?.riskTier ? ' · ' + esc(m.riskTier) : '') + (m?.checkpointId ? ' · ' + esc(m.checkpointId) : '') + '</div><h3>' + esc(t.objective) + '</h3></div><span class="task-status ' + esc(status) + '">' + esc(status.toUpperCase()) + '</span></div><div class="task-objective">Workspace: ' + esc(t.workspace || "—") + ' · Created ' + new Date(t.createdAt).toLocaleString() + '</div><div class="task-progress"><i style="width:' + Number(t.progress || 0) + '%"></i></div><div class="stage-list">' + nodes.map(s => '<span class="stage ' + esc(s.status) + '">' + esc(s.title || s.name) + ' · ' + esc(s.status) + (s.idempotent === false ? ' · non-idempotent' : '') + '</span>').join("") + '</div>' + controls + (t.error || m?.error ? '<div class="task-result">Status note: ' + esc(t.error || m?.error) + '</div>' : "") + (t.result ? '<div class="task-result">' + esc(t.result) + '</div>' : "") + '</article>';
+  }).join("") : '<div class="empty-state panel">No agent tasks yet.</div>';
+
+  $$("[data-mission-reconcile]").forEach(b => b.addEventListener("click", async () => {
+    try {
+      await api("/api/missions/" + b.dataset.missionId + "/reconcile", { method: "POST", body: JSON.stringify({ decision: b.dataset.missionReconcile }) });
+      await refresh();
+      toast("Mission node reconciled.");
+    } catch (e) { toast(e.message); }
+  }));
+  $$("[data-mission-resume]").forEach(b => b.addEventListener("click", async () => {
+    try {
+      await api("/api/missions/" + b.dataset.missionResume + "/resume", { method: "POST", body: "{}" });
+      await refresh();
+      toast("Mission resumed from checkpoint.");
+    } catch (e) { toast(e.message); }
+  }));
+  $$("[data-mission-cancel]").forEach(b => b.addEventListener("click", async () => {
+    try {
+      await api("/api/missions/" + b.dataset.missionCancel + "/cancel", { method: "POST", body: "{}" });
+      await refresh();
+      toast("Mission cancelled.");
+    } catch (e) { toast(e.message); }
+  }));
+}
+function renderChanges() {
+  const rows = state.data?.changes || [];
+  const el = $("#changes-list"); if (!el) return;
+  el.innerHTML = rows.length ? rows.map(x => {
+    const stats = (x.isNewFile ? "NEW FILE · " : "") + "+" + Number(x.added || 0) + " / -" + Number(x.removed || 0) + " lines";
+    const sourceTag = x.source ? " · " + esc(x.source.toUpperCase()) : "";
+    const diffText = x.diff || x.preview || "";
+    const fullContentBlock = typeof x.content === "string"
+      ? '<details style="margin:8px 0;"><summary style="cursor:pointer;font-size:12px;opacity:.85;">View full proposed file (' + Number(x.contentLength || x.content.length) + ' chars)</summary><pre class="task-result" style="max-height:360px;overflow:auto;">' + esc(x.content) + '</pre></details>'
+      : "";
+    return '<article class="panel task-card"><div class="task-card-top"><div><div class="eyebrow">OWNER APPROVAL · ' + esc(x.workspace) + sourceTag + ' · ' + esc(stats) + '</div><h3>' + esc(x.file) + '</h3></div><span class="task-status">PENDING</span></div><p class="task-objective">' + esc(x.reason) + '</p><pre class="task-result" style="max-height:420px;overflow:auto;">' + esc(diffText) + '</pre>' + fullContentBlock + '<div class="task-create-bottom"><button class="soft-btn" data-reject-change="' + esc(x.id) + '">Reject</button><button class="primary-btn" data-approve-change="' + esc(x.id) + '">Approve & apply</button></div></article>';
+  }).join("") : '<div class="empty-state panel">No changes awaiting review.</div>';
+  $$("[data-approve-change]").forEach(b => b.addEventListener("click", async () => { if (!confirm("Apply this proposed change to the project workspace?")) return; try { await api("/api/changes/" + b.dataset.approveChange + "/approve", { method: "POST", body: "{}" }); await refresh(); toast("Approved change applied."); } catch (e) { toast(e.message); } }));
+  $$("[data-reject-change]").forEach(b => b.addEventListener("click", async () => { try { await api("/api/changes/" + b.dataset.rejectChange + "/reject", { method: "POST", body: "{}" }); await refresh(); toast("Proposal rejected."); } catch (e) { toast(e.message); } }));
+
+  const recentEl = $("#recent-changes-list");
+  if (recentEl) {
+    const recent = state.data?.recentChanges || [];
+    recentEl.innerHTML = recent.length ? recent.map(x => {
+      const canRollback = x.status === "approved";
+      return '<article class="panel task-card"><div class="task-card-top"><div><div class="eyebrow">' + esc(x.workspace) + ' · ' + esc((x.source || "ultron").toUpperCase()) + '</div><h3>' + esc(x.file) + '</h3></div><span class="task-status ' + esc(x.status) + '">' + esc((x.status || "").toUpperCase()) + '</span></div><p class="task-objective">' + esc(x.reason || "") + '</p>' + (canRollback ? '<div class="task-create-bottom"><span class="muted small">Applied ' + new Date(x.reviewedAt || x.createdAt).toLocaleString() + '</span><button class="soft-btn" data-rollback-change="' + esc(x.id) + '">Rollback change</button></div>' : '') + '</article>';
+    }).join("") : '<div class="empty-state panel">No applied changes yet.</div>';
+    $$("[data-rollback-change]").forEach(b => b.addEventListener("click", async () => {
+      if (!confirm("Revert this file change back to its pre-approval backup?")) return;
+      try { await api("/api/changes/" + b.dataset.rollbackChange + "/rollback", { method: "POST", body: "{}" }); await refresh(); toast("Change rolled back."); }
+      catch (e) { toast(e.message); }
+    }));
+  }
+}
+function renderMemory() {
+  const q = ($("#memory-search").value || "").toLowerCase();
+  const rows = (state.data?.memory || []).filter(x => (x.text + " " + (x.tier || "") + " " + x.category + " " + (x.rootCause || "") + " " + (x.verifiedFix || "")).toLowerCase().includes(q));
+  $("#memory-list").innerHTML = rows.length ? rows.map(x => {
+    const tierLabel = (x.tier || x.category || "semantic").toUpperCase();
+    const extra = (x.rootCause ? '<p><strong>Root cause:</strong> ' + esc(x.rootCause) + '</p>' : '') + (x.verifiedFix ? '<p><strong>Verified fix:</strong> ' + esc(x.verifiedFix) + '</p>' : '');
+    return '<article class="memory-item"><div><strong>' + esc(tierLabel) + ' · ' + new Date(x.createdAt).toLocaleDateString() + (x.source ? ' · ' + esc(x.source) : '') + '</strong><p>' + esc(x.text) + '</p>' + extra + '</div><button data-delete-memory="' + esc(x.id) + '">Remove</button></article>';
+  }).join("") : '<div class="empty-state panel">No matching memories.</div>';
+  $$("[data-delete-memory]").forEach(b => b.addEventListener("click", async () => { try { await api("/api/memory/" + b.dataset.deleteMemory, { method: "DELETE" }); await refresh(); toast("Memory removed."); } catch (e) { toast(e.message); } }));
+}
+function renderSkills() {
+  const rows = state.data?.skills || [];
+  $("#skill-list").innerHTML = rows.length ? rows.map(s => {
+    const enabled = s.enabled !== false;
+    const pending = s.pendingActivation === true;
+    const canActivate = pending && s.sandboxVerified === true && typeof s.benchmarkScore === "number" && Number.isFinite(s.benchmarkScore);
+    const stateLabel = pending ? (canActivate ? "APPROVE & ENABLE" : "VALIDATION REQUIRED") : (enabled ? "ENABLED" : "DISABLED");
+    const disabled = pending && !canActivate ? "disabled" : "";
+    const metaBadges = [
+      "v" + Number(s.version || 1),
+      s.sandboxVerified ? "SANDBOX VERIFIED" : "UNVERIFIED",
+      typeof s.benchmarkScore === "number" && Number.isFinite(s.benchmarkScore) && s.benchmarkScore > 0 ? "SCORE " + s.benchmarkScore : ""
+    ].filter(Boolean).join(" · ");
+    const instructions = s.instructions
+      ? '<details class="skill-details"><summary>Review full instructions</summary><pre style="white-space:pre-wrap;max-height:240px;overflow:auto;">' + esc(s.instructions) + '</pre></details>'
+      : '';
+    const actionBar = '<div class="task-create-bottom" style="margin-top:8px;">' +
+      (s.instructions ? '<button class="soft-btn" type="button" data-skill-verify="' + esc(s.id) + '">Verify in Sandbox</button>' : '') +
+      (Number(s.version || 1) > 1 ? '<button class="soft-btn" type="button" data-skill-rollback="' + esc(s.id) + '">Rollback</button>' : '') +
+      '</div>';
+    return '<article class="skill-card"><div class="skill-card-top"><small>' + esc(s.category || "CUSTOM") + ' · ' + esc(metaBadges) + (pending ? ' · AWAITING OWNER REVIEW' : '') + '</small><button class="switch ' + (enabled ? "on" : "") + '" data-skill-toggle="' + esc(s.id) + '" data-enabled="' + enabled + '" data-pending="' + pending + '" ' + disabled + '>' + stateLabel + '</button></div><h3>' + esc(s.name) + '</h3><p>' + esc(s.description) + '</p>' + instructions + actionBar + (pending ? '<p class="muted small">Benchmark passed. Review the instructions above; this skill remains disabled until you approve it.</p>' : '') + '</article>';
+  }).join("") : '<div class="empty-state panel">No skills available.</div>';
+  $$("[data-skill-toggle]").forEach(b => b.addEventListener("click", async () => {
+    if (b.dataset.pending === "true" && !window.confirm("Enable this benchmarked skill? Continue only after reviewing its full instructions.")) return;
+    try {
+      await api("/api/skills/" + b.dataset.skillToggle, { method: "POST", body: JSON.stringify({ enabled: b.dataset.enabled !== "true" }) });
+      await refresh();
+      toast("Skill status updated.");
+    } catch (e) { toast(e.message); }
+  }));
+  $$("[data-skill-verify]").forEach(b => b.addEventListener("click", async () => {
+    const s = rows.find(x => x.id === b.dataset.skillVerify);
+    if (!s) return;
+    b.disabled = true;
+    try {
+      const r = await api("/api/skills/verify", {
+        method: "POST",
+        body: JSON.stringify({ id: s.id, name: s.name, description: s.description, instructions: s.instructions, category: s.category })
+      });
+      await refresh();
+      toast(r.passed ? "Isolated sandbox & benchmark passed (score " + r.score + ")." : "Sandbox verification failed.");
+    } catch (e) { toast(e.message); } finally { b.disabled = false; }
+  }));
+  $$("[data-skill-rollback]").forEach(b => b.addEventListener("click", async () => {
+    if (!confirm("Roll back this skill to its previous backup version?")) return;
+    try {
+      await api("/api/skills/" + b.dataset.skillRollback + "/rollback", { method: "POST", body: "{}" });
+      await refresh();
+      toast("Skill rolled back.");
+    } catch (e) { toast(e.message); }
+  }));
+}
+function renderSettings() {
+  const p = state.data?.providers; if (!p) return;
+  $("#provider-mode").value = p.mode || "hybrid"; $("#cloud-base").value = p.cloud.apiBase || ""; $("#cloud-model").value = p.cloud.model || "";
+  $("#local-base").value = p.local.apiBase || ""; $("#local-model").value = p.local.model || "";
+  $("#cloud-state").textContent = p.cloud.configured ? "CONFIGURED" : "NOT SET"; $("#cloud-state").classList.toggle("ready", p.cloud.configured);
+  $("#local-state").textContent = p.local.configured ? "CONFIGURED" : "OPTIONAL"; $("#local-state").classList.toggle("ready", p.local.configured);
+}
+function renderSafetyControls() {
+  const active = Boolean(state.data?.killSwitch);
+  const statusEl = $("#kill-switch-status");
+  const btnEl = $("#kill-switch-btn");
+  if (statusEl) statusEl.textContent = active ? "Safety Kill-Switch: ACTIVE (Execution Halted)" : "Safety Kill-Switch: INACTIVE";
+  if (btnEl) btnEl.textContent = active ? "Release Kill-Switch" : "Activate Kill-Switch";
+}
+
+async function refreshEngineStatus() {
+  const el = $("#engine-status-grid");
+  if (!el) return;
+  try {
+    const e = await api("/api/engine/status");
+    const disc = e.localLlm?.serverDiscovery || {};
+    const llmModels = disc.models?.length || e.localLlm?.ggufModels?.length || 0;
+    const llmText = disc.found
+      ? "READY (" + (disc.serverType || "local") + ", " + llmModels + " models)"
+      : (e.localLlm?.llamaServerInstall?.installed ? "STANDBY (llama-server)" : "OFFLINE");
+    const mujocoText = e.mujoco?.ok
+      ? "READY (MuJoCo " + (e.mujoco.mujocoVersion || "") + " / " + (e.mujoco.backend || "glfw") + ")"
+      : "NOT READY";
+    const agy = e.antigravitySdk || {};
+    const runtimeSubs = agy.runtimeSubagents?.length || 0;
+    const agyText = agy.ok
+      ? "READY (" + runtimeSubs + "/8 active subagents" + (agy.operationalReady ? ", provider live" : ", provider offline") + ")"
+      : "NOT READY";
+    const gitText = e.git?.available
+      ? (e.git.repoInitialized ? "READY (" + (e.git.branch || "git") + "@" + (e.git.headCommit || "head") + ")" : (e.git.version || "CLI ONLY (no .git)"))
+      : "MISSING";
+    const rows = [
+      ["Native C++20 Engine", e.nativeWindowsEngine?.built ? "READY (" + (e.nativeWindowsEngine.processRssMB || 0) + " MB RSS)" : "NOT BUILT"],
+      ["Google Antigravity SDK", agyText],
+      ["Code Engine (Prime CLI)", e.codeEngine?.installed ? "READY v" + (e.codeEngine.version || "") : "MISSING"],
+      ["Local LLM Runtime", llmText],
+      ["Assistant & Watchdog", (e.runtimeHealth?.status || "unknown").toUpperCase() + " (" + (e.runtimeHealth?.rssMB || 0) + " MB RSS · Hermes MCP " + (e.assistantRuntime?.ultronEngineeringMcpRegistered ? "ON" : "OFF") + ")"],
+      ["MuJoCo Offscreen Renderer", mujocoText],
+      ["Git Rollback VCS", gitText],
+      ["5-Tier FTS5 Memory", (e.memoryStats?.total ?? 0) + " records"],
+      ["Audit Hash Chain", e.auditChain?.valid ? "VALID (" + (e.auditChain.count || 0) + " entries)" : "CHECK REQUIRED"]
+    ];
+    el.innerHTML = rows.map(r => '<div class="hardware-detail"><span>' + esc(r[0]) + '</span><strong>' + esc(r[1]) + '</strong></div>').join("");
+    const autoEl = $("#desktop-automation-status");
+    if (autoEl) {
+      autoEl.dataset.mujocoStatus = mujocoText;
+    }
+  } catch (err) {
+    el.innerHTML = '<div class="hardware-detail"><span>Engine Status</span><strong>' + esc(err.message) + '</strong></div>';
+  }
+}
+
+async function refreshDesktopControl() {
+  const powerEl = $("#desktop-power");
+  const winEl = $("#desktop-windows");
+  const autoEl = $("#desktop-automation-status");
+  if (!powerEl && !winEl && !autoEl) return;
+  try {
+    const d = await api("/api/computer/windows");
+    if (powerEl) {
+      const p = d.power || {};
+      if (p.ok === false) {
+        powerEl.innerHTML = '<div class="hardware-detail"><span>Power Telemetry</span><strong>' + esc(p.error || "Unavailable") + '</strong></div>';
+      } else {
+        const ac = p.acOnline === true ? "AC Plugged In" : p.acOnline === false ? "On Battery" : "Unknown";
+        const pct = p.batteryPercent !== undefined && p.batteryPercent !== 255 ? p.batteryPercent + "%" : "N/A";
+        const saver = p.batterySaver ? "ON" : "OFF";
+        powerEl.innerHTML = [
+          ["Power Source", ac],
+          ["Battery Level", pct + (p.charging ? " (Charging)" : "")],
+          ["Battery Saver", saver]
+        ].map(r => '<div class="hardware-detail"><span>' + esc(r[0]) + '</span><strong>' + esc(r[1]) + '</strong></div>').join("");
+      }
+    }
+    if (autoEl) {
+      const mujocoText = autoEl.dataset.mujocoStatus || "Checked in Engine Status";
+      autoEl.innerHTML = [
+        ["CDP Headless Browser", d.browserOpen ? "ACTIVE SESSION" : "IDLE (READY)"],
+        ["MuJoCo Renderer", mujocoText]
+      ].map(r => '<div class="hardware-detail"><span>' + esc(r[0]) + '</span><strong>' + esc(r[1]) + '</strong></div>').join("");
+    }
+    if (winEl) {
+      const list = Array.isArray(d.windows) ? d.windows.slice(0, 10) : [];
+      if (!list.length) {
+        winEl.innerHTML = '<div class="empty-state">No visible windows detected.</div>';
+      } else {
+        winEl.innerHTML = list.map(w =>
+          '<div class="hardware-detail" style="flex-direction:column;align-items:flex-start;gap:6px;">' +
+            '<div><strong>' + esc(w.title || "(Untitled)") + '</strong> <small class="muted">HWND ' + esc(w.hwnd) + '</small></div>' +
+            '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+              '<button class="soft-btn" type="button" data-win-action="focus" data-hwnd="' + esc(w.hwnd) + '">Focus</button>' +
+              '<button class="soft-btn" type="button" data-win-action="minimize" data-hwnd="' + esc(w.hwnd) + '">Min</button>' +
+              '<button class="soft-btn" type="button" data-win-action="maximize" data-hwnd="' + esc(w.hwnd) + '">Max</button>' +
+              '<button class="soft-btn" type="button" data-win-action="restore" data-hwnd="' + esc(w.hwnd) + '">Restore</button>' +
+              '<button class="soft-btn" type="button" data-win-uia="' + esc(w.hwnd) + '">UIA</button>' +
+              '<button class="soft-btn" type="button" data-win-cap="' + esc(w.hwnd) + '">Capture</button>' +
+              '<button class="soft-btn" type="button" data-win-action="close_safe" data-hwnd="' + esc(w.hwnd) + '">Close</button>' +
+            '</div>' +
+          '</div>'
+        ).join("");
+        $$("[data-win-action]", winEl).forEach(btn => {
+          btn.addEventListener("click", async () => {
+            const action = btn.dataset.winAction;
+            const hwnd = Number(btn.dataset.hwnd);
+            try {
+              await api("/api/computer/window", { method: "POST", body: JSON.stringify({ action, hwnd }) });
+              toast("Window action '" + action + "' executed.");
+              await refreshDesktopControl();
+            } catch (e) {
+              toast(e.message);
+            }
+          });
+        });
+        $$("[data-win-uia]", winEl).forEach(btn => {
+          btn.addEventListener("click", async () => {
+            const hwnd = Number(btn.dataset.winUia);
+            const outEl = $("#uia-inspect-output");
+            try {
+              const r = await api("/api/computer/uia", { method: "POST", body: JSON.stringify({ mode: "tree", hwnd, maxDepth: 3, maxNodes: 25 }) });
+              if (outEl) outEl.textContent = "UIA HWND " + hwnd + ": " + (r.nodeCount || 0) + " nodes (" + (r.nodes || []).slice(0, 6).map(n => n.controlType + ":" + (n.name || n.automationId || "?")).join(", ") + ")";
+            } catch (e) { toast(e.message); }
+          });
+        });
+        $$("[data-win-cap]", winEl).forEach(btn => {
+          btn.addEventListener("click", async () => {
+            const hwnd = Number(btn.dataset.winCap);
+            const outEl = $("#uia-inspect-output");
+            try {
+              const r = await api("/api/computer/capture", { method: "POST", body: JSON.stringify({ hwnd }) });
+              if (outEl) outEl.textContent = r.ok ? "Captured " + r.width + "x" + r.height + " (" + r.backend + ", verified=" + r.contentVerified + ") -> " + r.outputPath : ("Capture error: " + r.error);
+            } catch (e) { toast(e.message); }
+          });
+        });
+      }
+    }
+  } catch (err) {
+    if (winEl) winEl.innerHTML = '<div class="hardware-detail"><span>Desktop Status</span><strong>' + esc(err.message) + '</strong></div>';
+  }
+}
+
+function hydrateChatFromServer() {
+  if (state.chatHydrated) return;
+  const serverHist = state.data?.chatHistory;
+  if (Array.isArray(serverHist) && serverHist.length) {
+    state.chatHydrated = true;
+    state.history = serverHist.map(m => ({ role: m.role, content: m.content, meta: m.meta || "SAVED" }));
+    saveChatHistory();
+    const box = $("#chat-messages");
+    if (box) {
+      const greeting = box.firstElementChild;
+      box.innerHTML = "";
+      if (greeting) box.appendChild(greeting);
+      for (const m of state.history) addMessage(m.role, m.content, m.meta || "SAVED");
+    }
+  } else {
+    state.chatHydrated = true;
+  }
+}
+
+async function refresh() { state.data = await api("/api/state"); hydrateChatFromServer(); renderOverview(); renderTasks(); renderChanges(); renderMemory(); renderSkills(); renderSettings(); renderSafetyControls(); refreshEngineStatus(); refreshDesktopControl(); }
+
+function addMessage(role, content, meta = "") {
+  const wrap = document.createElement("div"); wrap.className = role === "user" ? "user-message" : "assistant-message";
+  wrap.innerHTML = '<div class="bubble-avatar">' + (role === "user" ? "A" : "U") + '</div><div class="bubble"><div class="bubble-meta">' + (role === "user" ? "YOU" : "ULTRON") + '<span>' + esc(meta || "JUST NOW") + '</span></div><p>' + esc(content) + '</p></div>';
+  $("#chat-messages").appendChild(wrap); $("#chat-messages").scrollTop = $("#chat-messages").scrollHeight;
+}
+
+function restoreChat() {
+  state.history = loadChatHistory();
+  if (!state.history.length) return;
+  for (const m of state.history) {
+    addMessage(m.role, m.content, m.meta || "SAVED");
+  }
+}
+
+const speakToggle = $("#speak-replies");
+if (speakToggle) {
+  try { speakToggle.checked = localStorage.getItem(SPEAK_STORAGE_KEY) === "1"; } catch {}
+  speakToggle.addEventListener("change", () => {
+    try { localStorage.setItem(SPEAK_STORAGE_KEY, speakToggle.checked ? "1" : "0"); } catch {}
+    if (!speakToggle.checked && "speechSynthesis" in window) {
+      try { window.speechSynthesis.cancel(); } catch {}
+    }
+    toast(speakToggle.checked ? "Spoken replies enabled." : "Spoken replies disabled.");
+  });
+}
+
+const clearChatBtn = $("#clear-chat-btn");
+if (clearChatBtn) {
+  clearChatBtn.addEventListener("click", async () => {
+    state.history = [];
+    saveChatHistory();
+    await api("/api/chat/history", { method: "DELETE" }).catch(() => {});
+    const box = $("#chat-messages");
+    if (box) {
+      box.innerHTML = '<div class="assistant-message"><div class="bubble-avatar">U</div><div class="bubble"><div class="bubble-meta">ULTRON <span>JUST NOW</span></div><p>Chat history cleared. What should we work on next?</p></div></div>';
+    }
+    toast("Chat history cleared.");
+  });
+}
+
+const killSwitchBtn = $("#kill-switch-btn");
+if (killSwitchBtn) {
+  killSwitchBtn.addEventListener("click", async () => {
+    const next = !Boolean(state.data?.killSwitch);
+    try {
+      await api("/api/safety/kill-switch", { method: "POST", body: JSON.stringify({ active: next }) });
+      await refresh();
+      toast(next ? "Emergency Kill-Switch activated." : "Emergency Kill-Switch cleared.");
+    } catch (e) { toast(e.message); }
+  });
+}
+
+const syncHermesBtn = $("#sync-hermes-btn");
+if (syncHermesBtn) {
+  syncHermesBtn.addEventListener("click", async () => {
+    syncHermesBtn.disabled = true;
+    try {
+      const r = await api("/api/sync/hermes", { method: "POST", body: "{}" });
+      await refresh();
+      toast(`Hermes synced (${r.memory?.imported || 0} memories, ${r.skills?.imported || 0} skills).`);
+    } catch (e) { toast(e.message); }
+    finally { syncHermesBtn.disabled = false; }
+  });
+}
+
+const refreshEngineBtn = $("#refresh-engine-btn");
+if (refreshEngineBtn) {
+  refreshEngineBtn.addEventListener("click", () => refreshEngineStatus().then(() => toast("Engine readiness refreshed.")));
+}
+
+const refreshWindowsBtn = $("#refresh-windows-btn");
+if (refreshWindowsBtn) {
+  refreshWindowsBtn.addEventListener("click", () => refreshDesktopControl().then(() => toast("Desktop state refreshed.")));
+}
+
+const browserCloseBtn = $("#browser-close-btn");
+if (browserCloseBtn) {
+  browserCloseBtn.addEventListener("click", async () => {
+    try {
+      await api("/api/computer/browser", { method: "POST", body: JSON.stringify({ action: "close" }) });
+      await refreshDesktopControl();
+      toast("Headless browser closed.");
+    } catch (e) { toast(e.message); }
+  });
+}
+
+const probeLocalBtn = $("#probe-local-btn");
+if (probeLocalBtn) {
+  probeLocalBtn.addEventListener("click", async () => {
+    const statusEl = $("#local-probe-status");
+    probeLocalBtn.disabled = true;
+    if (statusEl) statusEl.textContent = "Probing local LLM endpoints…";
+    try {
+      const r = await api("/api/providers/probe");
+      const disc = r.discovered || {};
+      const models = Array.isArray(disc.models) ? disc.models : [];
+      if (disc.found && disc.apiBase) {
+        $("#local-base").value = disc.apiBase;
+        if (models.length > 0 && !$("#local-model").value.trim()) {
+          $("#local-model").value = models[0];
+        }
+        if (statusEl) {
+          statusEl.textContent = "Detected " + (disc.serverType || "local") + " at " + disc.apiBase + " (" + models.length + " model" + (models.length === 1 ? "" : "s") + (models.length ? ": " + models.slice(0, 3).join(", ") : "") + ")";
+        }
+        toast("Local LLM endpoint detected.");
+      } else {
+        const ggufCount = r.status?.ggufModels?.length || 0;
+        if (statusEl) {
+          statusEl.textContent = "No running OpenAI-compatible local server found. GGUF files on disk: " + ggufCount + ".";
+        }
+        toast("No active local LLM server detected.");
+      }
+    } catch (e) {
+      if (statusEl) statusEl.textContent = e.message;
+      toast(e.message);
+    } finally {
+      probeLocalBtn.disabled = false;
+    }
+  });
+}
+
+async function sendChat() {
+  if (state.busy) return; const input = $("#chat-input"), text = input.value.trim(); if (!text) return;
+  state.busy = true; $("#send-btn").disabled = true; $("#send-btn").textContent = "Thinking…";
+  const nowLabel = new Date().toLocaleTimeString();
+  addMessage("user", text, nowLabel);
+  const history = state.history.slice(-12).map(x => ({ role: x.role, content: x.content }));
+  state.history.push({ role: "user", content: text, meta: nowLabel });
+  saveChatHistory();
+  input.value = "";
+  try {
+    const r = await api("/api/chat", { method: "POST", body: JSON.stringify({ text, history }) });
+    const meta = (r.provider || "model").toUpperCase() + " · " + (r.model || "");
+    addMessage("assistant", r.answer, meta);
+    state.history.push({ role: "assistant", content: r.answer, meta });
+    saveChatHistory();
+    speakText(r.answer);
+    if (r.transcript?.length) toast("ULTRON used " + r.transcript.length + " tool(s).");
+    await refresh();
+  } catch (e) {
+    addMessage("assistant", "I couldn't complete that request: " + e.message, "ERROR");
+    toast(e.message);
+  } finally {
+    state.busy = false; $("#send-btn").disabled = false; $("#send-btn").innerHTML = 'Send <span>↑</span>';
+  }
+}
+$("#send-btn").addEventListener("click", sendChat); $("#chat-input").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); } });
+
+$("#create-task-btn").addEventListener("click", async () => {
+  const objective = $("#task-objective").value.trim(); if (objective.length < 10) return toast("Write a more specific task objective.");
+  const b = $("#create-task-btn"); b.disabled = true; b.textContent = "Starting…";
+  try { const r = await api("/api/tasks", { method: "POST", body: JSON.stringify({ objective, type: $("#task-type").value, workspace: $("#task-workspace").value.trim() }) }); $("#task-objective").value = ""; await refresh(); toast("Agent workflow started."); page("tasks"); pollTask(r.id); }
+  catch (e) { toast(e.message); } finally { b.disabled = false; b.innerHTML = 'Start agent workflow <span>→</span>'; }
+});
+async function pollTask(id) { for (let i = 0; i < 120; i++) { await new Promise(r => setTimeout(r, 4000)); await refresh().catch(() => {}); const t = state.data?.tasks.find(x => x.id === id); if (!t || ["completed", "failed", "cancelled", "reconciliation_required"].includes(t.status)) break; } }
+
+$("#save-memory-btn").addEventListener("click", async () => {
+  const text = $("#memory-text").value.trim(); if (!text) return toast("Enter a memory first.");
+  try { await api("/api/memory", { method: "POST", body: JSON.stringify({ text, category: $("#memory-category").value }) }); $("#memory-text").value = ""; await refresh(); toast("Memory saved."); } catch (e) { toast(e.message); }
+});
+$("#memory-search").addEventListener("input", renderMemory);
+$("#create-skill-btn").addEventListener("click", async () => {
+  const input = { name: $("#skill-name").value.trim(), description: $("#skill-description").value.trim(), instructions: $("#skill-instructions").value.trim(), category: $("#skill-category").value };
+  try { await api("/api/skills", { method: "POST", body: JSON.stringify(input) }); $("#skill-name").value = ""; $("#skill-description").value = ""; $("#skill-instructions").value = ""; await refresh(); toast("Skill added to the unified registry."); } catch (e) { toast(e.message); }
+});
+$("#save-settings-btn").addEventListener("click", async () => {
+  const b = $("#save-settings-btn"); b.disabled = true; b.textContent = "Saving…";
+  try { await api("/api/providers", { method: "POST", body: JSON.stringify({ mode: $("#provider-mode").value, cloud: { apiBase: $("#cloud-base").value, model: $("#cloud-model").value, apiKey: $("#cloud-key").value }, local: { apiBase: $("#local-base").value, model: $("#local-model").value, apiKey: $("#local-key").value } }) }); $("#cloud-key").value = ""; $("#local-key").value = ""; $("#settings-result").textContent = "Saved. API keys are encrypted for this Windows user."; await refresh(); toast("Model settings saved."); }
+  catch (e) { $("#settings-result").textContent = e.message; toast(e.message); } finally { b.disabled = false; b.textContent = "Save model settings"; }
+});
+$$("[data-app]").forEach(b => b.addEventListener("click", async () => { const r = $("#computer-result"); r.textContent = "Launching " + b.dataset.app + "…"; try { await api("/api/computer/launch", { method: "POST", body: JSON.stringify({ app: b.dataset.app }) }); r.textContent = b.dataset.app + " launch request sent."; toast("Application launched."); } catch (e) { r.textContent = e.message; toast(e.message); } }));
+$("#voice-btn").addEventListener("click", async () => {
+  const lang = $("#voice-lang")?.value || "en-IN";
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    $("#voice-status").textContent = "Listening (Win Speech)…";
+    try {
+      const r = await api("/api/system/action", { method: "POST", body: JSON.stringify({ action: "voice_listen_once", params: { timeoutSeconds: 5 } }) });
+      if (r.text) $("#chat-input").value = r.text;
+      toast(r.ok ? "Speech captured." : "No speech detected.");
+    } catch (e) { toast(e.message); }
+    finally { $("#voice-status").textContent = "Voice input"; }
+    return;
+  }
+  if (state.recognition) { state.recognition.stop(); state.recognition = null; $("#voice-status").textContent = "Voice input"; return; }
+  const rec = new SR(); state.recognition = rec; rec.lang = lang; rec.interimResults = true; rec.continuous = false; $("#voice-status").textContent = "Listening (" + lang + ")…";
+  rec.onresult = e => { let t = ""; for (let i = e.resultIndex; i < e.results.length; i++) t += e.results[i][0].transcript; $("#chat-input").value = t; };
+  rec.onerror = e => { $("#voice-status").textContent = "Voice error: " + e.error; state.recognition = null; }; rec.onend = () => { $("#voice-status").textContent = "Voice input"; state.recognition = null; }; rec.start();
+});
+
+let cameraStream = null;
+const refreshSystemBtn = $("#refresh-system-btn");
+if (refreshSystemBtn) {
+  const loadSys = async () => {
+    const cat = $("#sys-category")?.value || "peripherals";
+    const view = $("#system-inventory-view");
+    if (view) view.textContent = "Inspecting " + cat + "…";
+    try {
+      const r = await api("/api/system/inventory?category=" + encodeURIComponent(cat));
+      if (view) {
+        if (cat === "peripherals") {
+          const rows = [
+            ["Cameras", (r.cameras || []).map(c => c.Name + " (" + c.Status + ")").join(", ") || "None"],
+            ["Microphones / Audio", (r.audioEndpoints || []).map(a => a.Name).join(" | ") || "None"],
+            ["Keyboards", (r.keyboards || []).map(k => k.Description || k.Name).join(", ") || "None"],
+            ["Trackpad / Pointing", (r.pointingDevices || []).map(p => p.Name).join(", ") || "None"],
+            ["Win Consent (Mic / Cam)", (r.micConsent || "?") + " / " + (r.camConsent || "?")],
+            ["Win Voice Access / Speech", (r.voiceAccessAvailable ? "Available" : "No") + " · Recognizers: " + (r.speechRecognizers || 0) + " · TTS Voices: " + (r.ttsVoices || 0)]
+          ];
+          view.innerHTML = rows.map(x => '<div class="hardware-detail"><span>' + esc(x[0]) + '</span><strong>' + esc(x[1]) + '</strong></div>').join("");
+        } else {
+          view.innerHTML = '<pre class="task-result" style="margin:0;border:0;padding:0;">' + esc(JSON.stringify(r, null, 2).slice(0, 6000)) + '</pre>';
+        }
+      }
+    } catch (e) { if (view) view.textContent = e.message; toast(e.message); }
+  };
+  refreshSystemBtn.addEventListener("click", loadSys);
+  $("#sys-category")?.addEventListener("change", loadSys);
+}
+
+$("#launch-voice-access-btn")?.addEventListener("click", async () => {
+  try {
+    const r = await api("/api/system/action", { method: "POST", body: JSON.stringify({ action: "launch_voice_access" }) });
+    toast(r.ok ? "Windows Voice Access launched." : "Voice Access unavailable.");
+  } catch (e) { toast(e.message); }
+});
+
+$("#capture-desktop-btn")?.addEventListener("click", async () => {
+  const out = $("#computer-result");
+  try {
+    const r = await api("/api/computer/capture", { method: "POST", body: "{}" });
+    if (out) out.textContent = r.ok ? "Captured " + r.width + "x" + r.height + " (" + r.backend + ", verified=" + r.contentVerified + ") -> " + r.outputPath : ("Capture unavailable: " + (r.error || "blocked"));
+  } catch (e) { if (out) out.textContent = e.message; toast(e.message); }
+});
+
+$("#test-camera-btn")?.addEventListener("click", async () => {
+  const vid = $("#camera-preview");
+  const out = $("#peripheral-test-result");
+  if (!navigator.mediaDevices?.getUserMedia) return toast("Camera API unavailable in this browser.");
+  try {
+    cameraStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    if (vid) { vid.srcObject = cameraStream; vid.style.display = "block"; }
+    if (out) out.textContent = "Camera preview ACTIVE (explicit owner test). Click Stop Camera to turn off.";
+  } catch (e) { if (out) out.textContent = "Camera error: " + e.message; toast(e.message); }
+});
+
+$("#stop-camera-btn")?.addEventListener("click", () => {
+  if (cameraStream) {
+    cameraStream.getTracks().forEach(t => t.stop());
+    cameraStream = null;
+  }
+  const vid = $("#camera-preview");
+  if (vid) { vid.srcObject = null; vid.style.display = "none"; }
+  const out = $("#peripheral-test-result");
+  if (out) out.textContent = "Camera stopped.";
+});
+
+$("#test-win-mic-btn")?.addEventListener("click", async () => {
+  const out = $("#peripheral-test-result");
+  if (out) out.textContent = "Listening for 5s via Windows Speech…";
+  try {
+    const r = await api("/api/system/action", { method: "POST", body: JSON.stringify({ action: "voice_listen_once", params: { timeoutSeconds: 5 } }) });
+    if (out) out.textContent = r.ok ? "Recognized (" + r.confidence + "): " + r.text : "No speech recognized (raw audio not stored).";
+  } catch (e) { if (out) out.textContent = e.message; toast(e.message); }
+});
+
+restoreChat();
+refresh().catch(e => { toast("Cannot connect to ULTRON: " + e.message); $("#system-status").textContent = "OFFLINE"; });
+setInterval(() => refresh().catch(() => {}), 15000);

@@ -1,0 +1,1003 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ULTRON - Autonomous Windows Personal AI | Master Goal Roadmap</title>
+<style>
+  @page {
+    size: A4 portrait;
+    margin: 12mm 14mm 12mm 14mm;
+  }
+
+  *, *::before, *::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif;
+    color: #1e293b;
+    background-color: #ffffff;
+    line-height: 1.45;
+    font-size: 8.8pt;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .sheet {
+    page-break-after: always;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .sheet:last-child {
+    page-break-after: avoid;
+  }
+
+  /* Header Cover / Hero */
+  .hero {
+    background: linear-gradient(135deg, #090d16 0%, #0f172a 65%, #1e1b4b 100%);
+    color: #ffffff;
+    padding: 20px 24px;
+    border-radius: 10px;
+    margin-bottom: 14px;
+    border: 1px solid #1e293b;
+  }
+
+  .badge-top {
+    display: inline-block;
+    background: rgba(14, 165, 233, 0.2);
+    border: 1px solid #38bdf8;
+    color: #38bdf8;
+    font-size: 7.5pt;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    padding: 2px 9px;
+    border-radius: 9999px;
+    margin-bottom: 8px;
+  }
+
+  .hero h1 {
+    font-size: 20pt;
+    font-weight: 800;
+    letter-spacing: -0.5px;
+    line-height: 1.15;
+    margin-bottom: 4px;
+    background: linear-gradient(90deg, #ffffff 0%, #cbd5e1 50%, #38bdf8 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .hero .subtitle {
+    font-size: 10pt;
+    color: #94a3b8;
+    font-weight: 400;
+    margin-bottom: 12px;
+  }
+
+  .meta-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255,255,255,0.1);
+  }
+
+  .meta-item .label {
+    color: #64748b;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    font-size: 6.8pt;
+    font-weight: 700;
+  }
+
+  .meta-item .val {
+    color: #e2e8f0;
+    font-weight: 600;
+    font-size: 8pt;
+    margin-top: 2px;
+  }
+
+  /* Principles Banner */
+  .tenet-box {
+    background: #f8fafc;
+    border-left: 4px solid #0284c7;
+    border-right: 1px solid #e2e8f0;
+    border-top: 1px solid #e2e8f0;
+    border-bottom: 1px solid #e2e8f0;
+    border-radius: 0 8px 8px 0;
+    padding: 10px 14px;
+    margin-bottom: 14px;
+  }
+
+  .tenet-title {
+    font-size: 7.8pt;
+    font-weight: 700;
+    color: #0369a1;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 2px;
+  }
+
+  .tenet-quote {
+    font-size: 9.5pt;
+    font-weight: 600;
+    color: #0f172a;
+    font-style: italic;
+    line-height: 1.4;
+  }
+
+  /* Section Styles */
+  h2.section-header {
+    font-size: 11.5pt;
+    font-weight: 700;
+    color: #0f172a;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 10px 0 10px 0;
+    padding-bottom: 5px;
+    border-bottom: 2px solid #e2e8f0;
+  }
+
+  .section-tag {
+    font-size: 7.2pt;
+    font-weight: 700;
+    background: #e0f2fe;
+    color: #0369a1;
+    padding: 2px 7px;
+    border-radius: 4px;
+    text-transform: uppercase;
+  }
+
+  /* Goal Cards */
+  .goal-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 7px;
+    padding: 11px 13px;
+    margin-bottom: 11px;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.02);
+  }
+
+  .goal-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 5px;
+  }
+
+  .goal-title {
+    font-size: 10pt;
+    font-weight: 700;
+    color: #0f172a;
+  }
+
+  .goal-num {
+    color: #0284c7;
+    margin-right: 4px;
+  }
+
+  .goal-pill {
+    font-size: 6.8pt;
+    font-weight: 700;
+    text-transform: uppercase;
+    padding: 2px 6px;
+    border-radius: 4px;
+    letter-spacing: 0.4px;
+    white-space: nowrap;
+  }
+
+  .pill-red { background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; }
+  .pill-blue { background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc; }
+  .pill-green { background: #dcfce7; color: #15803d; border: 1px solid #86efac; }
+  .pill-purple { background: #f3e8ff; color: #7e22ce; border: 1px solid #d8b4fe; }
+  .pill-amber { background: #fef3c7; color: #b45309; border: 1px solid #fde68a; }
+
+  .goal-desc {
+    font-size: 8.5pt;
+    color: #475569;
+    margin-bottom: 7px;
+    line-height: 1.4;
+  }
+
+  .goal-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    background: #f8fafc;
+    border-radius: 5px;
+    padding: 7px 9px;
+    border: 1px solid #f1f5f9;
+  }
+
+  .grid-col h4 {
+    font-size: 7pt;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: #64748b;
+    letter-spacing: 0.4px;
+    margin-bottom: 3px;
+  }
+
+  .grid-col ul {
+    list-style: none;
+    font-size: 8pt;
+    color: #334155;
+  }
+
+  .grid-col ul li {
+    position: relative;
+    padding-left: 12px;
+    margin-bottom: 2px;
+  }
+
+  .grid-col ul li::before {
+    content: "•";
+    position: absolute;
+    left: 2px;
+    color: #0ea5e9;
+    font-weight: bold;
+  }
+
+  /* Roadmap Table */
+  table.roadmap-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 10px 0;
+    font-size: 8.2pt;
+  }
+
+  table.roadmap-table th {
+    background: #0f172a;
+    color: #f8fafc;
+    text-align: left;
+    padding: 7px 9px;
+    font-weight: 600;
+    font-size: 7.8pt;
+    letter-spacing: 0.3px;
+    border: 1px solid #0f172a;
+  }
+
+  table.roadmap-table td {
+    padding: 7px 9px;
+    border: 1px solid #e2e8f0;
+    vertical-align: top;
+    line-height: 1.35;
+  }
+
+  table.roadmap-table tr:nth-child(even) td {
+    background: #f8fafc;
+  }
+
+  .phase-col {
+    font-weight: 700;
+    color: #0284c7;
+    white-space: nowrap;
+  }
+
+  /* Spec callout */
+  .spec-box {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 9px;
+    margin: 10px 0;
+  }
+
+  .spec-card {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    padding: 9px;
+  }
+
+  .spec-card-title {
+    font-size: 7.2pt;
+    font-weight: 700;
+    color: #475569;
+    text-transform: uppercase;
+    margin-bottom: 3px;
+  }
+
+  .spec-card-content {
+    font-size: 8.5pt;
+    font-weight: 700;
+    color: #0f172a;
+  }
+
+  .spec-card-sub {
+    font-size: 7.5pt;
+    color: #64748b;
+    margin-top: 2px;
+    line-height: 1.3;
+  }
+
+  .sheet-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-top: 1px solid #e2e8f0;
+    padding-top: 6px;
+    margin-top: 10px;
+    font-size: 7.2pt;
+    color: #94a3b8;
+  }
+</style>
+</head>
+<body>
+
+<!-- ==================== SHEET 1: FOUNDATION & OS SUBSTRATE ==================== -->
+<div class="sheet">
+  <div>
+    <div class="hero">
+      <div class="badge-top">ULTRON Master Blueprint &middot; Goals &amp; Audit Remediation Roadmap</div>
+      <h1>ULTRON: Autonomous Windows Personal AI</h1>
+      <div class="subtitle">Architectural Goal Definition, Codebase Audit Findings &amp; Remediation Matrix</div>
+      <div class="meta-grid">
+        <div class="meta-item">
+          <div class="label">Target Platform</div>
+          <div class="val">Windows 11 (Ryzen 5 / 8GB RAM)</div>
+        </div>
+        <div class="meta-item">
+          <div class="label">Core Language</div>
+          <div class="val">Modern C++20 &amp; Node.js Core</div>
+        </div>
+        <div class="meta-item">
+          <div class="label">Integration Layer</div>
+          <div class="val">Win32 &middot; UIA &middot; DXGI (User-Mode)</div>
+        </div>
+        <div class="meta-item">
+          <div class="label">Operating Creed</div>
+          <div class="val">Self-Improving &middot; Never Give Up</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="tenet-box">
+      <div class="tenet-title">Core Operating Creed (ChatGPT Architectural Consensus)</div>
+      <div class="tenet-quote">
+        &ldquo;Never abandon a valid goal because one strategy failed. Diagnose the root cause, adapt the strategy graph, recover gracefully, verify independently, and store the lesson for permanent self-improvement.&rdquo;
+      </div>
+    </div>
+
+    <h2 class="section-header">
+      <span>1. Strategic Core Architecture: Physical Substrate &amp; Cognition</span>
+      <span class="section-tag">Phase I &amp; II Foundations</span>
+    </h2>
+
+    <!-- GOAL 1 -->
+    <div class="goal-card">
+      <div class="goal-card-header">
+        <div class="goal-title"><span class="goal-num">GOAL 01</span> Native Windows Perception &amp; Action Engine</div>
+        <span class="goal-pill pill-red">Priority 1 &middot; Core Substrate</span>
+      </div>
+      <div class="goal-desc">
+        Replace web-only automation with an ultra-low-latency Native C++20 engine that interacts directly with Windows User-Mode APIs without bulky external automation tools or dangerous kernel drivers.
+      </div>
+      <div class="goal-grid">
+        <div class="grid-col">
+          <h4>Defined Capabilities</h4>
+          <ul>
+            <li><strong>Win32 SendInput:</strong> Hardware-level keyboard &amp; mouse injection.</li>
+            <li><strong>UI Automation (UIA):</strong> Semantic accessibility tree navigation &amp; controls.</li>
+            <li><strong>DXGI Desktop Duplication:</strong> Direct GPU VRAM frame grab for screen vision.</li>
+            <li><strong>Process &amp; Window Manager:</strong> Window focus, lifecycle, and active process tracking.</li>
+          </ul>
+        </div>
+        <div class="grid-col">
+          <h4>Target Acceptance Criteria</h4>
+          <ul>
+            <li>&lt; 5ms input dispatch latency for high-frequency actions.</li>
+            <li>Zero dependency on AutoHotkey, Selenium, or heavy browser wrappers.</li>
+            <li>Runs entirely within logged-in user desktop session respecting integrity levels.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- GOAL 2 -->
+    <div class="goal-card">
+      <div class="goal-card-header">
+        <div class="goal-title"><span class="goal-num">GOAL 02</span> 5-Tier Advanced Memory Architecture</div>
+        <span class="goal-pill pill-blue">Priority 2 &middot; Persistent Cognition</span>
+      </div>
+      <div class="goal-desc">
+        Establish persistent cross-session cognitive retention combining fast transactional SQL (SQLite + FTS5 full-text indexing) with structured failure taxonomy and contextual recall.
+      </div>
+      <div class="goal-grid">
+        <div class="grid-col">
+          <h4>The 5 Memory Tiers</h4>
+          <ul>
+            <li><strong>Personal Memory:</strong> User habits, preferences, and custom workflow shortcuts.</li>
+            <li><strong>Episodic Memory:</strong> Longitudinal history of executed tasks and decisions.</li>
+            <li><strong>Semantic Memory:</strong> System facts, installed application paths, and configurations.</li>
+            <li><strong>Procedural Memory:</strong> Executable skill recipes, commands, and verified routines.</li>
+            <li><strong>Failure Memory:</strong> Comprehensive antipattern logs, root causes, and verified fixes.</li>
+          </ul>
+        </div>
+        <div class="grid-col">
+          <h4>Target Acceptance Criteria</h4>
+          <ul>
+            <li>Sub-15ms contextual memory retrieval before task planning.</li>
+            <li>Automatic categorization of successful patterns vs. failure traps.</li>
+            <li>Zero memory loss across system restarts or abrupt crashes.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sheet-footer">
+    <span>ULTRON Architectural Roadmap &bull; Confidential &amp; Internal</span>
+    <span>Page 1 of 6</span>
+  </div>
+</div>
+
+<!-- ==================== SHEET 2: RESILIENCE & EVOLUTION ==================== -->
+<div class="sheet">
+  <div>
+    <h2 class="section-header" style="margin-top: 0;">
+      <span>2. Autonomous Resilience &amp; Self-Evolution Engines</span>
+      <span class="section-tag">Phase III, IV &amp; V Engines</span>
+    </h2>
+
+    <!-- GOAL 3 -->
+    <div class="goal-card">
+      <div class="goal-card-header">
+        <div class="goal-title"><span class="goal-num">GOAL 03</span> Adaptive Strategy &amp; Self-Recovery Engine</div>
+        <span class="goal-pill pill-purple">Priority 3 &middot; Resilience</span>
+      </div>
+      <div class="goal-desc">
+        Implement an autonomous multi-path problem solver governed by the rule &ldquo;Never Repeat The Same Mistake&rdquo; through intelligent fallback routing.
+      </div>
+      <div class="goal-grid">
+        <div class="grid-col">
+          <h4>Defined Capabilities</h4>
+          <ul>
+            <li><strong>Root-Cause Diagnostician:</strong> Analyzes errors immediately (timeout, missing element, permission denied).</li>
+            <li><strong>Alternative Strategy Graph:</strong> Dynamic fallback hierarchy:
+              <br>&bull; Strategy A: UI Automation (Direct control)
+              <br>&bull; Strategy B: Native App API / CLI Command
+              <br>&bull; Strategy C: Keyboard Shortcut / Navigation
+              <br>&bull; Strategy D: Vision-Guided Mouse Injection
+            </li>
+          </ul>
+        </div>
+        <div class="grid-col">
+          <h4>Target Acceptance Criteria</h4>
+          <ul>
+            <li>Immediate switch to alternate strategy upon single failure.</li>
+            <li>Independent post-execution verification (e.g. check if file exists or UI changed).</li>
+            <li>Anti-loop safeguard preventing repeated identical tool calls.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- GOAL 4 -->
+    <div class="goal-card">
+      <div class="goal-card-header">
+        <div class="goal-title"><span class="goal-num">GOAL 04</span> Self-Improving Skill Factory (Hermes + Prime)</div>
+        <span class="goal-pill pill-green">Priority 4 &middot; Evolution</span>
+      </div>
+      <div class="goal-desc">
+        Absorb and synthesize the self-improvement paradigms of Hermes and Prime Agents into ULTRON Core, allowing ULTRON to write, test, and benchmark its own reusable skills.
+      </div>
+      <div class="goal-grid">
+        <div class="grid-col">
+          <h4>Lifecycle Capabilities</h4>
+          <ul>
+            <li><strong>Workflow Distillation:</strong> Auto-extract successful steps into new skills.</li>
+            <li><strong>Isolated Sandbox Verification:</strong> Test new skills in clean workspaces.</li>
+            <li><strong>Regression &amp; Benchmark:</strong> Compare execution speed and accuracy.</li>
+            <li><strong>Safe Rollback:</strong> Instant revert if an updated skill shows degradation.</li>
+          </ul>
+        </div>
+        <div class="grid-col">
+          <h4>Target Acceptance Criteria</h4>
+          <ul>
+            <li>Skills evolve dynamically without modifying core binary code.</li>
+            <li>Strict validation preventing untested skills from reaching production.</li>
+            <li>Full Git-backed versioning of all skills and prompt templates.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- GOAL 5 -->
+    <div class="goal-card">
+      <div class="goal-card-header">
+        <div class="goal-title"><span class="goal-num">GOAL 05</span> Autonomous Task Supervisor &amp; Goal Persistence</div>
+        <span class="goal-pill pill-amber">Priority 5 &middot; Autonomy</span>
+      </div>
+      <div class="goal-desc">
+        Support long-running, multi-hour autonomous missions with unbreakable goal persistence, progress state snapshots, and uninterrupted crash recovery.
+      </div>
+      <div class="goal-grid">
+        <div class="grid-col">
+          <h4>Defined Capabilities</h4>
+          <ul>
+            <li><strong>Persistent Task Queue:</strong> Disk-backed dependency task DAG.</li>
+            <li><strong>Periodic Checkpointing:</strong> Saves intermediate outputs &amp; execution states.</li>
+            <li><strong>Crash Recovery &amp; Resume:</strong> Automatically picks up from the last checkpoint.</li>
+            <li><strong>Budget &amp; Deadline Monitor:</strong> Enforces token, time, and RAM budgets.</li>
+          </ul>
+        </div>
+        <div class="grid-col">
+          <h4>Target Acceptance Criteria</h4>
+          <ul>
+            <li>Ability to resume complex tasks after reboot without repeating finished steps.</li>
+            <li>Autonomous sub-goal decomposition and verification.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sheet-footer">
+    <span>ULTRON Architectural Roadmap &bull; Confidential &amp; Internal</span>
+    <span>Page 2 of 6</span>
+  </div>
+</div>
+
+<!-- ==================== SHEET 3: PILLARS & GOVERNANCE ==================== -->
+<div class="sheet">
+  <div>
+    <h2 class="section-header" style="margin-top: 0;">
+      <span>3. Supporting Architectural Pillars &amp; Governance</span>
+      <span class="section-tag">System Enhancements</span>
+    </h2>
+
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;">
+      
+      <div class="goal-card" style="margin-bottom: 0;">
+        <div class="goal-card-header">
+          <div class="goal-title"><span class="goal-num">GOAL 06</span> Multi-Agent Council</div>
+          <span class="goal-pill pill-blue">Orchestration</span>
+        </div>
+        <div class="goal-desc" style="font-size: 8.2pt;">
+          ULTRON Supreme Orchestrator coordinates specialized subagents (Planner, Researcher, Windows Agent, Engineer, Verifier, Recovery, Learning, Security). Single desktop hardware lock to prevent mouse/keyboard collisions.
+        </div>
+      </div>
+
+      <div class="goal-card" style="margin-bottom: 0;">
+        <div class="goal-card-header">
+          <div class="goal-title"><span class="goal-num">GOAL 07</span> Full OS Perception</div>
+          <span class="goal-pill pill-purple">Sensory</span>
+        </div>
+        <div class="goal-desc" style="font-size: 8.2pt;">
+          Comprehensive environmental awareness utilizing <code>ReadDirectoryChangesW</code> filesystem monitoring, Event Tracing for Windows (ETW), clipboard telemetry, audio listeners, and fast OCR.
+        </div>
+      </div>
+
+      <div class="goal-card" style="margin-bottom: 0;">
+        <div class="goal-card-header">
+          <div class="goal-title"><span class="goal-num">GOAL 08</span> Self-Diagnostics &amp; Health</div>
+          <span class="goal-pill pill-amber">Reliability</span>
+        </div>
+        <div class="goal-desc" style="font-size: 8.2pt;">
+          Continuous self-monitoring detecting abnormal RAM consumption, disk exhaustion, zombie subprocesses, and tool failure frequencies, with automatic self-healing and snapshots.
+        </div>
+      </div>
+
+      <div class="goal-card" style="margin-bottom: 0;">
+        <div class="goal-card-header">
+          <div class="goal-title"><span class="goal-num">GOAL 09</span> 6-Tier Trust &amp; Safety</div>
+          <span class="goal-pill pill-red">Governance</span>
+        </div>
+        <div class="goal-desc" style="font-size: 8.2pt;">
+          Strict permission model: L0 (Observe) to L5 (System modification requiring UAC approval). Includes emergency global kill-switch, DPAPI credential vault, and unalterable audit trails.
+        </div>
+      </div>
+
+    </div>
+
+    <!-- GOAL 10 -->
+    <div class="goal-card" style="margin-bottom: 14px;">
+      <div class="goal-card-header">
+        <div class="goal-title"><span class="goal-num">GOAL 10</span> 3-Stage Progressive Learning Model</div>
+        <span class="goal-pill pill-green">Continuous Evolution</span>
+      </div>
+      <div class="goal-desc">
+        Achieve genuine movie-like adaptation and learning without unpredictable neural network weight retraining:
+      </div>
+      <div class="goal-grid">
+        <div class="grid-col">
+          <h4>Learning Hierarchy</h4>
+          <ul>
+            <li><strong>Level 1: Memory Learning:</strong> Rapid episodic recall of past user interactions.</li>
+            <li><strong>Level 2: Procedural Learning:</strong> Autonomous skill creation, benchmarking, &amp; refinement.</li>
+            <li><strong>Level 3: Harness Learning:</strong> Dynamic optimization of orchestrator prompts &amp; routing.</li>
+          </ul>
+        </div>
+        <div class="grid-col">
+          <h4>Acceptance Criteria</h4>
+          <ul>
+            <li>Zero catastrophic forgetting or hallucinated core behaviors.</li>
+            <li>Measurable step-reduction for repetitive user tasks over time.</li>
+            <li>Immediate propagation of user corrections to permanent rules.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <h2 class="section-header">
+      <span>Permission &amp; Safety Tiers (Goal 09 Breakdown)</span>
+      <span class="section-tag">Security Matrix</span>
+    </h2>
+
+    <table class="roadmap-table" style="margin-top: 6px;">
+      <thead>
+        <tr>
+          <th style="width: 15%;">Tier</th>
+          <th style="width: 30%;">Access Level</th>
+          <th style="width: 35%;">Permitted Actions</th>
+          <th style="width: 20%;">Approval Gate</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>L0 &middot; Observe</strong></td>
+          <td>Read-Only Perception</td>
+          <td>Screen capture, UI tree inspection, window listing, reading public files</td>
+          <td>Autonomous (Always Allowed)</td>
+        </tr>
+        <tr>
+          <td><strong>L1 &middot; Workspace</strong></td>
+          <td>Isolated Project Operations</td>
+          <td>File writes in <code>workspaces/</code>, running scratch scripts, compiling code</td>
+          <td>Autonomous (Sandboxed)</td>
+        </tr>
+        <tr>
+          <td><strong>L2 &middot; Interactive</strong></td>
+          <td>Standard User Desktop UI</td>
+          <td>App launching, typing into active editors, moving windows, shortcuts</td>
+          <td>Autonomous (Kill-Switch Active)</td>
+        </tr>
+        <tr>
+          <td><strong>L3 &middot; System Write</strong></td>
+          <td>User Profile File Operations</td>
+          <td>Modifying documents outside workspace, installing extensions, git commits</td>
+          <td>Silent Log / User Reversible</td>
+        </tr>
+        <tr>
+          <td><strong>L4 &middot; External Comms</strong></td>
+          <td>Network &amp; Messaging</td>
+          <td>Sending WhatsApp/Telegram notifications, accessing external APIs</td>
+          <td>Explicit One-Time Prompt</td>
+        </tr>
+        <tr>
+          <td><strong>L5 &middot; Privileged</strong></td>
+          <td>System &amp; Windows UAC</td>
+          <td>Registry modification, service creation, system setting alterations</td>
+          <td>Mandatory User UAC Approval</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="sheet-footer">
+    <span>ULTRON Architectural Roadmap &bull; Confidential &amp; Internal</span>
+    <span>Page 3 of 6</span>
+  </div>
+</div>
+
+<!-- ==================== SHEET 4: ROADMAP & SPECS ==================== -->
+<div class="sheet">
+  <div>
+    <h2 class="section-header" style="margin-top: 0;">
+      <span>4. Phased Milestone Execution Roadmap</span>
+      <span class="section-tag">10-Week Delivery Timeline</span>
+    </h2>
+
+    <table class="roadmap-table">
+      <thead>
+        <tr>
+          <th style="width: 15%;">Phase &amp; Target</th>
+          <th style="width: 28%;">Primary Goal Objective</th>
+          <th style="width: 32%;">Key Technical Deliverables</th>
+          <th style="width: 25%;">Target Success Metric</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="phase-col">Phase 1<br><small style="color: #64748b;">Weeks 1 &ndash; 2</small></td>
+          <td><strong>Native Windows Agent Prototype</strong><br>Establish low-level OS interaction in C++.</td>
+          <td>
+            &bull; Set up MSVC C++20 / CMake build pipeline.<br>
+            &bull; Build <code>windows-agent</code> input module (SendInput).<br>
+            &bull; Implement UIA tree element discovery.<br>
+            &bull; Setup DXGI GPU dirty-region frame grabber.
+          </td>
+          <td>Native command execution latency &lt; 10ms; zero crash in desktop session.</td>
+        </tr>
+        <tr>
+          <td class="phase-col">Phase 2<br><small style="color: #64748b;">Weeks 3 &ndash; 4</small></td>
+          <td><strong>5-Tier Memory &amp; Experience Engine</strong><br>Deploy persistent contextual cognition.</td>
+          <td>
+            &bull; SQLite + FTS5 memory database schema.<br>
+            &bull; Episodic and Failure memory logging hooks.<br>
+            &bull; Context retrieval engine before task execution.<br>
+            &bull; Auto-cleanup and memory consolidation routines.
+          </td>
+          <td>100% recall of previous session errors; sub-15ms memory lookup.</td>
+        </tr>
+        <tr>
+          <td class="phase-col">Phase 3<br><small style="color: #64748b;">Weeks 5 &ndash; 6</small></td>
+          <td><strong>Adaptive Recovery &amp; Fallback Graph</strong><br>Enable resilient problem solving.</td>
+          <td>
+            &bull; Diagnostic classifier for execution errors.<br>
+            &bull; Multi-strategy alternative execution graph.<br>
+            &bull; Independent post-action state verification.<br>
+            &bull; Anti-loop execution circuit breaker.
+          </td>
+          <td>Zero repeated failure on known traps; 80%+ auto-recovery rate.</td>
+        </tr>
+        <tr>
+          <td class="phase-col">Phase 4<br><small style="color: #64748b;">Weeks 7 &ndash; 8</small></td>
+          <td><strong>Self-Improving Skill Factory</strong><br>Synthesize and benchmark new skills.</td>
+          <td>
+            &bull; Auto-distill multi-step workflows into skills.<br>
+            &bull; Isolated sandbox testing environment.<br>
+            &bull; Benchmark suite measuring speed &amp; accuracy.<br>
+            &bull; Automatic regression rollback engine.
+          </td>
+          <td>Skill catalog expands autonomously; 0% regression in existing capabilities.</td>
+        </tr>
+        <tr>
+          <td class="phase-col">Phase 5<br><small style="color: #64748b;">Weeks 9 &ndash; 10</small></td>
+          <td><strong>Autonomous Task Supervisor &amp; Council</strong><br>Deliver long-running mission capabilities.</td>
+          <td>
+            &bull; Persistent task DAG queue with checkpoints.<br>
+            &bull; Auto-resume daemon surviving system reboots.<br>
+            &bull; Multi-agent council with hardware input lock.<br>
+            &bull; System health monitors and kill-switch integration.
+          </td>
+          <td>Unsupervised completion of complex 2+ hour multi-app Windows workflows.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2 class="section-header">
+      <span>5. Target Hardware &amp; Environmental Alignment</span>
+      <span class="section-tag">Host Constraints</span>
+    </h2>
+
+    <div class="spec-box">
+      <div class="spec-card">
+        <div class="spec-card-title">Memory Budget (8 GB RAM)</div>
+        <div class="spec-card-content">&le; 250 MB Native Agent Baseline</div>
+        <div class="spec-card-sub">Ultra-lean C++ footprint avoids running large 7B+ models in local system RAM.</div>
+      </div>
+      <div class="spec-card">
+        <div class="spec-card-title">Hybrid Intelligence Routing</div>
+        <div class="spec-card-content">Cloud Reasoning + Local Speed</div>
+        <div class="spec-card-sub">Deep reasoning handled by cloud LLM; high-frequency OS execution executed natively.</div>
+      </div>
+      <div class="spec-card">
+        <div class="spec-card-title">Zero Driver Overhead</div>
+        <div class="spec-card-content">Pure Windows User-Mode APIs</div>
+        <div class="spec-card-sub">Eliminates BSOD risks, driver signing hurdles, and HVCI memory integrity conflicts.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sheet-footer">
+    <span>ULTRON Architectural Roadmap &bull; Generated from ChatGPT Architectural Consensus &bull; Stored in <code>C:\Users\archa\ULTRON\ULTRON_GOAL_ROADMAP.pdf</code></span>
+    <span>Page 4 of 6</span>
+  </div>
+</div>
+
+<!-- ==================== SHEET 5: PRE-EVOLUTION AUDIT & MERGE GOALS ==================== -->
+<div class="sheet">
+  <div>
+    <h2 class="section-header" style="margin-top: 0;">
+      <span>6. Pre-Evolution Audit: Immediate Blockers &amp; Merge Goals</span>
+      <span class="section-tag">Codebase Baseline Audit</span>
+    </h2>
+
+    <div class="tenet-box" style="border-left-color: #d97706; background: #fffbeb; border-color: #fde68a; margin-bottom: 11px; padding: 8px 12px;">
+      <div class="tenet-title" style="color: #b45309;">Current Baseline Status (Live Server 127.0.0.1:8765)</div>
+      <div class="goal-desc" style="margin-bottom: 0; color: #78350f; font-size: 8.2pt;">
+        Directory structure, docs, PowerShell scripts, Hermes, Prime Agent (<code>v0.10.5</code>), and <code>ultron_engineering</code> MCP bridge are installed. However, direct code &amp; log auditing uncovered operational blockers, unmerged split-brain systems, and security bugs that must be resolved prior to C++ Phase 1.
+      </div>
+    </div>
+
+    <!-- BLOCKERS -->
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-bottom: 12px;">
+      <div class="goal-card" style="margin-bottom: 0; padding: 9px 11px;">
+        <div class="goal-card-header">
+          <div class="goal-title" style="font-size: 9.2pt;"><span class="goal-num">BLOCKER A1</span> Model &amp; Provider Credentials</div>
+          <span class="goal-pill pill-red">Immediate</span>
+        </div>
+        <div class="goal-desc" style="font-size: 8pt; margin-bottom: 0;">
+          <strong>Issue:</strong> <code>logs\ultron.err.log</code> reports <code>No model configured</code>. Control Center lacks a Cloud/Local model, and Hermes/Prime lack provider logins so <code>engineering_inspect</code> fails.<br>
+          <strong>Goal:</strong> Configure active Cloud/Local model &amp; authenticate Hermes/Prime provider credentials.
+        </div>
+      </div>
+
+      <div class="goal-card" style="margin-bottom: 0; padding: 9px 11px;">
+        <div class="goal-card-header">
+          <div class="goal-title" style="font-size: 9.2pt;"><span class="goal-num">BLOCKER A2</span> Git Installation &amp; PATH</div>
+          <span class="goal-pill pill-red">Immediate</span>
+        </div>
+        <div class="goal-desc" style="font-size: 8pt; margin-bottom: 0;">
+          <strong>Issue:</strong> <code>git</code> command is missing (<code>'git' is not recognized</code>), blocking <code>git diff</code> verification and rollbacks after code edits.<br>
+          <strong>Goal:</strong> Install Git on Windows and verify global <code>PATH</code> availability for rollback safety.
+        </div>
+      </div>
+    </div>
+
+    <h2 class="section-header" style="margin-top: 6px; margin-bottom: 8px;">
+      <span>Architectural Merge Goals (Eliminating Split-Brain Systems)</span>
+      <span class="section-tag">Goal M1 &ndash; M4</span>
+    </h2>
+
+    <table class="roadmap-table" style="margin-top: 4px; font-size: 8pt;">
+      <thead>
+        <tr>
+          <th style="width: 14%;">Merge Goal</th>
+          <th style="width: 26%;">Intended Unified Design</th>
+          <th style="width: 32%;">Current Isolated Reality</th>
+          <th style="width: 28%;">Target Merge Objective</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="phase-col">Goal M1<br><small style="color: #64748b;">Unified Engine</small></td>
+          <td>Control Center, Hermes &amp; Prime share one unified engine and tool bus.</td>
+          <td>Control Center (<code>apps/control-center</code> + <code>core/</code>) is an isolated Node.js app; <code>core/tools/tools.mjs</code> has zero link to Hermes or <code>mcp-server.mjs</code>.</td>
+          <td>Integrate <code>engineering_inspect</code> and Prime/Hermes tool calls directly into <code>core/tools/tools.mjs</code>.</td>
+        </tr>
+        <tr>
+          <td class="phase-col">Goal M2<br><small style="color: #64748b;">Shared Memory</small></td>
+          <td>Single unified memory &amp; skill store across all ULTRON modules.</td>
+          <td>Split-brain state: Control Center uses <code>%LOCALAPPDATA%\ULTRON\memory.json</code> (<code>.includes()</code> search) while Hermes uses <code>%LOCALAPPDATA%\hermes\</code>.</td>
+          <td>Synchronize Hermes memory &amp; skills into one shared ULTRON memory &amp; skill store.</td>
+        </tr>
+        <tr>
+          <td class="phase-col">Goal M3<br><small style="color: #64748b;">Approval Bridge</small></td>
+          <td>Prime-generated code fixes flow to Control Center Approval Queue.</td>
+          <td><code>engines/code-engine/mcp-server.mjs</code> is read-only (runs temp copies in <code>workspaces/scratch/</code> then deletes); no route to <code>changes.json</code>.</td>
+          <td>Build diff-to-approval pipeline routing Prime fixes directly to Pending Approvals (<code>changes.json</code>).</td>
+        </tr>
+        <tr>
+          <td class="phase-col">Goal M4<br><small style="color: #64748b;">Chat Persistence</small></td>
+          <td>Conversation history persists seamlessly across browser refreshes.</td>
+          <td><code>apps/control-center/web/app.js</code> keeps chat only in volatile <code>state.history</code>; page reload wipes the session.</td>
+          <td>Persist conversation history in server storage and restore automatically on reload.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="sheet-footer">
+    <span>ULTRON Architectural Roadmap &bull; Codebase Audit &amp; Merge Requirements</span>
+    <span>Page 5 of 6</span>
+  </div>
+</div>
+
+<!-- ==================== SHEET 6: SECURITY & BUG FIX GOALS + REMEDIATION ORDER ==================== -->
+<div class="sheet">
+  <div>
+    <h2 class="section-header" style="margin-top: 0; margin-bottom: 8px;">
+      <span>7. Security, Stability &amp; Code Integrity Goals (Audit Findings)</span>
+      <span class="section-tag">Goal S1 &ndash; S5</span>
+    </h2>
+
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px;">
+      <div class="goal-card" style="margin-bottom: 0; padding: 8px 10px;">
+        <div class="goal-card-header" style="margin-bottom: 3px;">
+          <div class="goal-title" style="font-size: 9pt;"><span class="goal-num">GOAL S1</span> Localhost CSRF Protection</div>
+          <span class="goal-pill pill-red">Critical Security</span>
+        </div>
+        <div class="goal-desc" style="font-size: 7.8pt; margin-bottom: 0;">
+          <strong>Bug:</strong> <code>server.mjs</code> <code>bodyJson()</code> omits <code>Origin</code>/<code>Host</code> &amp; <code>Content-Type</code> checks, letting external sites trigger <code>/api/computer/launch</code> or <code>/api/changes/:id/approve</code> via <code>text/plain</code>.<br>
+          <strong>Goal:</strong> Enforce strict <code>Origin</code>/<code>Host</code> + <code>application/json</code> validation.
+        </div>
+      </div>
+
+      <div class="goal-card" style="margin-bottom: 0; padding: 8px 10px;">
+        <div class="goal-card-header" style="margin-bottom: 3px;">
+          <div class="goal-title" style="font-size: 9pt;"><span class="goal-num">GOAL S2</span> Atomic Windows File Writes</div>
+          <span class="goal-pill pill-amber">Stability</span>
+        </div>
+        <div class="goal-desc" style="font-size: 7.8pt; margin-bottom: 0;">
+          <strong>Bug:</strong> <code>core/memory/store.mjs</code> <code>writeJson()</code> reuses fixed <code>file + ".tmp"</code> with <code>fs.rename</code>; parallel <code>runMultiAgentTask()</code> &amp; <code>logEvent()</code> risk <code>EPERM</code>/<code>ENOENT</code>.<br>
+          <strong>Goal:</strong> Unique temp filenames + serialized per-file write queue.
+        </div>
+      </div>
+
+      <div class="goal-card" style="margin-bottom: 0; padding: 8px 10px;">
+        <div class="goal-card-header" style="margin-bottom: 3px;">
+          <div class="goal-title" style="font-size: 9pt;"><span class="goal-num">GOAL S3</span> Full Diff Approval Preview</div>
+          <span class="goal-pill pill-blue">Safety UX</span>
+        </div>
+        <div class="goal-desc" style="font-size: 7.8pt; margin-bottom: 0;">
+          <strong>Bug:</strong> <code>server.mjs</code> line 60 truncates <code>preview: content.slice(0, 1200)</code> without showing before/after diffs.<br>
+          <strong>Goal:</strong> Display complete before/after diff prior to owner approval.
+        </div>
+      </div>
+
+      <div class="goal-card" style="margin-bottom: 0; padding: 8px 10px;">
+        <div class="goal-card-header" style="margin-bottom: 3px;">
+          <div class="goal-title" style="font-size: 9pt;"><span class="goal-num">GOAL S4</span> TTS &amp; Model Clear Fixes</div>
+          <span class="goal-pill pill-purple">UI &amp; Config</span>
+        </div>
+        <div class="goal-desc" style="font-size: 7.8pt; margin-bottom: 0;">
+          <strong>Bugs:</strong> <code>#speak-replies</code> in <code>index.html</code> has no <code>speechSynthesis</code> handler in <code>app.js</code>; <code>providers.mjs</code> L45&ndash;46 (<code>src.model || old.model</code>) blocks clearing saved models.<br>
+          <strong>Goal:</strong> Wire browser TTS and allow explicit empty model clearing.
+        </div>
+      </div>
+    </div>
+
+    <div class="goal-card" style="margin-bottom: 10px; padding: 8px 10px;">
+      <div class="goal-card-header" style="margin-bottom: 3px;">
+        <div class="goal-title" style="font-size: 9pt;"><span class="goal-num">GOAL S5</span> Dead Code Cleanup, Version Sync &amp; Offline Test Isolation</div>
+        <span class="goal-pill pill-green">Code Hygiene</span>
+      </div>
+      <div class="goal-desc" style="font-size: 7.8pt; margin-bottom: 0;">
+        &bull; Connect <code>core/orchestrator/task-router.mjs</code> (currently only in <code>tests/self-test.mjs</code>) into <code>server.mjs</code> &amp; <code>agents.mjs</code>.<br>
+        &bull; Sync <code>/api/health</code> hardcoded version <code>0.1.0</code> with <code>package.json</code> (<code>1.0.0</code>) and remove unused <code>fileURLToPath</code> + empty <code>providerSafe()</code> in <code>server.mjs</code>.<br>
+        &bull; Decouple <code>tests/approval-flow.test.mjs</code> from live port <code>8765</code> so <code>npm test</code> passes standalone.
+      </div>
+    </div>
+
+    <h2 class="section-header" style="margin-top: 6px; margin-bottom: 6px;">
+      <span>8. Recommended Stabilization Order (Pre-C++ Remediation Plan)</span>
+      <span class="section-tag">3-Phase Fix Sequence</span>
+    </h2>
+
+    <table class="roadmap-table" style="margin-top: 4px; font-size: 7.9pt;">
+      <thead>
+        <tr>
+          <th style="width: 18%;">Remediation Phase</th>
+          <th style="width: 52%;">Mandatory Fix &amp; Integration Scope</th>
+          <th style="width: 30%;">Completion Gate</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="phase-col">Fix Phase 1<br><small style="color: #64748b;">Security &amp; Core Bugs</small></td>
+          <td>
+            &bull; Add strict <code>Origin</code> + <code>Content-Type</code> validation in <code>server.mjs</code>.<br>
+            &bull; Implement unique temp files + write queue in <code>store.mjs</code>.<br>
+            &bull; Add chat persistence + TTS (<code>#speak-replies</code>) in <code>app.js</code>.<br>
+            &bull; Enable full diff preview, fix <code>providers.mjs</code> clear bug, clean dead code &amp; sync <code>/api/health</code>.
+          </td>
+          <td>Zero CSRF vectors; race-free writes; standalone <code>npm test</code> passes offline.</td>
+        </tr>
+        <tr>
+          <td class="phase-col">Fix Phase 2<br><small style="color: #64748b;">True Merge Bridge</small></td>
+          <td>
+            &bull; Wire <code>engineering_inspect</code> &amp; diff-to-approval-queue directly inside <code>core/tools/tools.mjs</code>.<br>
+            &bull; Auto-route Prime Agent code changes to Control Center Owner Approval list (<code>changes.json</code>).<br>
+            &bull; Synchronize Hermes memory and skills into unified ULTRON storage.
+          </td>
+          <td>Single unified engine, shared memory/skills, and working Prime-to-Approval flow.</td>
+        </tr>
+        <tr>
+          <td class="phase-col">Fix Phase 3<br><small style="color: #64748b;">Environment Ready</small></td>
+          <td>
+            &bull; Install Git and verify system <code>PATH</code>.<br>
+            &bull; Configure Cloud/Local Model, API keys, and Hermes/Prime provider auth.<br>
+            &bull; Execute end-to-end validation task on <code>workspaces/projects/sample-project</code>.
+          </td>
+          <td>Green E2E workflow with diff review, approval, and rollback readiness.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="sheet-footer">
+    <span>ULTRON Architectural Roadmap &bull; Generated from ChatGPT Consensus &amp; Codebase Audit &bull; Stored in <code>C:\Users\archa\ULTRON\ULTRON_GOAL_ROADMAP.pdf</code></span>
+    <span>Page 6 of 6</span>
+  </div>
+</div>
+
+</body>
+</html>

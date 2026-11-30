@@ -1,0 +1,61 @@
+[CmdletBinding()]
+param(
+  [int]$Port = 8765,
+  [switch]$NoBrowser,
+  [switch]$WithWatchdog
+)
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+$node = "C:\Program Files\nodejs\node.exe"
+if (-not (Test-Path $node)) { $cmd=Get-Command node -ErrorAction SilentlyContinue; if($cmd){$node=$cmd.Source}else{throw "Node.js 22+ is required."} }
+$logs = Join-Path $root "logs"
+New-Item -ItemType Directory -Force -Path $logs | Out-Null
+Remove-Item (Join-Path $logs "ultron.stopped") -Force -ErrorAction SilentlyContinue
+
+foreach ($logName in @("ultron.out.log", "ultron.err.log")) {
+  $lp = Join-Path $logs $logName
+  if ((Test-Path $lp) -and ((Get-Item $lp).Length -gt 5242880)) {
+    Move-Item -Path $lp -Destination "$lp.1" -Force
+  }
+}
+
+$ollamaScript = Join-Path $PSScriptRoot "start-ollama.ps1"
+if (Test-Path $ollamaScript) {
+  try { & $ollamaScript } catch { Write-Warning "Ollama startup check failed: $($_.Exception.Message)" }
+}
+
+$alreadyHealthy = $false
+try {
+  Invoke-WebRequest -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 2 | Out-Null
+  Write-Host "ULTRON is already running at http://127.0.0.1:$Port" -ForegroundColor Green
+  $alreadyHealthy = $true
+} catch {}
+
+if (-not $alreadyHealthy) {
+  $env:ULTRON_PORT = "$Port"
+  $proc = Start-Process -FilePath $node -ArgumentList (Join-Path $root "apps\control-center\server\server.mjs") -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $logs "ultron.out.log") -RedirectStandardError (Join-Path $logs "ultron.err.log")
+  Set-Content (Join-Path $logs "ultron.pid") $proc.Id
+  $ready=$false
+  for($i=0;$i -lt 20;$i++){Start-Sleep -Seconds 1;try{$h=Invoke-RestMethod "http://127.0.0.1:$Port/api/health" -TimeoutSec 2;$ready=$true;break}catch{}}
+  if(-not $ready){throw "ULTRON did not start. Check logs\ultron.err.log."}
+  Write-Host "ULTRON online: http://127.0.0.1:$Port" -ForegroundColor Green
+}
+
+if ($WithWatchdog) {
+  $wdPidFile = Join-Path $logs "watchdog.pid"
+  $wdAlive = $false
+  if (Test-Path $wdPidFile) {
+    $wdId = [int](Get-Content -Raw $wdPidFile -ErrorAction SilentlyContinue)
+    if ($wdId -gt 0 -and (Get-Process -Id $wdId -ErrorAction SilentlyContinue)) { $wdAlive = $true }
+  }
+  if (-not $wdAlive) {
+    $wdScript = Join-Path $PSScriptRoot "watchdog-ultron.ps1"
+    $wdProc = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $wdScript, "-Port", "$Port") -WorkingDirectory $root -WindowStyle Hidden -PassThru
+    Set-Content $wdPidFile $wdProc.Id
+    Write-Host "ULTRON watchdog started (PID=$($wdProc.Id))." -ForegroundColor Cyan
+  }
+}
+
+if (-not $NoBrowser) {
+  Start-Process "http://127.0.0.1:$Port"
+}

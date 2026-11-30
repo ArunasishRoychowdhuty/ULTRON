@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0a0e16">
+  <title>ULTRON — Unified Intelligence</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark"><span>U</span><i></i></div>
+        <div><div class="brand-name">ULTRON</div><div class="brand-sub">UNIFIED INTELLIGENCE</div></div>
+      </div>
+      <div class="side-label">WORKSPACE</div>
+      <nav class="nav">
+        <button class="nav-item active" data-page="overview"><span class="nav-icon">◈</span> Overview</button>
+        <button class="nav-item" data-page="chat"><span class="nav-icon">◌</span> Command Center</button>
+        <button class="nav-item" data-page="tasks"><span class="nav-icon">⌘</span> Agent Tasks</button>
+        <button class="nav-item" data-page="memory"><span class="nav-icon">▤</span> Memory Core</button>
+        <button class="nav-item" data-page="skills"><span class="nav-icon">✳</span> Skill Engine</button>
+        <button class="nav-item" data-page="computer"><span class="nav-icon">▣</span> Desktop Control</button>
+      </nav>
+      <div class="side-label system-label">SYSTEM</div>
+      <nav class="nav">
+        <button class="nav-item" data-page="settings"><span class="nav-icon">⚙</span> Model & Settings</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="owner-card">
+          <div class="owner-avatar">A</div>
+          <div class="owner-copy"><strong>Owner Console</strong><span>Local PC · Private</span></div>
+          <span class="online-dot"></span>
+        </div>
+        <div class="side-foot">MESSAGING GATEWAYS DISABLED<br>LOCAL CONTROL PLANE</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="crumb"><span>ULTRON</span><b>/</b><strong id="page-label">Overview</strong></div>
+        <div class="top-actions">
+          <span class="system-chip"><i class="dot"></i><span id="system-status">Starting</span></span>
+          <span class="model-chip" id="model-mode">HYBRID · NOT CONFIGURED</span>
+          <button class="icon-btn" id="refresh-btn" title="Refresh">↻</button>
+        </div>
+      </header>
+
+      <section class="page active" id="page-overview">
+        <div class="hero">
+          <div class="hero-copy">
+            <div class="eyebrow"><span class="pulse"></span> UNIFIED AGENT SYSTEM</div>
+            <h1>Good to see you.<br><em>What should we build?</em></h1>
+            <p>One brain. One memory. One skill engine. Your local intelligence command center.</p>
+            <div class="hero-actions">
+              <button class="primary-btn" data-go="chat">Open command center <span>↗</span></button>
+              <button class="soft-btn" data-go="tasks">Create agent task</button>
+            </div>
+          </div>
+          <div class="core-visual">
+            <div class="orbit orbit-a"></div><div class="orbit orbit-b"></div><div class="orbit orbit-c"></div>
+            <div class="core-glow"></div><div class="core-logo">U</div>
+            <div class="orbit-tag tag-top">REASONING</div><div class="orbit-tag tag-right">MEMORY</div><div class="orbit-tag tag-left">EXECUTION</div>
+          </div>
+        </div>
+
+        <div class="section-head"><div><div class="eyebrow">LIVE TELEMETRY</div><h2>System overview</h2></div><span class="muted small" id="last-updated">—</span></div>
+        <div class="metric-grid">
+          <article class="metric-card"><div class="metric-top"><span>MEMORY RECORDS</span><b>◈</b></div><div class="metric-value" id="metric-memory">0</div><div class="metric-note">Persistent knowledge items</div></article>
+          <article class="metric-card"><div class="metric-top"><span>ACTIVE SKILLS</span><b>✳</b></div><div class="metric-value" id="metric-skills">0</div><div class="metric-note">Reusable capabilities</div></article>
+          <article class="metric-card"><div class="metric-top"><span>AGENT TASKS</span><b>⌘</b></div><div class="metric-value" id="metric-tasks">0</div><div class="metric-note">Completed or running</div></article>
+          <article class="metric-card"><div class="metric-top"><span>PENDING APPROVALS</span><b>◇</b></div><div class="metric-value" id="metric-approvals">0</div><div class="metric-note">Changes awaiting owner review</div></article>
+        </div>
+
+        <div class="overview-grid">
+          <article class="panel hardware-panel">
+            <div class="panel-heading"><div><div class="eyebrow">DEVICE</div><h3>PC resources</h3></div><span class="mini-live">LIVE</span></div>
+            <div class="hardware-main"><div class="hardware-icon">▣</div><div><strong id="pc-cpu">Detecting CPU…</strong><span id="pc-os">Windows device</span></div></div>
+            <div class="resource-line"><div><span>Memory</span><strong id="pc-ram">—</strong></div><div class="bar"><i id="ram-bar"></i></div></div>
+            <div class="resource-foot"><span>Uptime <b id="pc-uptime">—</b></span><span id="pc-cores">—</span></div>
+          </article>
+          <article class="panel activity-panel">
+            <div class="panel-heading"><div><div class="eyebrow">RECENT ACTIVITY</div><h3>System events</h3></div><button class="text-btn" data-go="tasks">View tasks ↗</button></div>
+            <div id="activity-list" class="activity-list"><div class="empty-state">No system activity yet.</div></div>
+          </article>
+        </div>
+
+        <div class="section-head compact"><div><div class="eyebrow">UNIFIED CAPABILITIES</div><h2>One system, multiple specialist roles</h2></div></div>
+        <div class="capability-grid">
+          <div class="cap-card"><span class="cap-icon">◎</span><strong>Reasoning & Planning</strong><p>One orchestrator delegates specialist stages and reviews the result.</p><small>PLANNER · REVIEWER</small></div>
+          <div class="cap-card"><span class="cap-icon">▤</span><strong>Persistent Memory</strong><p>Approved user context and project knowledge in one searchable store.</p><small>LONG-TERM · PROJECT</small></div>
+          <div class="cap-card"><span class="cap-icon">✳</span><strong>Self-evolving Skills</strong><p>Reusable workflows can be created, reviewed and enabled.</p><small>SKILL REGISTRY</small></div>
+          <div class="cap-card"><span class="cap-icon">⌘</span><strong>Deep Engineering</strong><p>Research, coding plans, testing and critical review through specialist roles.</p><small>ENGINEER · QA · SECURITY</small></div>
+        </div>
+      </section>
+
+      <section class="page" id="page-chat">
+        <div class="page-title"><div><div class="eyebrow">DIRECT INTERFACE</div><h1>Command Center</h1><p>Talk to one unified ULTRON brain. Voice input works in supported browsers.</p></div><span class="status-pill">● PRIVATE SESSION</span></div>
+        <div class="chat-layout">
+          <div class="chat-panel panel">
+            <div class="chat-head"><div class="chat-avatar">U</div><div><strong>ULTRON</strong><span>Unified intelligence engine</span></div><button id="clear-chat-btn" class="text-btn" title="Clear saved chat history">Clear chat</button><span class="mini-live">READY</span></div>
+            <div class="chat-messages" id="chat-messages"><div class="assistant-message"><div class="bubble-avatar">U</div><div class="bubble"><div class="bubble-meta">ULTRON <span>JUST NOW</span></div><p>I'm online. I combine planning, memory, research, engineering and review in one system. What are we working on?</p></div></div></div>
+            <div class="chat-compose">
+              <textarea id="chat-input" rows="1" placeholder="Give ULTRON an instruction… (Enter to send, Shift+Enter for new line)"></textarea>
+              <div class="compose-bottom"><div class="compose-tools"><button id="voice-btn" class="compose-icon" title="Push-to-talk voice input">🎙</button><select id="voice-lang" class="voice-select" title="Speech language"><option value="en-IN">EN-IN</option><option value="bn-IN">BN-IN (বাংলা)</option><option value="bn-BD">BN-BD (বাংলা)</option><option value="en-US">EN-US</option></select><span id="voice-status">Voice input</span><span class="compose-hint">Tools run with local approval controls</span><label class="speak-toggle"><input type="checkbox" id="speak-replies"> Speak replies</label></div><button id="send-btn" class="send-btn">Send <span>↑</span></button></div>
+            </div>
+          </div>
+          <aside class="chat-side">
+            <div class="panel side-info"><div class="eyebrow">CURRENT BRAIN</div><h3 id="chat-model-name">Model not configured</h3><p id="chat-model-desc">Set up a local or cloud model to enable reasoning.</p><button class="text-btn" data-go="settings">Configure model ↗</button></div>
+            <div class="panel side-info"><div class="eyebrow">AVAILABLE TOOLS</div><div class="tool-list"><span>◈ Memory search & save</span><span>▣ PC status & app launch</span><span>⌘ Workspace read & file proposals</span><span>✳ Skill discovery</span><span>↗ Open approved web links</span></div></div>
+            <div class="privacy-note">🔒 <span>Private by default. Model calls go only to the provider you configure. Local PC tools remain on this device.</span></div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="page" id="page-tasks">
+        <div class="page-title"><div><div class="eyebrow">SPECIALIST ORCHESTRATION</div><h1>Agent Tasks</h1><p>One task orchestrator with planner, researcher, engineer and reviewer roles.</p></div></div>
+        <div class="panel task-create">
+          <label for="task-workspace">Project workspace (inside ULTRON/workspaces/projects)</label>
+          <input id="task-workspace" value="sample-project" placeholder="e.g. sample-project">
+          <label for="task-objective">What should ULTRON accomplish?</label>
+          <textarea id="task-objective" rows="3" placeholder="Example: Review my school monitoring system architecture, identify weaknesses and propose a secure implementation plan…"></textarea>
+          <div class="task-create-bottom"><select id="task-type"><option value="general">General task</option><option value="coding">Deep coding</option><option value="research">Research & analysis</option><option value="debugging">Debugging</option></select><button class="primary-btn" id="create-task-btn">Start agent workflow <span>→</span></button></div>
+        </div>
+        <div class="section-head"><div><div class="eyebrow">ORCHESTRATION HISTORY</div><h2>Task pipeline</h2></div></div>
+        <div id="task-list" class="task-list"><div class="empty-state panel">No agent tasks yet.</div></div>
+        <div class="section-head"><div><div class="eyebrow">OWNER CONTROL</div><h2>Pending file proposals</h2></div></div>
+        <div id="changes-list" class="task-list"><div class="empty-state panel">No changes awaiting review.</div></div>
+        <div class="section-head"><div><div class="eyebrow">ROLLBACK SAFETY</div><h2>Recent applied changes</h2></div></div>
+        <div id="recent-changes-list" class="task-list"><div class="empty-state panel">No applied changes yet.</div></div>
+      </section>
+
+      <section class="page" id="page-memory">
+        <div class="page-title"><div><div class="eyebrow">PERSISTENT KNOWLEDGE · 5-TIER SQLITE FTS5</div><h1>Memory Core</h1><p>One searchable 5-tier memory store (Personal, Episodic, Semantic, Procedural, Failure) synced across ULTRON & Hermes.</p></div></div>
+        <div class="panel form-panel"><label for="memory-text">Save a memory</label><textarea id="memory-text" rows="2" placeholder="A useful preference, project decision, verified procedure or failure fix…"></textarea><div class="form-row"><select id="memory-category"><option value="semantic">Semantic (Project / System)</option><option value="personal">Personal (Habits / Preferences)</option><option value="episodic">Episodic (Task History)</option><option value="procedural">Procedural (Skills / Recipes)</option><option value="failure">Failure (Antipatterns / Fixes)</option></select><button class="primary-btn" id="save-memory-btn">Save memory</button></div></div>
+        <div class="section-head"><div><div class="eyebrow">STORED KNOWLEDGE</div><h2>Memory records</h2></div><input class="search-input" id="memory-search" placeholder="Filter memories…"></div>
+        <div class="memory-list" id="memory-list"><div class="empty-state panel">No memories saved.</div></div>
+      </section>
+
+      <section class="page" id="page-skills">
+        <div class="page-title"><div><div class="eyebrow">REUSABLE CAPABILITIES</div><h1>Skill Engine</h1><p>ULTRON turns repeatable procedures into reviewed, reusable skills.</p></div></div>
+        <div class="skill-layout">
+          <div id="skill-list" class="skill-list"></div>
+          <div class="panel skill-create"><div class="eyebrow">CREATE A CAPABILITY</div><h3>New skill</h3><label>Name</label><input id="skill-name" placeholder="e.g. Project code review"><label>Description</label><input id="skill-description" placeholder="What should this skill do?"><label>Instructions</label><textarea id="skill-instructions" rows="5" placeholder="Write the repeatable steps and quality checks…"></textarea><label>Category</label><select id="skill-category"><option value="coding">Coding</option><option value="research">Research</option><option value="system">System</option><option value="custom">Custom</option></select><button class="primary-btn full" id="create-skill-btn">Add to skill engine</button></div>
+        </div>
+      </section>
+
+      <section class="page" id="page-computer">
+        <div class="page-title"><div><div class="eyebrow">LOCAL PC OPERATIONS</div><h1>Desktop Control</h1><p>Controlled local actions. Applications are allowlisted; no unrestricted shell is exposed.</p></div></div>
+        <div class="desktop-grid">
+          <div class="panel desktop-panel"><div class="eyebrow">QUICK LAUNCH</div><h3>Open an application</h3><p class="muted">ULTRON can launch these applications on the PC running the service.</p><div class="app-grid"><button data-app="notepad">▤<span>Notepad</span></button><button data-app="calculator">＋<span>Calculator</span></button><button data-app="explorer">▣<span>File Explorer</span></button><button data-app="edge">◎<span>Microsoft Edge</span></button><button data-app="chrome">◉<span>Chrome</span></button><button data-app="vscode">⌘<span>VS Code</span></button></div><div class="task-create-bottom" style="margin-top:12px;"><button class="soft-btn" id="launch-voice-access-btn" type="button">Launch Windows Voice Access</button><button class="soft-btn" id="capture-desktop-btn" type="button">Capture Screen</button></div><div id="computer-result" class="inline-result"></div></div>
+          <div class="panel desktop-panel"><div class="eyebrow">DEVICE PROFILE & SAFETY</div><h3>Local hardware & Kill-Switch</h3><div id="desktop-hardware" class="hardware-details">Loading device details…</div><div id="desktop-power" class="hardware-details" style="margin-top:10px;">Loading power status…</div><div class="task-create-bottom" style="margin-top:14px;"><span class="muted small" id="kill-switch-status">Safety Kill-Switch: INACTIVE</span><button class="soft-btn" id="kill-switch-btn">Activate Kill-Switch</button></div><div class="warning-note">Computer control runs on this PC only while the ULTRON server is active. High-impact system changes require explicit trust-tier gates.</div></div>
+          <div class="panel desktop-panel"><div class="eyebrow">AUTOMATION & RENDERING</div><h3>Browser & MuJoCo Readiness</h3><div id="desktop-automation-status" class="hardware-details">Checking browser & MuJoCo…</div><div class="task-create-bottom" style="margin-top:12px;"><button class="soft-btn" id="refresh-windows-btn" type="button">Refresh Desktop State</button><button class="soft-btn" id="browser-close-btn" type="button">Close Headless Browser</button></div></div>
+          <div class="panel desktop-panel"><div class="eyebrow">ACTIVE WINDOWS & UIA</div><h3>Window Quick-Actions</h3><div id="desktop-windows" class="hardware-details">Loading windows…</div><div id="uia-inspect-output" class="inline-result"></div></div>
+          <div class="panel desktop-panel"><div class="eyebrow">WINDOWS SYSTEM MANAGER</div><h3>Typed Hardware & OS Inventory</h3><div class="form-row"><select id="sys-category"><option value="peripherals">Peripherals (Camera, Mic, Keyboard, Trackpad)</option><option value="summary">System Summary</option><option value="display">Display</option><option value="audio">Audio</option><option value="network">Network</option><option value="bluetooth">Bluetooth</option><option value="power">Power</option><option value="storage">Storage</option><option value="applications">Applications</option><option value="startup">Startup</option><option value="services">Services</option><option value="security">Security (Read-Only)</option><option value="updates">Updates</option><option value="devices">PnP Devices</option><option value="session_health">Session Health</option></select><button class="soft-btn" id="refresh-system-btn" type="button">Inspect</button></div><div id="system-inventory-view" class="hardware-details" style="margin-top:10px;max-height:260px;overflow:auto;">Select a category and click Inspect.</div></div>
+          <div class="panel desktop-panel"><div class="eyebrow">EXPLICIT PERIPHERAL TEST</div><h3>On-Demand Camera & Mic Check</h3><p class="muted">Privacy-first: camera and microphone activate only while this explicit test is open. Zero background recording.</p><div class="task-create-bottom"><button class="soft-btn" id="test-camera-btn" type="button">Start Camera Preview</button><button class="soft-btn" id="stop-camera-btn" type="button">Stop Camera</button><button class="soft-btn" id="test-win-mic-btn" type="button">One-Shot Win Speech</button></div><video id="camera-preview" autoplay muted playsinline style="display:none;width:100%;max-height:180px;margin-top:10px;border-radius:10px;border:1px solid #294253;"></video><div id="peripheral-test-result" class="inline-result"></div></div>
+        </div>
+      </section>
+
+      <section class="page" id="page-settings">
+        <div class="page-title"><div><div class="eyebrow">MODEL CONFIGURATION</div><h1>Model & Settings</h1><p>One ULTRON brain with two possible inference backends. Hybrid routing selects based on task type.</p></div></div>
+        <div class="settings-grid">
+          <div class="panel settings-panel"><div class="panel-heading"><div><div class="eyebrow">ROUTING MODE</div><h3>Intelligence strategy</h3></div></div><select id="provider-mode"><option value="hybrid">Hybrid — local for routine, cloud for deep work</option><option value="cloud">Cloud-first</option><option value="local">Local-only</option></select><p class="muted small">On this 8 GB PC, cloud models are recommended for deep coding and multi-stage tasks.</p></div>
+          <div class="panel settings-panel"><div class="panel-heading"><div><div class="eyebrow">CLOUD MODEL</div><h3>Advanced reasoning</h3></div><span class="config-state" id="cloud-state">NOT SET</span></div><label>API base URL</label><input id="cloud-base" value="https://api.openai.com/v1" placeholder="https://api.openai.com/v1"><label>Model name</label><input id="cloud-model" placeholder="Your provider's model ID"><label>API key <small>(encrypted on this Windows user profile)</small></label><input id="cloud-key" type="password" autocomplete="new-password" placeholder="Paste provider API key — never shown again"><p class="muted small">Compatible with OpenAI Chat Completions API providers.</p></div>
+          <div class="panel settings-panel"><div class="panel-heading"><div><div class="eyebrow">LOCAL MODEL</div><h3>Private & offline tasks</h3></div><span class="config-state" id="local-state">OPTIONAL</span></div><label>API base URL</label><input id="local-base" value="http://127.0.0.1:11434/v1" placeholder="http://127.0.0.1:11434/v1"><label>Model name</label><input id="local-model" placeholder="Local model ID (e.g. installed Ollama model)"><label>Local API key <small>(optional)</small></label><input id="local-key" type="password" autocomplete="new-password" placeholder="Usually not required"><div class="task-create-bottom" style="margin-top:10px;"><button class="soft-btn" id="probe-local-btn" type="button">Auto-Detect Local Models</button><span id="local-probe-status" class="muted small">Click to probe Ollama / llama.cpp</span></div><p class="muted small">Use any local OpenAI-compatible endpoint. Downloaded model size must fit available RAM.</p></div>
+          <div class="panel settings-panel info-settings"><div class="eyebrow">UNIFIED ENGINE & RUNTIME BRIDGE</div><h3>Subsystems & Readiness</h3><div id="engine-status-grid" class="hardware-details">Checking engines…</div><div class="task-create-bottom"><button class="soft-btn" id="sync-hermes-btn">Sync Hermes Memory & Skills</button><button class="soft-btn" id="refresh-engine-btn">Check Engines</button></div><div class="settings-badges"><span>C++20 Win32/UIA/DXGI</span><span>SQLite FTS5</span><span>Antigravity SDK</span><span>Approval Rollback</span></div></div>
+        </div>
+        <div class="settings-save"><span id="settings-result" class="muted small">API keys are stored encrypted with Windows DPAPI.</span><button class="primary-btn" id="save-settings-btn">Save model settings</button></div>
+      </section>
+
+      <div class="toast" id="toast"></div>
+    </main>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

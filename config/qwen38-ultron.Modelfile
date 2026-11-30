@@ -1,0 +1,5 @@
+FROM huihui_ai/Qwen3.8-abliterated:27b-q6_K_L
+PARAMETER num_ctx 2048
+PARAMETER num_gpu 0
+PARAMETER num_thread 6
+PARAMETER use_mmap true

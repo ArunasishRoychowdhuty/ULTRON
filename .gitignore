@@ -1,0 +1,56 @@
+# Secrets and local credentials
+.env
+.env.*
+!.env.example
+*.secret
+*.token
+*.dpapi
+*.key
+*.pem
+*.pfx
+*.p12
+providers.json
+KILL_SWITCH
+
+# Live runtime data, SQLite databases and logs
+data/
+storage/local/
+logs/*
+!logs/.gitkeep
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+captures/
+locks/
+agy-sessions/
+agy-appdata/
+skill-backups/
+change-backups/
+
+# Oversized model weights
+*.gguf
+*.safetensors
+*.bin
+
+# Local backups and temporary inspection copies
+backups/*
+!backups/.gitkeep
+workspaces/scratch/*
+!workspaces/scratch/.gitkeep
+
+# Dependencies and OS noise
+node_modules/
+.venv/
+.pytest_cache/
+__pycache__/
+*.egg-info/
+*.pyc
+engines/windows-native/build/
+.DS_Store
+Thumbs.db
+
+# Local desktop screenshots produced for on-device vision
+storage/vision/*
+!storage/vision/.gitkeep
