@@ -2,6 +2,7 @@ const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 const CHAT_STORAGE_KEY = "ultron.chat.history.v1";
 const SPEAK_STORAGE_KEY = "ultron.chat.speak.v1";
+const VOICE_PROFILE_KEY = "ultron.voice.profile.v1";
 const MAX_STORED_MESSAGES = 40;
 
 const state = { data: null, history: [], chatHydrated: false, busy: false, recognition: null };
@@ -38,16 +39,58 @@ function saveChatHistory() {
   } catch {}
 }
 
-function speakText(text) {
+function getVoiceProfile() {
+  const sel = $("#voice-profile");
+  if (sel?.value) return sel.value;
+  try { return localStorage.getItem(VOICE_PROFILE_KEY) || "ultron-deep"; } catch { return "ultron-deep"; }
+}
+
+function pickVoiceForProfile(voices, profile) {
+  if (!Array.isArray(voices) || !voices.length) return null;
+  if (profile === "mark") return voices.find(v => /mark/i.test(v.name)) || voices.find(v => /david/i.test(v.name)) || voices[0];
+  if (profile === "david") return voices.find(v => /david/i.test(v.name)) || voices[0];
+  if (profile === "ultron-deep") {
+    return voices.find(v => /mark/i.test(v.name))
+      || voices.find(v => /david/i.test(v.name))
+      || voices.find(v => /male|george|daniel|ravi|hemant/i.test(v.name))
+      || voices[0];
+  }
+  return voices[0];
+}
+
+function speakText(text, { force = false } = {}) {
   const toggle = $("#speak-replies");
-  if (!toggle?.checked) return;
-  if (!("speechSynthesis" in window)) return;
+  if (!force && !toggle?.checked) return;
   const clean = String(text || "").replace(/[#*`_~]/g, " ").replace(/\s+/g, " ").trim();
   if (!clean) return;
+  const profile = getVoiceProfile();
+  if (profile === "windows-native") {
+    api("/api/system/action", {
+      method: "POST",
+      body: JSON.stringify({
+        action: "voice_speak",
+        params: { text: clean.slice(0, 350), voice: "Microsoft David Desktop", rate: -1, pitch: "-22%" }
+      })
+    }).catch(() => {});
+    return;
+  }
+  if (!("speechSynthesis" in window)) return;
   try {
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(clean.slice(0, 1500));
-    utter.rate = 1.0;
+    const voices = window.speechSynthesis.getVoices();
+    const chosen = pickVoiceForProfile(voices, profile);
+    if (chosen) utter.voice = chosen;
+    if (profile === "ultron-deep") {
+      utter.pitch = 0.72;
+      utter.rate = 0.92;
+    } else if (profile === "david" || profile === "mark") {
+      utter.pitch = 0.85;
+      utter.rate = 0.96;
+    } else {
+      utter.pitch = 1.0;
+      utter.rate = 1.0;
+    }
     window.speechSynthesis.speak(utter);
   } catch {}
 }
@@ -508,6 +551,23 @@ if (speakToggle) {
       try { window.speechSynthesis.cancel(); } catch {}
     }
     toast(speakToggle.checked ? "Spoken replies enabled." : "Spoken replies disabled.");
+  });
+}
+
+const voiceProfileSel = $("#voice-profile");
+if (voiceProfileSel) {
+  try { voiceProfileSel.value = localStorage.getItem(VOICE_PROFILE_KEY) || "ultron-deep"; } catch {}
+  voiceProfileSel.addEventListener("change", () => {
+    try { localStorage.setItem(VOICE_PROFILE_KEY, voiceProfileSel.value); } catch {}
+    toast("ULTRON voice profile: " + voiceProfileSel.value);
+  });
+}
+
+const testVoiceBtn = $("#test-voice-btn");
+if (testVoiceBtn) {
+  testVoiceBtn.addEventListener("click", () => {
+    speakText("ULTRON voice systems online. Deep vocal profile active.", { force: true });
+    toast("Playing ULTRON voice sample.");
   });
 }
 

@@ -25,6 +25,12 @@ export const SYSTEM_CATEGORIES = Object.freeze([
   "session_health"
 ]);
 
+export const DEFAULT_ULTRON_VOICE = Object.freeze({
+  preferredVoice: "Microsoft David Desktop",
+  rate: -1,
+  pitch: "-22%"
+});
+
 const POWER_SCHEMES = Object.freeze({
   balanced: "381b4222-f694-41f0-9685-ff5bb260df2e",
   high_performance: "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
@@ -262,10 +268,11 @@ async function inspectCategory(category) {
         "$micConsent = (Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone' -ErrorAction SilentlyContinue).Value; " +
         "$camConsent = (Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\webcam' -ErrorAction SilentlyContinue).Value; " +
         "$va = $null -ne (Get-Command voiceaccess.exe -ErrorAction SilentlyContinue); " +
-        "$rec = 0; $tts = 0; " +
+        "$rec = 0; $tts = 0; $voices = @(); $oneCore = @(); " +
         "try { $rec = ([System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()).Count } catch {}; " +
-        "try { $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $tts = $s.GetInstalledVoices().Count; $s.Dispose() } catch {}; " +
-        "@{cameras=@($cams);audioEndpoints=@($mics);pointingDevices=@($hid);keyboards=@($kbd);micConsent=$micConsent;camConsent=$camConsent;voiceAccessAvailable=$va;speechRecognizers=$rec;ttsVoices=$tts} | ConvertTo-Json -Compress -Depth 4"
+        "try { $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $vs = @($s.GetInstalledVoices()); $tts = $vs.Count; $voices = @($vs | ForEach-Object { @{name=$_.VoiceInfo.Name; gender=$_.VoiceInfo.Gender.ToString(); culture=$_.VoiceInfo.Culture.Name; enabled=$_.Enabled} }); $s.Dispose() } catch {}; " +
+        "try { $oneCore = @(Get-ChildItem 'HKLM:\\SOFTWARE\\Microsoft\\Speech_OneCore\\Voices\\Tokens' -ErrorAction SilentlyContinue | ForEach-Object { $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue; $a = Get-ItemProperty (Join-Path $_.PSPath 'Attributes') -ErrorAction SilentlyContinue; @{id=$_.PSChildName; name=$p.'(default)'; gender=$a.Gender; language=$a.Language} }) } catch {}; " +
+        "@{cameras=@($cams);audioEndpoints=@($mics);pointingDevices=@($hid);keyboards=@($kbd);micConsent=$micConsent;camConsent=$camConsent;voiceAccessAvailable=$va;speechRecognizers=$rec;ttsVoices=$tts;installedVoices=$voices;oneCoreVoices=$oneCore;activeUltronVoice='Microsoft David Desktop'} | ConvertTo-Json -Compress -Depth 4"
       );
       return {
         category,
@@ -454,16 +461,39 @@ export async function executeWindowsSystemAction({ action, params = {} }) {
   if (act === "voice_speak") {
     const text = String(params.text || "").replace(/\s+/g, " ").trim().slice(0, 400);
     if (!text) throw new Error("Text is required for voice_speak.");
+    const voice = String(params.voice || DEFAULT_ULTRON_VOICE.preferredVoice).trim().slice(0, 120);
+    const rateNum = Number.isFinite(Number(params.rate)) ? Math.max(-6, Math.min(6, Math.round(Number(params.rate)))) : DEFAULT_ULTRON_VOICE.rate;
+    const rawPitch = String(params.pitch || DEFAULT_ULTRON_VOICE.pitch).trim();
+    const pitch = /^(x-low|low|medium|high|x-high|[+-]?\d{1,2}%)$/.test(rawPitch) ? rawPitch : DEFAULT_ULTRON_VOICE.pitch;
     if (params.dryRun) {
-      return { ok: true, dryRun: true, action: act, length: text.length };
+      return { ok: true, dryRun: true, action: act, voice, rate: rateNum, pitch, length: text.length };
     }
     const res = await runTypedPsWithEnv(
-      "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; try { $s.Speak($env:ULTRON_SPEAK_TEXT) } finally { $s.Dispose() }",
-      { ULTRON_SPEAK_TEXT: text },
-      12000
+      "Add-Type -AssemblyName System.Speech; " +
+      "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; " +
+      "try { " +
+      "  $voices = @($s.GetInstalledVoices() | Where-Object { $_.Enabled }); " +
+      "  $req = $env:ULTRON_VOICE_NAME; " +
+      "  $chosen = $voices | Where-Object { $_.VoiceInfo.Name -eq $req } | Select-Object -First 1; " +
+      "  if (-not $chosen) { $chosen = $voices | Where-Object { $_.VoiceInfo.Gender -eq 'Male' } | Select-Object -First 1 }; " +
+      "  if ($chosen) { $s.SelectVoice($chosen.VoiceInfo.Name) }; " +
+      "  $s.Rate = [int]$env:ULTRON_VOICE_RATE; " +
+      "  $esc = [System.Security.SecurityElement]::Escape($env:ULTRON_SPEAK_TEXT); " +
+      "  $ssml = \"<speak version='1.0' xml:lang='en-US'><prosody pitch='$($env:ULTRON_VOICE_PITCH)'>$esc</prosody></speak>\"; " +
+      "  try { $s.SpeakSsml($ssml) } catch { $s.Speak($env:ULTRON_SPEAK_TEXT) }; " +
+      "  @{ok=$true; voice=$s.Voice.Name; gender=$s.Voice.Gender.ToString(); rate=$s.Rate; pitch=$env:ULTRON_VOICE_PITCH} | ConvertTo-Json -Compress " +
+      "} finally { $s.Dispose() }",
+      {
+        ULTRON_SPEAK_TEXT: text,
+        ULTRON_VOICE_NAME: voice,
+        ULTRON_VOICE_RATE: String(rateNum),
+        ULTRON_VOICE_PITCH: pitch
+      },
+      14000
     );
-    appendAuditEntry({ trustTier: "L2", action: "system_voice_speak", actor: "windows-manager", detail: { length: text.length } });
-    return { ok: res.code === 0, action: act, spokenLength: text.length };
+    const parsed = parseJsonOutput(res.stdout, { ok: res.code === 0, voice, rate: rateNum, pitch });
+    appendAuditEntry({ trustTier: "L2", action: "system_voice_speak", actor: "windows-manager", detail: { length: text.length, voice: parsed.voice || voice, pitch } });
+    return { action: act, spokenLength: text.length, ...parsed };
   }
 
   if (act === "voice_listen_once") {

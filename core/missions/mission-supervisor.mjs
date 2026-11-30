@@ -621,6 +621,7 @@ export async function runMissionDag(missionId, executors = {}, options = {}) {
             allowLearnedStrategy: candidates.length === 0
           });
           let selected = candidates.find(item => item.id === String(decision?.strategyId || ""));
+          if (!selected && candidates.length > 0) selected = candidates[0];
           if (!selected && candidates.length === 0 && decision?.learnedStrategy && typeof decision.learnedStrategy === "object") {
             selected = await registerLearnedRecoveryStrategy({
               name: decision.learnedStrategy.name,

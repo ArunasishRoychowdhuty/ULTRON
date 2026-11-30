@@ -407,8 +407,8 @@ export function selectCompactToolsForPrompt(userText) {
     names.add("list_skills");
     names.add("propose_skill");
   }
-  if (/\b(self[ -]?improv|self source|ultron source|ultron code)\b|নিজের ফাইল|নিজেকে উন্নত/u.test(q)) names.add("self_improvement_propose");
-  if (/\b(adaptive recovery|recovery strategy|success rate|retry method|never give up|adaptive|recovery)\b|পদ্ধতি|সাফল্যের হার|গিভ আপ/u.test(q)) names.add("adaptive_recovery_stats");
+  if (/\b(self[ -]?improv|self source|ultron source|ultron code|never give up)\b|নিজের ফাইল|নিজের কোড|নিজের স্কিল|নিজের ফিচার|নিজে.{0,18}(এডিট|শিখে|অ্যাড|যোগ)|সেলফ.?ইমপ্রুভ|নিজেকে উন্নত|নিজেকে আপগ্রেড/u.test(q)) names.add("self_improvement_propose");
+  if (/\b(adaptive recovery|recovery strategy|success rate|retry method|never give up|adaptive|recovery)\b|পদ্ধতি|সাফল্যের হার|গিভ আপ|হার মানবে না|হাল ছাড়বে না|হাল ছাড়বে না|নতুন পদ্ধতি|ব্যর্থ হলে|বারবার চেষ্টা/u.test(q)) names.add("adaptive_recovery_stats");
   if (/\b(browser|web|url|page|site|http|click|screenshot|navigate)\b/.test(q)) {
     for (const n of ["browser_open", "browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_screenshot", "browser_eval", "browser_close"]) names.add(n);
   }
@@ -603,7 +603,7 @@ export async function runMultiAgentTask(objective, taskType = "general", taskId 
   const normalizedType = normalizeTaskType(taskType);
   const mode = existingMission?.mode || (normalizedType === "read_only_inspection" ? "read_only" : "supervised");
   const route = routeTask({ taskId, taskType: normalizedType, objective, workspace, mode });
-  const selfImprovementTask = /(?:self[ -]?improv|ultron.*(?:own|self).*(?:code|file)|নিজের ফাইল|নিজেকে উন্নত|নিজেকে আপগ্রেড)/iu.test(String(objective || ""));
+  const selfImprovementTask = /(?:self[ -]?improv|ultron.*(?:own|self).*(?:code|file)|নিজের (?:ফাইল|কোড|স্কিল|ফিচার)|নিজে.{0,18}(?:ফাইল|কোড|স্কিল|ফিচার).{0,16}(?:এডিট|শিখে|অ্যাড|যোগ)|সেলফ.?ইমপ্রুভ|নিজেকে উন্নত|নিজেকে আপগ্রেড)/iu.test(String(objective || ""));
   const codingTask = selfImprovementTask || ["coding", "development", "debugging", "deep_coding", "self_improvement"].includes(taskType) || ["deep_coding", "debugging", "test_generation"].includes(normalizedType);
   const riskTier = existingMission?.riskTier || (codingTask ? "L1" : "L0");
   const windowsTask = existingMission
@@ -648,7 +648,7 @@ export async function runMultiAgentTask(objective, taskType = "general", taskId 
     riskTier,
     budgets: existingMission?.budgets || {
       maxRuntimeSeconds: route.maxRuntimeSeconds || 900,
-      maxRetries: 4,
+      maxRetries: 8,
       minFreeRamMB: 64,
       maxSubagents: route.maxSubagents ?? 1
     },
@@ -815,9 +815,12 @@ export async function runMultiAgentTask(objective, taskType = "general", taskId 
       recover: async ({ mission, node, error, priorOutputs, recoveryHistory, candidates }) => {
         const recoveryPrompt = [
           "Choose one materially different, untried recovery strategy for an idempotent failed mission node.",
-          "Never recommend repeating a failed command/tool/interface. Inspect state first. Keep retries bounded and explain the expected postcondition.",
-          "Do not bypass permissions, owner approvals, kill-switch, UAC/UIPI, or security controls.",
-          "Return ONLY JSON: { \"strategyId\": \"candidate-id\", \"instructions\": \"specific steps for the next attempt\" }.",
+          "Never repeat a failed command, selector, API, tool, or interaction plan. Inspect live state first and specify a measurable postcondition.",
+          "Use historical success rates to prefer methods that worked; explore untried approaches when evidence is weak.",
+          "If candidates are present, select one candidate. If candidates are empty, invent one genuinely different reusable method and return learnedStrategy:{name,instructions}; do not merely rename an old strategy.",
+          "If no safe alternative exists, return noStrategy:true and explain why.",
+          "Do not bypass permissions, owner approvals, kill-switch, UAC/UIPI, or security controls. Never recommend destructive cleanup or arbitrary privileged execution.",
+          "Return ONLY valid JSON with no markdown fences: for a supplied candidate use {strategyId,instructions}; only when candidates are empty use {learnedStrategy:{name,instructions}}; otherwise use {noStrategy:true,reason}.",
           "Mission objective: " + mission.objective,
           "Node: " + node.nodeId + " / " + node.role,
           "Failure: " + error,
@@ -827,10 +830,20 @@ export async function runMultiAgentTask(objective, taskType = "general", taskId 
         ].join("\\n\\n");
         const decisionText = await ask("recovery", recoveryPrompt, []);
         const parsed = tryParseJsonLenient(decisionText.text);
-        if (!parsed || typeof parsed.strategyId !== "string" || typeof parsed.instructions !== "string") {
-          throw new Error("Recovery planner did not return a valid strategy JSON object.");
+        const fallback = (candidates || [])[0];
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          if (fallback) return { strategyId: fallback.id, instructions: fallback.instructions };
+          throw new Error("Recovery planner did not return a valid JSON decision and no untried candidate remains.");
         }
-        return { strategyId: parsed.strategyId, instructions: parsed.instructions };
+        if (typeof parsed.strategyId === "string" && typeof parsed.instructions === "string") {
+          return { strategyId: parsed.strategyId, instructions: parsed.instructions };
+        }
+        if (parsed.learnedStrategy && typeof parsed.learnedStrategy.name === "string" && typeof parsed.learnedStrategy.instructions === "string" && !fallback) {
+          return { learnedStrategy: { name: parsed.learnedStrategy.name, instructions: parsed.learnedStrategy.instructions } };
+        }
+        if (fallback) return { strategyId: fallback.id, instructions: fallback.instructions };
+        if (parsed.noStrategy === true) return { noStrategy: true };
+        throw new Error("Recovery planner returned no safe alternative.");
       },
       verifier: async mission => {
         const execNode = mission.dagNodes.find(n => n.nodeId === "execute");

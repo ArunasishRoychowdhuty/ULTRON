@@ -104,6 +104,10 @@ try{
   const changes=await readJson("changes.json",{items:[]});
   assert.equal(changes.items.find(x=>x.id===proposalId)?.status,"pending","Proposal must require owner approval.");
 
+  const neverGiveUpTools=new Set(selectCompactToolsForPrompt("কোনো কাজ না হলে হার মানবে না, নতুন পদ্ধতি শিখে চেষ্টা করবে এবং success rate দেখবে").map(x=>x.function.name));
+  assert.ok(neverGiveUpTools.has("adaptive_recovery_stats"),"Never-give-up requests must expose adaptive recovery statistics.");
+  const selfImproveTools=new Set(selectCompactToolsForPrompt("নিজে নিজের ফিচার শিখে নিজের ফাইল এডিট করবে").map(x=>x.function.name));
+  assert.ok(selfImproveTools.has("self_improvement_propose"),"Natural Bengali self-improvement requests must expose the sandboxed self-edit tool.");
   const banglaNotepadTools=new Set(selectCompactToolsForPrompt("নোটপ্যাড খোলো").map(x=>x.function.name));
   assert.ok(banglaNotepadTools.has("launch_app"),"Bangla Notepad request must expose launch_app locally.");
   assert.ok(banglaNotepadTools.has("windows_list"),"Bangla Notepad request must expose desktop inspection locally.");

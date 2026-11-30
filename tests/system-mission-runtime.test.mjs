@@ -302,9 +302,11 @@ try {
   assert.ok(settingsPages.pages.includes("display") && settingsPages.pages.includes("sound"));
 
   // 4. Windows System Manager (hardware/peripherals, inventory & L5 guards)
-  const periph = await inspectWindowsSystem("peripherals");
+  const periph = await inspectWindowsSystem("peripherals", { fresh: true });
   assert.equal(periph.ok, true);
   assert.ok(Array.isArray(periph.cameras) && Array.isArray(periph.audioEndpoints) && Array.isArray(periph.keyboards) && Array.isArray(periph.pointingDevices));
+  assert.ok(Array.isArray(periph.installedVoices) && periph.installedVoices.length >= 2);
+  assert.equal(periph.activeUltronVoice, "Microsoft David Desktop");
   const summary = await inspectWindowsSystem("summary");
   assert.equal(summary.ok, true);
   assert.ok(summary.summary.display && summary.summary.power && summary.summary.storage && summary.summary.security && summary.summary.peripherals);
@@ -319,8 +321,11 @@ try {
   const voiceDry = await executeWindowsSystemAction({ action: "voice_listen_once", params: { dryRun: true } });
   assert.equal(voiceDry.ok, true);
   assert.equal(voiceDry.dryRun, true);
-  const speakDry = await executeWindowsSystemAction({ action: "voice_speak", params: { text: "Test", dryRun: true } });
+  const speakDry = await executeWindowsSystemAction({ action: "voice_speak", params: { text: "ULTRON deep voice test", dryRun: true } });
   assert.equal(speakDry.ok, true);
+  assert.equal(speakDry.voice, "Microsoft David Desktop");
+  assert.equal(speakDry.pitch, "-22%");
+  assert.equal(speakDry.rate, -1);
 
   // 5. Persistent Mission DAG + crash recovery + owner reconciliation
   const mId = "mission-crash-" + randomUUID().slice(0, 8);
