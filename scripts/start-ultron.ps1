@@ -3,7 +3,9 @@ param(
   [int]$Port = 8765,
   [switch]$NoBrowser,
   [switch]$BrowserUI,
-  [switch]$WithWatchdog
+  [switch]$WithWatchdog,
+  [switch]$NoOllama,
+  [switch]$DirectLlama
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -20,9 +22,16 @@ foreach ($logName in @("ultron.out.log", "ultron.err.log")) {
   }
 }
 
-$ollamaScript = Join-Path $PSScriptRoot "start-ollama.ps1"
-if (Test-Path $ollamaScript) {
-  try { & $ollamaScript } catch { Write-Warning "Ollama startup check failed: $($_.Exception.Message)" }
+if (-not $NoOllama) {
+  $ollamaScript = Join-Path $PSScriptRoot "start-ollama.ps1"
+  if (Test-Path $ollamaScript) {
+    try { & $ollamaScript } catch { Write-Warning "Ollama startup check failed: $($_.Exception.Message)" }
+  }
+} elseif ($DirectLlama) {
+  $hybridScript = Join-Path $PSScriptRoot "start-llama-hybrid.ps1"
+  if (Test-Path $hybridScript) {
+    try { & $hybridScript -Port 8080 } catch { Write-Warning "Direct llama-server check failed: $($_.Exception.Message)" }
+  }
 }
 
 $alreadyHealthy = $false

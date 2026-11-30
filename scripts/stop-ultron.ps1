@@ -44,3 +44,16 @@ if ($stoppedAny) {
 } else {
   Write-Host "ULTRON is already stopped."
 }
+
+$llamaPidFile = Join-Path $logs "llama-hybrid.pid"
+if (Test-Path $llamaPidFile) {
+  $lId = [int](Get-Content -Raw $llamaPidFile -ErrorAction SilentlyContinue)
+  if ($lId -gt 0) {
+    $lp = Get-CimInstance Win32_Process -Filter "ProcessId=$lId" -ErrorAction SilentlyContinue
+    if ($lp -and $lp.Name -like "llama-server*") {
+      Stop-Process -Id $lId -Force -ErrorAction SilentlyContinue
+      Write-Host "Direct llama-server stopped."
+    }
+  }
+  Remove-Item $llamaPidFile -Force -ErrorAction SilentlyContinue
+}
