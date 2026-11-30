@@ -140,3 +140,11 @@ No model ID, endpoint, provider mode, API key, Vertex configuration, or cloud se
 - Git: `2ea4fcb@main`, `dirtyCount:0` (clean at time of commit)
 
 **ULTRON is production-ready for local autonomous Windows desktop operation. Full-screen DXGI capture and direct SendInput to the user's foreground desktop will become available once the owner runs Control Center from an interactive (non-sandboxed) session.**
+
+
+## 2026-11-30 — Self-Improvement final follow-up
+- External ChatGPT handoff now defaults OFF and is enabled only by explicit boolean `externalReview: true`. Regression checks for omitted/false/true are included in `tests/self-test.mjs`.
+- Full `npm run test` completed with exit code 0 after the privacy regression changes.
+- Live Control Center was safely reloaded after verifying the port owner was the same Windows user and expected Node executable. New process returned `/api/health ok:true` on `127.0.0.1:8765`.
+- Prime Agent CLI `0.10.5` is installed; a live self-improvement execution was attempted with `externalReview:false` and a disposable source copy. It stopped before code generation because Prime Agent has no authenticated model/provider configured. The scratch copy was cleaned; no source proposal was staged and no production files were modified by that attempt.
+- Owner action still required: authenticate/select a Prime Agent model/provider before the live model-driven self-edit → independent review → trusted sandbox tests → Pending Approvals cycle can run. Do not silently change the selected local model or endpoint.

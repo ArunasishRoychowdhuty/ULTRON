@@ -478,7 +478,16 @@ try {
     try { process.kill(notepadPid); } catch {}
   }
   await new Promise(resolve => {
-    const killer = spawn("powershell.exe", ["-NoProfile", "-Command", "Get-Process Notepad -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*ULTRON-NOTEPAD-VERIFY*' } | Stop-Process -Force -ErrorAction SilentlyContinue"], { windowsHide: true, stdio: "ignore" });
+    const psCleanup = [
+      "Get-Process Notepad -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*ULTRON-NOTEPAD-VERIFY*' } | Stop-Process -Force -ErrorAction SilentlyContinue;",
+      "Get-CimInstance Win32_Process -Filter \"Name='Notepad.exe'\" -ErrorAction SilentlyContinue | ForEach-Object {",
+      "  $cmd = [string]$_.CommandLine;",
+      "  if ($cmd -match '/SESSION:([A-Za-z0-9+/=]+)') {",
+      "    try { if (([System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($matches[1]))) -match 'ULTRON-NOTEPAD-VERIFY') { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } } catch {}",
+      "  }",
+      "}"
+    ].join(" ");
+    const killer = spawn("powershell.exe", ["-NoProfile", "-Command", psCleanup], { windowsHide: true, stdio: "ignore" });
     killer.on("close", resolve);
     killer.on("error", resolve);
   });

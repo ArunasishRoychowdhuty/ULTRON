@@ -4,13 +4,16 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { ensureStore, readJson, writeJson, logEvent, APP_ROOT } from "../core/memory/store.mjs";
 import { syncWithHermes } from "../core/memory/hermes-sync.mjs";
-import { toolDefinitions, executeTool, projectPath } from "../core/tools/tools.mjs";
+import { toolDefinitions, executeTool, projectPath, isExternalReviewExplicitlyRequested } from "../core/tools/tools.mjs";
 import { getPublicProviderConfig, saveProviderConfig } from "../core/model-router/providers.mjs";
 import { validateTask, routeTask, normalizeTaskType } from "../core/orchestrator/task-router.mjs";
 import { shutdownNativeAgent } from "../core/desktop/native-client.mjs";
 import { stageDirectoryDiffToQueue } from "../engines/code-engine/bridge.mjs";
 
 await ensureStore();
+assert.equal(isExternalReviewExplicitlyRequested(), false, "External ChatGPT review must be off when the owner omits the option.");
+assert.equal(isExternalReviewExplicitlyRequested({ externalReview: false }), false, "Explicit false must keep external review disabled.");
+assert.equal(isExternalReviewExplicitlyRequested({ externalReview: true }), true, "External review must require explicit owner opt-in.");
 assert.ok(toolDefinitions.length >= 44, "Unified tool registry should expose at least the established forty-four-tool baseline");
 const toolNames = new Set(toolDefinitions.map(t => t.function?.name));
 for (const expected of [

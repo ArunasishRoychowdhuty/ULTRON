@@ -2,6 +2,12 @@
 
 All dates use Asia/Kolkata unless noted. Entries record the reason and result, not just the file names.
 
+## 2026-11-30 — Self-Improvement External Review Privacy Gate
+- **Change:** Corrected `self_improvement_propose` so ChatGPT handoff is strictly opt-in (`externalReview === true`); omitted/false values never open ChatGPT. Updated the tool description to say default OFF.
+- **Why:** The previous dispatcher treated an omitted value as consent, contrary to the owner-approval requirement.
+- **Result:** Added strict-boolean helper `isExternalReviewExplicitlyRequested` and regression assertions for omitted, false, and true values. `node --check`, `node tests/self-test.mjs`, `node tests/adaptive-recovery.test.mjs`, and the full `npm run test` suite all passed (exit code 0) after the changes.
+- **Live-cycle blocker:** Prime Agent CLI `0.10.5` is installed, but the attempted sandbox self-edit returned `No authenticated models available`; no model/provider settings were changed and no source proposal was staged.
+
 ## 2026-11-30 — Lightweight Optimization, Zero-LLM Macro JIT & Vision/Watchdog Hardening (task-739)
 
 ### Zero-Token Skill Macro JIT (`core/skills/macro-compiler.mjs`, `core/tools/tools.mjs`)
@@ -348,3 +354,13 @@ No provider credentials, model choice, Windows privilege level, kill-switch stat
 - Full `npm test` log completed through every configured stage: self-test, memory, DPAPI, approval, Bengali/Banglish + Windows Agent + mission resume, native client, local LLM, browser automation, system mission runtime, system graph, system bridge and privileged operations. Every stage emitted its PASS result.
 - Final live UI/API check: service selector/query/restart elements are served; `executeTool('privileged_service_query')` returned WinDefend RUNNING with verified postcondition; audit chain remained valid.
 - Final runtime state: Control Center health OK; Companion running; Broker Running/Automatic/LocalSystem; client SID authorized; installed binary hash matches build.
+
+
+## 2026-11-30 — Adaptive Recovery and Self-Improvement
+- Expanded mission recovery from 4 to 8 bounded retries (runtime-limited, idempotent actions only); the loop chooses untried strategies based on persisted success rates.
+- Added persistent learned recovery strategies with basic security-boundary validation; learned strategies return to the candidate catalog and their outcomes are measured like built-in strategies.
+- Extended Bengali/Banglish local tool routing for natural-language self-edit and never-give-up requests.
+- Added an adaptive recovery unit/integration test that exhausts the built-in methods, learns a new method, and verifies the mission completes with a recorded success rate.
+- Added a separate read-only review pass for ULTRON self-improvement, one repair/re-review cycle, reviewer mutation detection, and memory gates for code/review execution.
+- Self-improvement remains sandbox-only and stages changes for owner approval. ChatGPT handoff opens a sanitized packet in Notepad and ChatGPT; automatic submission/reply parsing is not implemented.
+- Added docs/ULTRON_ADAPTIVE_RECOVERY_SELF_IMPROVEMENT.md. Full self-edit runtime not exercised because free RAM was below the 1 GB launch threshold.

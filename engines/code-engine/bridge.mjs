@@ -334,7 +334,7 @@ async function runSelfImprovementReview({ workDir, sourceWorkspace, objective, m
   const buildDiff = () => changedPaths.map(file => {
     const diff = buildUnifiedDiff(originalFiles.get(file) ?? null, sandboxFiles.get(file), file);
     return diff.unified || "";
-  }).filter(Boolean).join("\\n\\n").slice(0, 65000);
+  }).filter(Boolean).join("\n\n").slice(0, 65000);
 
   const runReviewer = async (round) => {
     const before = new Map(sandboxFiles);
@@ -352,6 +352,8 @@ async function runSelfImprovementReview({ workDir, sourceWorkspace, objective, m
       "Proposed diff:",
       buildDiff()
     ].join("\\n\\n");
+    const availableMB = os.freemem() / (1024 * 1024);
+    if (availableMB < 512) throw new Error("Independent review paused: only " + Math.round(availableMB) + " MB RAM is free; at least 512 MB is required.");
     const result = await runProcess(["--mode", "json", "--print", "--cwd", workDir, "--", prompt], workDir, Math.max(30, Math.min(Number(maxRuntimeSeconds) || 120, 120)));
     const reviewerFiles = await collectTextFiles(workDir, { selfOnly: true });
     const reviewerChanges = getChangedSelfFiles(before, reviewerFiles).concat([...before.keys()].filter(file => !reviewerFiles.has(file)));
@@ -373,6 +375,8 @@ async function runSelfImprovementReview({ workDir, sourceWorkspace, objective, m
       "Independent reviewer findings:",
       redactReviewText(review.output)
     ].join("\\n\\n");
+    const availableMB = os.freemem() / (1024 * 1024);
+    if (availableMB < 512) throw new Error("Review repair paused: only " + Math.round(availableMB) + " MB RAM is free; at least 512 MB is required.");
     const repaired = await runProcess(["--mode", "json", "--print", "--cwd", workDir, "--", repairPrompt], workDir, Math.max(30, Math.min(Number(maxRuntimeSeconds) || 120, 120)));
     repairOutput = repaired.stdout || repaired.stderr || "";
     sandboxFiles = await collectTextFiles(workDir, { selfOnly: true });

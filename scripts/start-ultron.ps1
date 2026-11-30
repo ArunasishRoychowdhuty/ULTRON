@@ -2,6 +2,7 @@
 param(
   [int]$Port = 8765,
   [switch]$NoBrowser,
+  [switch]$BrowserUI,
   [switch]$WithWatchdog
 )
 $ErrorActionPreference = "Stop"
@@ -79,5 +80,14 @@ if ($WithWatchdog) {
 }
 
 if (-not $NoBrowser) {
-  Start-Process "http://127.0.0.1:$Port"
+  if ($BrowserUI) {
+    Start-Process "http://127.0.0.1:$Port"
+  } else {
+    $uiScript = Join-Path $PSScriptRoot "launch-desktop-ui.ps1"
+    if (Test-Path $uiScript) {
+      & $uiScript -Port $Port
+    } else {
+      Start-Process "http://127.0.0.1:$Port"
+    }
+  }
 }

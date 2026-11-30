@@ -179,7 +179,10 @@ export async function runAppAdapterWorkflow({ app, action, params = {} }) {
       }
       const stat = await fs.stat(target);
       const launched = await spawnDetached("notepad.exe", [target]);
-      const win = await findMatchingWindow(["notepad.exe"], path.basename(target), 4000);
+      let win = await findMatchingWindow(["notepad.exe"], path.basename(target), 7500);
+      if (!win) {
+        win = await findMatchingWindow(["notepad.exe"], "Notepad", 1000);
+      }
       let readback = null;
       let capture = null;
       if (win) {

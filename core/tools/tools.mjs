@@ -48,7 +48,7 @@ export const toolDefinitions = [
   { type:"function", function:{ name:"engineering_status", description:"Check whether the local Prime Agent code engine CLI is installed and report its version.", parameters:{type:"object",properties:{},additionalProperties:false} } },
   { type:"function", function:{ name:"engineering_inspect", description:"Run Prime Agent code engine read-only inspection on a disposable copy of an approved workspace.", parameters:{type:"object",properties:{workspace:{type:"string"},objective:{type:"string"},maxRuntimeSeconds:{type:"integer"}},required:["workspace","objective"],additionalProperties:false} } },
   { type:"function", function:{ name:"engineering_propose_changes", description:"Run Prime Agent code engine on a disposable sandbox copy of a workspace and automatically stage all changed files into ULTRON Control Center Pending Approvals queue.", parameters:{type:"object",properties:{workspace:{type:"string"},objective:{type:"string"},reason:{type:"string"},maxRuntimeSeconds:{type:"integer"}},required:["workspace","objective"],additionalProperties:false} } },
-  { type:"function", function:{ name:"self_improvement_propose", description:"Let ULTRON propose changes to its own source code. Prime Agent edits only a disposable copy of core/, apps/control-center/, engines/ and tests/, verifies changes, prepares a sanitized Notepad review packet, and stages diffs in Pending Approvals. Original files are not changed until the owner approves. externalReview opens ChatGPT for owner handoff; no silent upload.", parameters:{type:"object",properties:{objective:{type:"string",minLength:8,maxLength:2000},reason:{type:"string",maxLength:1000},externalReview:{type:"boolean"}},required:["objective"],additionalProperties:false} } },
+  { type:"function", function:{ name:"self_improvement_propose", description:"Let ULTRON propose changes to its own source code. Prime Agent edits only a disposable sandbox copy; a separate read-only review pass returns PASS or CHANGES_REQUIRED, allowing one repair and re-review cycle. Syntax and trusted tests run before sanitized diffs are staged into Pending Approvals and opened in Notepad. Original files remain untouched until owner approval. externalReview is strictly opt-in: open ChatGPT with a sanitized handoff packet only when the owner explicitly sets externalReview=true; default is false, with no silent upload or automatic reading of ChatGPT replies.", parameters:{type:"object",properties:{objective:{type:"string",minLength:8,maxLength:2000},reason:{type:"string",maxLength:1000},externalReview:{type:"boolean"}},required:["objective"],additionalProperties:false} } },
   { type:"function", function:{ name:"adaptive_recovery_stats", description:"Read ULTRON's persistent per-method recovery success rates, attempt counts and recent failures.", parameters:{type:"object",properties:{category:{type:"string"}},additionalProperties:false} } },
   { type:"function", function:{ name:"sync_hermes", description:"Synchronize ULTRON memory and skills bidirectionally with the local Hermes runtime.", parameters:{type:"object",properties:{},additionalProperties:false} } },
   { type:"function", function:{ name:"windows_metrics", description:"Read Windows desktop metrics and the current foreground window through ULTRON's native C++20 agent.", parameters:{type:"object",properties:{},additionalProperties:false} } },
@@ -267,6 +267,10 @@ elif mode == "render":
 else:
     raise ValueError(f"Unsupported mode: {mode}")
 `;
+export function isExternalReviewExplicitlyRequested(args = {}) {
+  return args?.externalReview === true;
+}
+
 export async function executeTool(name,args={}) {
   if(name==="desktop_companion_status") return getDesktopCompanionStatus();
   if(name==="desktop_companion_refresh") return refreshDesktopCompanion();
@@ -342,8 +346,9 @@ export async function executeTool(name,args={}) {
   if(name==="self_improvement_propose"){
     const objective=String(args.objective||"").trim();
     if(objective.length<8)throw new Error("A specific self-improvement objective is required.");
-    appendAuditEntry({trustTier:"L2",action:"self_improvement_started",actor:"ultron",detail:{objectiveLength:objective.length,externalReview:Boolean(args.externalReview)}});
-    return runEngineeringPropose({workspace:"ultron-self",objective,reason:args.reason||objective,externalReview:Boolean(args.externalReview)});
+    const externalReview=isExternalReviewExplicitlyRequested(args);
+    appendAuditEntry({trustTier:"L2",action:"self_improvement_started",actor:"ultron",detail:{objectiveLength:objective.length,externalReview}});
+    return runEngineeringPropose({workspace:"ultron-self",objective,reason:args.reason||objective,externalReview});
   }
   if(name==="adaptive_recovery_stats"){
     return getAdaptiveRecoveryStats({category:args.category||null});
