@@ -125,11 +125,15 @@ const server = http.createServer(async (req, res) => {
       if (!(await requireKillSwitchOff(res, "ULTRON emergency kill-switch is active. Disable it in Desktop Control before sending commands."))) return;
       const input = await bodyJson(req), text = safeString(input.text || input.message, 12000);
       if (!text) return send(res, 400, { error: "Message is empty." });
-      const storedChats = await readJson("chats.json", { items: [] });
+      const storedChats = input.freshSession === true ? { items: [] } : await readJson("chats.json", { items: [] });
       const fallbackHistory = (storedChats.items || []).slice(-12).map(x => ({ role: x.role, content: x.content }));
-      const history = Array.isArray(input.history) && input.history.length
-        ? input.history.filter(x => x && typeof x === "object" && ["user", "assistant"].includes(x.role)).slice(-12).map(x => ({ role: x.role, content: safeString(x.content, 10000) }))
-        : fallbackHistory;
+      const history = input.freshSession === true
+        ? (Array.isArray(input.history)
+            ? input.history.filter(x => x && typeof x === "object" && ["user", "assistant"].includes(x.role)).slice(-12).map(x => ({ role: x.role, content: safeString(x.content, 10000) }))
+            : [])
+        : (Array.isArray(input.history) && input.history.length
+            ? input.history.filter(x => x && typeof x === "object" && ["user", "assistant"].includes(x.role)).slice(-12).map(x => ({ role: x.role, content: safeString(x.content, 10000) }))
+            : fallbackHistory);
       const nowUser = new Date().toISOString();
       await updateJson("chats.json", { items: [] }, db => {
         db.items.push({ id: randomUUID(), role: "user", content: text, at: nowUser });
@@ -181,6 +185,24 @@ const server = http.createServer(async (req, res) => {
           db.items = db.items.slice(-100);
           return db;
         });
+        if (input.voiceReply === true && input.clientSpeaks !== true) {
+          const spokenText = String(result.answer || "")
+            .replace(/[`*_#>\[\]|]+/g, " ")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 320);
+          if (spokenText) {
+            try {
+              const ttsOut = await executeTool("windows_system_action", { action: "voice_speak", params: { text: spokenText } });
+              result.voiceSpoken = Boolean(ttsOut?.ok);
+              result.voiceBackend = ttsOut?.backend || "";
+              if (!result.voiceSpoken && ttsOut?.error) result.voiceError = ttsOut.error;
+            } catch (ttsErr) {
+              result.voiceSpoken = false;
+              result.voiceError = ttsErr.message;
+            }
+          }
+        }
         send(res, 200, result);
       } catch (err) {
         await updateJson("chats.json", { items: [] }, db => {

@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, execFile } from "node:child_process";
 import { WORKSPACE_ROOT, DATA_ROOT, logEvent, assertSafeProjectPath } from "../ultron-memory/store.mjs";
 import { appendAuditEntry } from "../ultron-memory/memory-db.mjs";
 import { runWindowsDesktopCommand } from "../ultron-tools/native-and-agy.mjs";
@@ -10,6 +10,7 @@ import {
   browser_navigate,
   browser_snapshot,
   browser_screenshot,
+  browser_eval,
   browser_close,
   validateUrl
 } from "../ultron-tools/browser-automation.mjs";
@@ -195,6 +196,17 @@ export const APP_ADAPTERS = {
     safeShortcuts: ["SPACE", "ESC", "F5"],
     riskNotes: "Playback controls only through the verified application window; file and network operations remain separately scoped.",
     verificationStrategy: "Re-inspect playback controls and window state after each action."
+  },
+  browser: {
+    id: "browser",
+    displayName: "Visible Desktop Browser (Edge/Chrome/Firefox/Brave)",
+    processMatches: ["msedge.exe", "chrome.exe", "firefox.exe", "brave.exe"],
+    launchExe: "msedge.exe",
+    supportsApiCli: true,
+    supportsUia: true,
+    safeShortcuts: ["CTRL+L", "CTRL+F", "CTRL+TAB", "F5", "SPACE"],
+    riskNotes: "Strict http/https URL validation; discovers installed desktop browsers, opens visible tabs with audio, and resolves media playback.",
+    verificationStrategy: "Verify installed executable, visible browser window HWND, and active page title."
   }
 };
 
@@ -264,8 +276,207 @@ async function findMatchingWindow(processNames = [], titleContains = "", waitMs 
   }
 }
 
+const BROWSER_CATALOG = [
+  {
+    id: "edge",
+    name: "Microsoft Edge",
+    progIds: ["msedgehtm"],
+    processMatches: ["msedge.exe"],
+    paths: [
+      "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+      "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+      path.join(process.env.LOCALAPPDATA || "", "Microsoft", "Edge", "Application", "msedge.exe")
+    ]
+  },
+  {
+    id: "chrome",
+    name: "Google Chrome",
+    progIds: ["chromehtml"],
+    processMatches: ["chrome.exe"],
+    paths: [
+      "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+      "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+      path.join(process.env.LOCALAPPDATA || "", "Google", "Chrome", "Application", "chrome.exe")
+    ]
+  },
+  {
+    id: "firefox",
+    name: "Mozilla Firefox",
+    progIds: ["firefoxurl"],
+    processMatches: ["firefox.exe"],
+    paths: [
+      "C:\\Program Files\\Mozilla Firefox\\firefox.exe",
+      "C:\\Program Files (x86)\\Mozilla Firefox\\firefox.exe"
+    ]
+  },
+  {
+    id: "brave",
+    name: "Brave Browser",
+    progIds: ["bravehtml"],
+    processMatches: ["brave.exe"],
+    paths: [
+      "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+      path.join(process.env.LOCALAPPDATA || "", "BraveSoftware", "Brave-Browser", "Application", "brave.exe")
+    ]
+  }
+];
+
+function queryDefaultBrowserProgId() {
+  if (process.platform !== "win32") return Promise.resolve("");
+  return new Promise(resolve => {
+    execFile(
+      "reg.exe",
+      ["query", "HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\UserChoice", "/v", "ProgId"],
+      { windowsHide: true, timeout: 1500 },
+      (err, stdout) => {
+        if (err || !stdout) return resolve("");
+        const m = String(stdout).match(/ProgId\s+REG_SZ\s+([^\r\n]+)/i);
+        resolve(m ? m[1].trim().toLowerCase() : "");
+      }
+    );
+  });
+}
+
+async function discoverInstalledBrowsers({ dryRun = false } = {}) {
+  const [defaultProgId, winRes] = await Promise.all([
+    queryDefaultBrowserProgId(),
+    dryRun ? Promise.resolve({ windows: [] }) : runWindowsDesktopCommand("windows").catch(() => ({ windows: [] }))
+  ]);
+  const windows = Array.isArray(winRes?.windows) ? winRes.windows : [];
+  const installed = [];
+  for (const item of BROWSER_CATALOG) {
+    const exe = item.paths.find(p => p && fsSync.existsSync(p)) || "";
+    if (!exe) continue;
+    const runningWins = windows.filter(w =>
+      item.processMatches.includes(path.basename(String(w.processPath || "")).toLowerCase())
+    );
+    const isDefault = item.progIds.some(pid => defaultProgId.startsWith(pid));
+    installed.push({
+      id: item.id,
+      name: item.name,
+      executable: exe,
+      isDefault,
+      running: runningWins.length > 0,
+      visibleWindows: runningWins.filter(w => !w.minimized).map(w => ({ hwnd: w.hwnd, title: w.title }))
+    });
+  }
+  const preferred = installed.find(b => b.isDefault)
+    || installed.find(b => b.running)
+    || installed[0]
+    || null;
+  return {
+    ok: installed.length > 0,
+    defaultBrowser: preferred?.id || "",
+    count: installed.length,
+    browsers: installed
+  };
+}
+
+function selectTargetBrowser(discovery, requestedBrowser = "") {
+  const reqId = String(requestedBrowser || "").trim().toLowerCase();
+  const list = discovery?.browsers || [];
+  if (reqId && reqId !== "browser") {
+    const exact = list.find(b => b.id === reqId || b.name.toLowerCase().includes(reqId));
+    if (exact) return exact;
+  }
+  return list.find(b => b.isDefault) || list.find(b => b.running) || list[0] || null;
+}
+
+async function openUrlInVisibleBrowser({ url, browser = "", expectedTitleHint = "", newWindow = true, dryRun = false }) {
+  const safeUrl = validateUrl(String(url || ""));
+  const discovery = await discoverInstalledBrowsers({ dryRun });
+  const chosen = selectTargetBrowser(discovery, browser);
+  if (!chosen) {
+    return { ok: false, error: "No supported desktop browser executable (Edge, Chrome, Firefox, Brave) was found on this machine.", discovery };
+  }
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      browser: chosen.id,
+      browserName: chosen.name,
+      executable: chosen.executable,
+      url: safeUrl,
+      installedBrowsers: discovery.browsers.map(b => b.id),
+      defaultBrowser: discovery.defaultBrowser
+    };
+  }
+  const flag = chosen.id === "firefox" ? "-new-window" : "--new-window";
+  const args = newWindow ? [flag, safeUrl] : [safeUrl];
+  const launched = await spawnDetached(chosen.executable, args);
+  const catalogEntry = BROWSER_CATALOG.find(c => c.id === chosen.id);
+  const procNames = catalogEntry?.processMatches || [`${chosen.id}.exe`];
+  let win = expectedTitleHint
+    ? await findMatchingWindow(procNames, expectedTitleHint, 4500)
+    : null;
+  if (!win) {
+    win = await findMatchingWindow(procNames, "", 2000);
+  }
+  if (win && !win.minimized) {
+    await runWindowsDesktopCommand("focus", { hwnd: win.hwnd }).catch(() => {});
+  }
+  return {
+    ok: true,
+    pid: launched.pid,
+    browser: chosen.id,
+    browserName: chosen.name,
+    executable: chosen.executable,
+    url: safeUrl,
+    installedBrowsers: discovery.browsers.map(b => b.id),
+    defaultBrowser: discovery.defaultBrowser,
+    windowDetected: Boolean(win),
+    window: win
+  };
+}
+
+async function resolveYoutubeWatchTarget(query) {
+  const cleanQuery = String(query || "").trim().slice(0, 180);
+  if (!cleanQuery) throw new Error("Provide a song name, video title, or topic to search on YouTube.");
+  const searchUrl = "https://www.youtube.com/results?search_query=" + encodeURIComponent(cleanQuery);
+  let resolved = null;
+  try {
+    await browser_open({ url: searchUrl, timeoutMs: 18000 });
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await new Promise(r => setTimeout(r, 700));
+      const evalRes = await browser_eval({
+        expression: `(() => {
+          const anchors = Array.from(document.querySelectorAll('a#video-title[href*="/watch?v="], ytd-video-renderer a#thumbnail[href*="/watch?v="], a[href*="/watch?v="]'));
+          for (const a of anchors) {
+            const href = a.getAttribute('href') || '';
+            if (!href.includes('/watch?v=')) continue;
+            const title = (a.getAttribute('title') || a.textContent || '').replace(/\\s+/g, ' ').trim();
+            if (!title && anchors.length > 1) continue;
+            return { url: new URL(href, 'https://www.youtube.com').href, title };
+          }
+          const html = document.documentElement ? document.documentElement.innerHTML : '';
+          const idMatch = html.match(/"videoRenderer":\\{"videoId":"([A-Za-z0-9_-]{11})"/);
+          if (idMatch) {
+            const titleMatch = html.slice(idMatch.index, idMatch.index + 1200).match(/"title":\\{"runs":\\[\\{"text":"([^"]+)"/);
+            return { url: 'https://www.youtube.com/watch?v=' + idMatch[1], title: titleMatch ? titleMatch[1] : '' };
+          }
+          return null;
+        })()`
+      }).catch(() => null);
+      if (evalRes?.value?.url) {
+        resolved = evalRes.value;
+        break;
+      }
+    }
+  } catch {
+    // Fallback cleanly to visible search URL if headless resolution fails
+  } finally {
+    await browser_close().catch(() => {});
+  }
+  return {
+    searchUrl,
+    videoUrl: resolved?.url ? validateUrl(resolved.url) : searchUrl,
+    videoTitle: resolved?.title || cleanQuery,
+    directWatchResolved: Boolean(resolved?.url)
+  };
+}
+
 /**
- * Typed, postcondition-verified workflows across Notepad, Explorer, Edge, and Windows Settings.
+ * Typed, postcondition-verified workflows across Calculator, Browser/YouTube, Notepad, Explorer, Edge, and Windows Settings.
  */
 export async function runAppAdapterWorkflow({ app, action, params = {} }) {
   assertKillSwitchInactive();
@@ -359,6 +570,77 @@ export async function runAppAdapterWorkflow({ app, action, params = {} }) {
     throw new Error("Unsupported Explorer adapter action: " + act);
   }
 
+  if (id === "browser" || id === "edge" || id === "chrome" || id === "firefox") {
+    if (act === "discover_browsers") {
+      const discovery = await discoverInstalledBrowsers({ dryRun: Boolean(params.dryRun) });
+      if (params.dryRun) {
+        return { ok: true, dryRun: true, app: id, action: act, ...discovery };
+      }
+      return { app: id, action: act, ...discovery };
+    }
+    if (act === "open_url_visible") {
+      const urlArg = String(params.url || params.link || "").trim();
+      if (!urlArg) throw new Error("Provide a valid http/https URL in params.url.");
+      const parsedHost = (() => { try { return new URL(urlArg).hostname.replace(/^www\./i, "").split(".")[0]; } catch { return ""; } })();
+      const opened = await openUrlInVisibleBrowser({
+        url: urlArg,
+        browser: String(params.browser || (id !== "browser" ? id : "")),
+        expectedTitleHint: parsedHost,
+        newWindow: params.newWindow !== false,
+        dryRun: Boolean(params.dryRun)
+      });
+      if (!params.dryRun && opened.ok) {
+        appendAuditEntry({ trustTier: "L2", action: "adapter_browser_open_visible", actor: "app-adapter", detail: { browser: opened.browser, url: opened.url, hwnd: opened.window?.hwnd || 0 } });
+        await logEvent("computer", "Browser visible URL opened", { browser: opened.browser, url: opened.url, hwnd: opened.window?.hwnd || 0 });
+      }
+      return { app: id, action: act, ...opened };
+    }
+    if (act === "youtube_play") {
+      const query = String(params.query ?? params.song ?? params.video ?? params.title ?? params.text ?? "").trim();
+      if (!query) throw new Error("Provide params.query (song or video name) for youtube_play.");
+      const requestedBrowser = String(params.browser || (id !== "browser" ? id : ""));
+      if (params.dryRun) {
+        const discovery = await discoverInstalledBrowsers({ dryRun: true });
+        const chosen = selectTargetBrowser(discovery, requestedBrowser);
+        return {
+          ok: true,
+          dryRun: true,
+          app: id,
+          action: act,
+          browser: chosen?.id || "edge",
+          query,
+          searchUrl: "https://www.youtube.com/results?search_query=" + encodeURIComponent(query)
+        };
+      }
+      const yt = await resolveYoutubeWatchTarget(query);
+      const opened = await openUrlInVisibleBrowser({
+        url: yt.videoUrl,
+        browser: requestedBrowser,
+        expectedTitleHint: "YouTube",
+        newWindow: true,
+        dryRun: false
+      });
+      if (opened.ok) {
+        appendAuditEntry({ trustTier: "L2", action: "adapter_youtube_play", actor: "app-adapter", detail: { browser: opened.browser, query, videoUrl: yt.videoUrl, hwnd: opened.window?.hwnd || 0 } });
+        await logEvent("computer", "YouTube video opened in visible browser", { query, videoTitle: yt.videoTitle, videoUrl: yt.videoUrl, browser: opened.browser });
+      }
+      return {
+        app: id,
+        action: act,
+        ok: Boolean(opened.ok),
+        playbackStarted: Boolean(opened.ok),
+        browser: opened.browser,
+        browserName: opened.browserName,
+        query,
+        videoTitle: yt.videoTitle,
+        videoUrl: yt.videoUrl,
+        directWatchResolved: yt.directWatchResolved,
+        windowTitle: opened.window?.title || "",
+        windowHwnd: opened.window?.hwnd || 0
+      };
+    }
+  }
+
   if (id === "edge") {
     if (act === "research_url") {
       const safeUrl = validateUrl(String(params.url || ""));
@@ -393,8 +675,8 @@ export async function runAppAdapterWorkflow({ app, action, params = {} }) {
   }
 
   if (id === "settings") {
-    if (act === "list_pages") {
-      return { ok: true, app: id, action: act, pages: [...ALLOWED_SETTINGS_URIS.keys()] };
+    if (act === "list_pages" || act === "list" || act === "pages") {
+      return { ok: true, app: id, action: "list_pages", pages: [...ALLOWED_SETTINGS_URIS.keys()] };
     }
     if (act === "open_page") {
       const pageKey = String(params.page || "about").toLowerCase();
@@ -406,6 +688,96 @@ export async function runAppAdapterWorkflow({ app, action, params = {} }) {
       return { ok: true, app: id, action: act, page: pageKey, uri, windowDetected: Boolean(win), window: win };
     }
     throw new Error("Unsupported Settings adapter action: " + act);
+  }
+
+  if (id === "calculator") {
+    if (act === "calculate" || act === "compute") {
+      const rawExpr = String(params.expression ?? params.expr ?? params.value ?? params.text ?? params.formula ?? params.input ?? params.query ?? "").trim();
+      const expr = rawExpr.replace(/\s+/g, "").replace(/[×x]/gi, "*").replace(/÷/g, "/");
+      if (!expr || expr.length > 64 || !/^[0-9+\-*/().%=]+$/.test(expr)) {
+        throw new Error("Pass params: {\"expression\":\"1000 - 500\"} for calculator arithmetic (digits and + - * / ( ) . % =).");
+      }
+      const keySeq = expr.endsWith("=") ? expr : expr + "=";
+      if (params.dryRun) {
+        return { ok: true, dryRun: true, app: id, action: act, expression: rawExpr, keySequence: keySeq };
+      }
+      const findCalcWindow = async () => {
+        const res = await runWindowsDesktopCommand("windows");
+        const list = Array.isArray(res?.windows) ? res.windows : [];
+        const matches = list.filter(w => {
+          const title = String(w.title || "").trim().toLowerCase();
+          const img = path.basename(String(w.processPath || "")).toLowerCase();
+          return (title === "calculator" || title.startsWith("calculator")) &&
+            ["applicationframehost.exe", "calculator.exe", "calculatorapp.exe"].includes(img);
+        });
+        return matches.find(w => !w.minimized) || matches[0] || null;
+      };
+      let win = await findCalcWindow();
+      const wasMissingOrMinimized = !win || win.minimized;
+      if (win?.minimized) {
+        await runWindowsDesktopCommand("manage_window", { hwnd: win.hwnd, action: "restore", purpose: "Restore minimized Calculator window" }).catch(() => {});
+      }
+      if (!win || win.minimized) {
+        await spawnDetached("calc.exe", []).catch(() => {});
+        const deadline = Date.now() + 5000;
+        while (Date.now() < deadline) {
+          await new Promise(r => setTimeout(r, 250));
+          const candidate = await findCalcWindow();
+          if (candidate && !candidate.minimized) {
+            win = candidate;
+            break;
+          }
+          if (candidate) win = candidate;
+        }
+      }
+      if (!win || win.minimized) {
+        return { ok: false, app: id, action: act, error: "Windows Calculator window could not be restored cleanly in the interactive desktop." };
+      }
+      const focusRes = await runWindowsDesktopCommand("focus", { hwnd: win.hwnd });
+      if (!focusRes?.ok) {
+        return { ok: false, app: id, action: act, hwnd: win.hwnd, error: focusRes?.error || "Could not focus Calculator window." };
+      }
+      if (wasMissingOrMinimized) {
+        await new Promise(r => setTimeout(r, 250));
+      }
+      await runWindowsDesktopCommand("key_combo", { targetHwnd: win.hwnd, combo: "ESC", purpose: "Clear previous Calculator state" }).catch(() => {});
+      const typed = await runWindowsDesktopCommand("type_text", {
+        targetHwnd: win.hwnd,
+        text: keySeq,
+        purpose: "Enter arithmetic expression in Windows Calculator"
+      });
+      let resultNode = null;
+      let exprNode = null;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await new Promise(r => setTimeout(r, attempt === 0 ? 220 : 200));
+        const tree = await runWindowsDesktopCommand("uia_tree", { hwnd: win.hwnd, maxDepth: 4, maxNodes: 120 }).catch(() => null);
+        const nodes = Array.isArray(tree?.nodes) ? tree.nodes : [];
+        resultNode = nodes.find(n => n.automationId === "CalculatorResults")
+          || nodes.find(n => /^Display is\b/i.test(String(n.name || "")));
+        exprNode = nodes.find(n => n.automationId === "CalculatorExpression");
+        if (resultNode?.name) break;
+      }
+      const rawDisplay = String(resultNode?.name || "").trim();
+      const parsedValue = rawDisplay.replace(/^Display is\s+/i, "").trim();
+      appendAuditEntry({
+        trustTier: "L2",
+        action: "adapter_calculator_compute",
+        actor: "app-adapter",
+        detail: { hwnd: win.hwnd, expression: rawExpr, displayText: rawDisplay, value: parsedValue }
+      });
+      await logEvent("computer", "Calculator adapter computed expression", { expression: rawExpr, result: parsedValue || rawDisplay, hwnd: win.hwnd });
+      return {
+        ok: Boolean(typed?.ok && (parsedValue || rawDisplay)),
+        app: id,
+        action: act,
+        hwnd: win.hwnd,
+        expression: rawExpr,
+        expressionDisplay: String(exprNode?.name || "").replace(/^Expression is\s+/i, "").trim(),
+        displayText: rawDisplay,
+        result: parsedValue || rawDisplay
+      };
+    }
+    throw new Error("Unsupported Calculator adapter action: " + act);
   }
 
   throw new Error("Adapter workflow not implemented for: " + id);

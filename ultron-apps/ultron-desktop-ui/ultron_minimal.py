@@ -104,6 +104,7 @@ class FloatingOrbUltron:
         self.listening = False
         self.text_open = False
         self.hidden = False
+        self._in_tts_recovery = False
         self.voice_reply = tk.BooleanVar(value=True)
         self.state = "idle"  # idle | listening | thinking | error | offline
         self._drag_origin = (0, 0)
@@ -295,7 +296,7 @@ class FloatingOrbUltron:
 
         def work():
             try:
-                result = api_request(self.base_url, "/api/chat", "POST", {"text": message})
+                result = api_request(self.base_url, "/api/chat", "POST", {"text": message, "clientSpeaks": True})
                 answer = str(result.get("answer") or result.get("reply") or "").strip()
                 self.root.after(0, lambda a=answer: self._finish_reply(a))
             except Exception:
@@ -359,11 +360,37 @@ class FloatingOrbUltron:
             clean = re.sub(r"\s+", " ", clean).strip()
             if not clean:
                 return
-            api_request(self.base_url, "/api/voice/speak", "POST",
-                        {"text": clean[:400]},
-                        timeout=25)
+            res = api_request(self.base_url, "/api/voice/speak", "POST",
+                              {"text": clean[:400]},
+                              timeout=60)
+            if not res.get("ok"):
+                self._recover_voice_error(str(res.get("error") or "TTS returned ok=false"))
+            else:
+                self._in_tts_recovery = False
+        except Exception as exc:
+            self._recover_voice_error(str(exc))
+
+    def _recover_voice_error(self, error_detail: str) -> None:
+        if self._in_tts_recovery:
+            return
+        self._in_tts_recovery = True
+        try:
+            api_request(
+                self.base_url,
+                "/api/chat",
+                "POST",
+                {
+                    "text": (
+                        f"ULTRON TTS voice reply failed ({error_detail[:180]}). "
+                        "Inspect audio devices or unmute if needed using a tool and summarize briefly."
+                    )
+                },
+                timeout=90
+            )
         except Exception:
             pass
+        finally:
+            self._in_tts_recovery = False
 
     def check_backend(self) -> None:
         def work():

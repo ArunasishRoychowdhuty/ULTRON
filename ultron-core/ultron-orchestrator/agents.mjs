@@ -306,11 +306,14 @@ function extractReadableText(message) {
 function compactToolSchema(tool) {
   const fn = tool?.function || {};
   const rawDesc = String(fn.description || "");
-  const shortDesc = rawDesc.split(".")[0].slice(0, 80);
+  const shortDesc = rawDesc.split(".")[0].slice(0, 130);
   const props = fn.parameters?.properties || {};
   const compactProps = {};
   for (const [key, val] of Object.entries(props)) {
-    compactProps[key] = { type: val.type, ...(val.enum ? { enum: val.enum } : {}), ...(val.items ? { items: val.items } : {}) };
+    const nested = val?.properties && typeof val.properties === "object"
+      ? { properties: Object.fromEntries(Object.entries(val.properties).map(([nk, nv]) => [nk, { type: nv.type }])) }
+      : {};
+    compactProps[key] = { type: val.type, ...(val.enum ? { enum: val.enum } : {}), ...(val.items ? { items: val.items } : {}), ...nested };
   }
   return {
     type: "function",
@@ -438,7 +441,7 @@ export const WINDOWS_AGENT_TOOL_NAMES = Object.freeze([
   "browser_type", "browser_screenshot", "browser_close"
 ]);
 
-export function selectCompactToolsForPrompt(userText) {
+export function selectCompactToolsForPrompt(userText, history = []) {
   const raw = String(userText || "").normalize("NFKC").toLowerCase();
   if (/\b(no tools?|without tools?|do not call (any )?tools?|don't call (any )?tools?)\b|কোনো টুল ব্যবহার করো না|টুল ব্যবহার কোরো না/u.test(raw)) {
     return [];
@@ -449,7 +452,8 @@ export function selectCompactToolsForPrompt(userText) {
   const explicitWindowList = /\bwindows_list\b/.test(raw);
   const readOnlyWindowInventory =
     /\b(list|show|inspect|enumerate|visible|currently visible|window titles)\b/.test(raw) &&
-    /\b(windows?|desktop)\b/.test(raw) &&
+    (/\b(window|desktop)\b|\b(?:visible|open|all|active|top-level)\s+windows\b/.test(raw)) &&
+    !/\b(audio|mic|microphone|speaker|camera|serial|driver|drivers|process|processes|service|services|file|files|installed|hardware)\b/.test(raw) &&
     !isWindowsMutationIntent(raw);
   const bengaliWindowInventory =
     /(উইন্ডো|উইন্ডোজ|ডেস্কটপ).*(তালিকা|দেখাও|দেখতে|কোন.*খোলা|কী.*খোলা)/u.test(raw) &&
@@ -473,7 +477,7 @@ export function selectCompactToolsForPrompt(userText) {
     names.add("search_memory");
     names.add("save_memory");
   }
-  if (/\b(workspace|file|files|folder|folders|read|code|project|propose|edit|patch|sample-project)\b/.test(q)) {
+  if (/\b(workspace|file|files|folder|folders|code|project|propose|edit|patch|sample-project|read_workspace_file|list_workspace_files)\b|\bread\s+(?:the\s+)?(?:file|files|code|config|doc|readme|script|log|json|md|txt)\b/.test(q)) {
     names.add("list_workspace_files");
     names.add("read_workspace_file");
     names.add("propose_file_change");
@@ -490,6 +494,21 @@ export function selectCompactToolsForPrompt(userText) {
   }
   if (/\b(self[ -]?improv|self source|ultron source|ultron code|never give up)\b|নিজের ফাইল|নিজের কোড|নিজের স্কিল|নিজের ফিচার|নিজে.{0,18}(এডিট|শিখে|অ্যাড|যোগ)|সেলফ.?ইমপ্রুভ|নিজেকে উন্নত|নিজেকে আপগ্রেড/u.test(q)) names.add("self_improvement_propose");
   if (/\b(adaptive recovery|recovery strategy|success rate|retry method|never give up|adaptive|recovery)\b|পদ্ধতি|সাফল্যের হার|গিভ আপ|হার মানবে না|হাল ছাড়বে না|হাল ছাড়বে না|নতুন পদ্ধতি|ব্যর্থ হলে|বারবার চেষ্টা/u.test(q)) names.add("adaptive_recovery_stats");
+  const recentHistoryText = Array.isArray(history)
+    ? history.slice(-4).map(m => String(m?.content || "")).join(" ").normalize("NFKC").toLowerCase()
+    : "";
+  const headlessRequested = /\b(headless|browser_open|browser_navigate|snapshot|selector|dom|eval|screenshot|scrape)\b/.test(raw);
+  const youtubeOrVisibleBrowser =
+    /\b(youtube|yt)\b|ইউটিউব|কোন\s*ব্রাউজার|কি\s*ব্রাউজার|কী\s*ব্রাউজার|which\s+browser|installed\s+browsers?/u.test(raw) ||
+    (/(?:\b(play|watch|listen|song|music|video)\b|গান|ভিডিও|চালা|চালাও|শোন|শুনব|শুনতে|দেখব|দেখতে)/u.test(raw) &&
+      /(youtube|browser|edge|chrome|ইউটিউব|ব্রাউজার|দেখতে\s*চান|কী\s*দেখতে|what\s+would\s+you\s+like\s+to\s+watch)/u.test(raw + " " + recentHistoryText));
+  if (youtubeOrVisibleBrowser && !headlessRequested) {
+    const wantsDiscovery = /কোন\s*ব্রাউজার|কি\s*ব্রাউজার|কী\s*ব্রাউজার|which\s+browser|installed\s+browsers?/u.test(raw);
+    for (const n of (wantsDiscovery
+      ? ["run_app_workflow", "windows_installed_apps", "windows_list", "windows_focus"]
+      : ["run_app_workflow", "windows_list", "windows_focus"])) names.add(n);
+    return toolDefinitions.filter(t => names.has(t.function?.name)).map(compactToolSchema);
+  }
   if (/\b(browser|web|url|page|site|http|click|screenshot|navigate)\b/.test(q)) {
     for (const n of ["browser_open", "browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_screenshot", "browser_eval", "browser_close"]) names.add(n);
   }
@@ -535,11 +554,21 @@ export function selectCompactToolsForPrompt(userText) {
   if (/\b(audio|sound|volume|voice)\b/.test(q)) {
     for (const n of ["windows_system_action", "windows_system_inspect"]) names.add(n);
   }
+  if ((/\b(calculator|calculate)\b|ক্যালকুলেটর/u.test(raw)) &&
+      !/\b(uia_tree|mouse|drag|screen_capture|mirage|minimized|restore|maximize|minimize|focus\s+the)\b/.test(raw)) {
+    for (const n of ["run_app_workflow", "launch_app", "windows_list", "windows_focus", "windows_type_text", "windows_uia_read_text"]) names.add(n);
+    return toolDefinitions.filter(t => names.has(t.function?.name)).map(compactToolSchema);
+  }
+  if (/\bsettings\s+pages?\b|\b(?:list_pages|open_page)\b/u.test(raw)) {
+    for (const n of ["run_app_workflow", "list_app_adapters"]) names.add(n);
+    return toolDefinitions.filter(t => names.has(t.function?.name)).map(compactToolSchema);
+  }
   if (/\b(notepad|calculator|explorer|edge|chrome|vscode|settings|launch|windows_installed_apps|installed)\b|অ্যাপ|সফটওয়্যার|সফটওয়্যার/u.test(q)) {
     for (const n of ["launch_app", "windows_installed_apps", "list_app_adapters", "run_app_workflow", "windows_list", "open_url"]) names.add(n);
   }
   if (raw.includes("[active target os window:") ||
-      (/\b(uia|gui|window|windows|desktop|screen|focus|minimize|maximize|click|drag|canvas|game|type|object|objects|detect|detection|visual|vision)\b|গেম|ড্র্যাগ|ক্যানভাস/u.test(q) &&
+      ((/\b(uia|gui|window|desktop|screen|focus|minimize|maximize|click|drag|canvas|game|type|object|objects|detect|detection|visual|vision)\b|গেম|ড্র্যাগ|ক্যানভাস/u.test(q) ||
+        /\b(?:visible|open|list|all|active|close|hide|restore|move|resize|switch)\s+windows\b/.test(q)) &&
       !/\b(camera|mic|microphone|mirage|peripherals)\b/.test(q))) {
     for (const n of ["windows_list", "windows_focus", "windows_manage_window", "windows_uia_tree", "windows_uia_read_text", "windows_uia_action", "windows_type_text", "windows_key_combo", "windows_mouse", "windows_release_inputs", "windows_screen_capture", "mirage_analyze_desktop", "launch_app", "list_app_adapters", "run_app_workflow", "windows_cli_hub"]) names.add(n);
   }
@@ -598,6 +627,7 @@ async function completion(provider, messages, tools = false) {
   const toolsList = Array.isArray(tools) ? tools : (tools ? toolDefinitions : []);
   const body = { model: provider.model, messages, temperature: 0.35, stream: false };
   if (provider.provider === "local") {
+    body.max_tokens = Math.max(128, Number(process.env.ULTRON_LOCAL_MAX_TOKENS) || 896);
     const envEffort = String(process.env.ULTRON_LOCAL_REASONING_EFFORT || "").trim();
     const effort = envEffort
       ? envEffort
@@ -653,18 +683,18 @@ async function completion(provider, messages, tools = false) {
 }
 
 async function buildContext(userText, { compact = false } = {}) {
-  const { items: relevant } = searchMemoryFTS(userText, { limit: compact ? 3 : 8 });
-  const { items: failureHints } = searchMemoryFTS(userText, { tier: "failure", limit: compact ? 2 : 3 });
+  const { items: relevant } = searchMemoryFTS(userText, { limit: compact ? 2 : 8 });
+  const { items: failureHints } = searchMemoryFTS(userText, { tier: "failure", limit: compact ? 1 : 3 });
   const skills = await readJson("skills.json", { items: [] });
-  const activeSkills = skills.items.filter(s => s.enabled !== false).slice(0, compact ? 4 : 12);
-  const systemNotes = await searchSystemGraph(userText, { limit: compact ? 2 : 4 }).catch(() => []);
-  const memMax = compact ? 160 : 1000;
+  const activeSkills = skills.items.filter(s => s.enabled !== false).slice(0, compact ? 2 : 12);
+  const systemNotes = await searchSystemGraph(userText, { limit: compact ? 1 : 4 }).catch(() => []);
+  const memMax = compact ? 110 : 1000;
   return [
     relevant.length ? "Relevant approved memory:\n" + relevant.map(x => `- [${x.tier || x.category}] ${String(x.text || "").slice(0, memMax)}`).join("\n") : "",
     failureHints.length ? "Known failure traps to avoid:\n" + failureHints.map(x => `- ${String(x.text || "").slice(0, memMax)}${x.verifiedFix ? " | Verified fix: " + String(x.verifiedFix).slice(0, memMax) : ""}`).join("\n") : "",
-    systemNotes.length ? "Relevant ULTRON system-map notes (structural hints only; inspect source and re-check live state before action):\n" + systemNotes.map(x => "- " + x.title + ": " + x.summary + " | files: " + x.files.slice(0, compact ? 3 : 6).join(", ") + " | dependencies: " + x.dependencies.slice(0, 4).join(", ")).join("\n") : "",
+    systemNotes.length ? "ULTRON system hints:\n" + systemNotes.map(x => "- " + x.title + ": " + String(x.summary || "").slice(0, compact ? 120 : 500) + " | files: " + x.files.slice(0, compact ? 2 : 6).join(", ")).join("\n") : "",
 
-    activeSkills.length ? "Available skills:\n" + activeSkills.map(x => "- " + x.name + ": " + String(x.description || "").slice(0, compact ? 80 : 500) + (!compact && x.instructions ? " | Instructions: " + x.instructions.slice(0, 700) : "")).join("\n") : ""
+    activeSkills.length ? "Available skills:\n" + activeSkills.map(x => "- " + x.name + ": " + String(x.description || "").slice(0, compact ? 60 : 500) + (!compact && x.instructions ? " | Instructions: " + x.instructions.slice(0, 700) : "")).join("\n") : ""
   ].filter(Boolean).join("\n\n");
 }
 
@@ -737,24 +767,47 @@ export async function handleAssistantToolOutcome({ toolName, result, error = nul
   return { failed: false };
 }
 
+function buildCompactLocalSystemPrompt(role, offeredTools) {
+  if (role !== "orchestrator") {
+    return ROLE_PROMPTS[role] || ROLE_PROMPTS.orchestrator;
+  }
+  const names = new Set((offeredTools || []).map(t => t?.function?.name).filter(Boolean));
+  const parts = [
+    "You are ULTRON, unified personal AI and Windows HostAgent. When offered tools can inspect hardware/OS or run an app workflow, ALWAYS call the tool now rather than answering from memory or printing code. Finish all requested steps (e.g. discover browser AND open URL) before giving your final reply. Prefer run_app_workflow and typed OS APIs before UIA/input. Never invent results."
+  ];
+  if (names.has("windows_list")) {
+    parts.push("Preserve every windows_list row once with exact title, processPath, className and bounds; never infer apps from shared window class.");
+  }
+  if (names.has("mirage_analyze_desktop")) {
+    parts.push("Mirage detects objects/boxes only, never OCR or UI text; use UIA for text.");
+  }
+  if (names.has("run_app_workflow")) {
+    parts.push("You CAN play songs/videos in the browser using run_app_workflow(app='browser', action='youtube_play', query='<song>'). Once run_app_workflow returns ok:true for the final requested action, reply cleanly without extra tool calls.");
+  }
+  return parts.join(" ");
+}
+
 export async function runAssistantTurn({ text, history = [], role = "orchestrator", providerKind = "chat", allowedToolNames = null }) {
   const provider = await resolveProvider(providerKind, { text });
   const compact = provider.provider === "local";
+  let offeredTools = compact ? selectCompactToolsForPrompt(text, history) : [...toolDefinitions];
+  if (Array.isArray(allowedToolNames)) {
+    const allowed = new Set(allowedToolNames);
+    offeredTools = offeredTools.filter(tool => allowed.has(tool.function?.name));
+  }
   const context = await buildContext(text, { compact });
-  const system = ROLE_PROMPTS[role] || ROLE_PROMPTS.orchestrator;
-  const historySlice = compact ? history.slice(-8) : history.slice(-16);
+  const system = compact ? buildCompactLocalSystemPrompt(role, offeredTools) : (ROLE_PROMPTS[role] || ROLE_PROMPTS.orchestrator);
+  const historySlice = compact
+    ? history.slice(-4).map(m => ({ role: m.role, content: String(m.content || "").slice(0, 280) }))
+    : history.slice(-16);
   const messages = [
     { role: "system", content: system + (context ? "\n\n" + context : "") },
     ...historySlice.map(m => ({ role: m.role, content: m.content })),
     { role: "user", content: text }
   ];
-  let offeredTools = compact ? selectCompactToolsForPrompt(text) : [...toolDefinitions];
-  if (Array.isArray(allowedToolNames)) {
-    const allowed = new Set(allowedToolNames);
-    offeredTools = offeredTools.filter(tool => allowed.has(tool.function?.name));
-  }
   const transcript = [];
   const failedCalls = [];
+  let lastSucceededSig = "";
   for (let round = 0; round < 7; round++) {
     const message = await completion(provider, messages, offeredTools);
     const parsed = parseToolCallsFromMessage(message, offeredTools);
@@ -762,6 +815,26 @@ export async function runAssistantTurn({ text, history = [], role = "orchestrato
     if (!parsed.toolCalls.length) {
       messages.push(message);
       const answer = extractReadableText(message) || "The model returned an empty response.";
+      const routing = {
+        role: provider.selectedRole || "primary",
+        reason: provider.routingReason || "",
+        reasoningMode: provider.reasoningMode || "none"
+      };
+      await logEvent("assistant", "ULTRON completed a response", { provider: provider.provider, model: provider.model, role, routingRole: routing.role });
+      return { answer, provider: provider.provider, model: provider.model, routing, transcript };
+    }
+
+    if (
+      parsed.toolCalls.length === 1 &&
+      lastSucceededSig &&
+      `${parsed.toolCalls[0].function.name}:${JSON.stringify(safeParseToolArguments(parsed.toolCalls[0].function.arguments))}` === lastSucceededSig
+    ) {
+      const summaryMsg = await completion(
+        provider,
+        [...messages, { role: "user", content: "That step already succeeded cleanly. Summarize the verified result concisely for the user now." }],
+        false
+      );
+      const answer = extractReadableText(summaryMsg) || "Completed the requested action.";
       const routing = {
         role: provider.selectedRole || "primary",
         reason: provider.routingReason || "",
@@ -780,9 +853,10 @@ export async function runAssistantTurn({ text, history = [], role = "orchestrato
     for (const call of parsed.toolCalls) {
       let result;
       let thrownError = null;
+      let parsedArgs = {};
       try {
-        const args = safeParseToolArguments(call.function.arguments);
-        result = await executeTool(call.function.name, args);
+        parsedArgs = safeParseToolArguments(call.function.arguments);
+        result = await executeTool(call.function.name, parsedArgs);
       } catch (err) {
         thrownError = err.message;
         result = { error: err.message };
@@ -796,11 +870,14 @@ export async function runAssistantTurn({ text, history = [], role = "orchestrato
       if (outcome.failed && !Array.isArray(allowedToolNames)) {
         offeredTools = unlockRecoveryToolsForTurn(offeredTools, { compact });
       }
+      lastSucceededSig = (!outcome.failed && result?.ok !== false)
+        ? `${call.function.name}:${JSON.stringify(parsedArgs)}`
+        : "";
       const toolPayload = outcome.failed && result && typeof result === "object" && !Array.isArray(result)
         ? { ...result, _recoveryHint: outcome.recoveryHint }
         : result;
       transcript.push({ tool: call.function.name, result: toolPayload });
-      messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(toolPayload).slice(0, 20000) });
+      messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(toolPayload).slice(0, compact ? 3200 : 20000) });
     }
   }
   return { answer: "I reached the tool-call limit for this turn. The work completed so far is listed in the activity log.", provider: provider.provider, model: provider.model, transcript };

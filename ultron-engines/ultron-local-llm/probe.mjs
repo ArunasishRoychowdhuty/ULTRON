@@ -86,10 +86,11 @@ export async function assessLocalModelFit(apiBase, expectedModel = "", options =
     if (hit && hit.sizeMB > 0) modelSizeMB = hit.sizeMB;
   }
   const fitsHardwareBudget = modelSizeMB !== null ? modelSizeMB <= maxSafeModelMB : null;
+  const loadedReserveMB = Math.min(reserveMemoryMB, 256);
   if (
     probe.reachable && origin && fitsHardwareBudget === true
     && modelSizeMB !== null && availableMemoryMB < modelSizeMB + reserveMemoryMB
-    && availableMemoryMB >= reserveMemoryMB
+    && availableMemoryMB >= loadedReserveMB
   ) {
     try {
       const psRes = await fetch(origin + "/api/ps", {
@@ -105,7 +106,7 @@ export async function assessLocalModelFit(apiBase, expectedModel = "", options =
       }
     } catch {}
   }
-  const requiredMemoryMB = alreadyLoaded ? reserveMemoryMB : (modelSizeMB !== null ? modelSizeMB + reserveMemoryMB : null);
+  const requiredMemoryMB = alreadyLoaded ? loadedReserveMB : (modelSizeMB !== null ? modelSizeMB + reserveMemoryMB : null);
   const fitsAvailableRam = requiredMemoryMB !== null
     ? availableMemoryMB >= requiredMemoryMB
     : null;

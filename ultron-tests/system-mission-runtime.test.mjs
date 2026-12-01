@@ -301,6 +301,10 @@ try {
 
   const settingsPages = await runAppAdapterWorkflow({ app: "settings", action: "list_pages" });
   assert.ok(settingsPages.pages.includes("display") && settingsPages.pages.includes("sound"));
+  const calcDry = await runAppAdapterWorkflow({ app: "calculator", action: "calculate", params: { expression: "1000 - 500", dryRun: true } });
+  assert.equal(calcDry.ok, true);
+  assert.equal(calcDry.keySequence, "1000-500=");
+  await assert.rejects(() => runAppAdapterWorkflow({ app: "calculator", action: "calculate", params: { expression: "calc && whoami" } }), /arithmetic/i);
 
   // 4. Windows System Manager (hardware/peripherals, inventory & L5 guards)
   const periph = await inspectWindowsSystem("peripherals", { fresh: true });

@@ -548,16 +548,32 @@ export async function executeWindowsSystemAction({ action, params = {} }) {
     const rateNum = Number.isFinite(Number(params.rate)) ? Math.max(-6, Math.min(6, Math.round(Number(params.rate)))) : DEFAULT_ULTRON_VOICE.rate;
     const rawPitch = String(params.pitch || DEFAULT_ULTRON_VOICE.pitch).trim();
     const pitch = /^(x-low|low|medium|high|x-high|[+-]?\d{1,2}%)$/.test(rawPitch) ? rawPitch : DEFAULT_ULTRON_VOICE.pitch;
+    const speakTimeoutMs = Math.max(25000, Math.min(90000, 12000 + text.length * 160));
+    let nativeErr = null;
     const { runNativeAgentCommand } = await import("../ultron-desktop/native-client.mjs");
     const nativeRes = await runNativeAgentCommand("voice_speak", {
       text,
       rate: rateNum,
       volume: Number.isFinite(Number(params.volume)) ? Math.max(0, Math.min(100, Math.round(Number(params.volume)))) : 100,
       dryRun: Boolean(params.dryRun)
-    }, { timeoutMs: 14000 }).catch(() => null);
+    }, { timeoutMs: speakTimeoutMs }).catch(err => {
+      nativeErr = err;
+      return null;
+    });
     if (nativeRes?.ok) {
       appendAuditEntry({ trustTier: "L2", action: "system_voice_speak", actor: "windows-manager", detail: { length: text.length, backend: nativeRes.backend || "win32_sapi_com", dryRun: Boolean(params.dryRun) } });
       return { action: act, voice, pitch, ...nativeRes };
+    }
+    if (nativeErr && /timed out/i.test(String(nativeErr.message || ""))) {
+      return {
+        ok: false,
+        action: act,
+        voice,
+        pitch,
+        spokenLength: text.length,
+        backend: "win32_sapi_com",
+        error: nativeErr.message
+      };
     }
     if (params.dryRun) {
       return { ok: true, dryRun: true, action: act, voice, rate: rateNum, pitch, length: text.length };
@@ -583,7 +599,7 @@ export async function executeWindowsSystemAction({ action, params = {} }) {
         ULTRON_VOICE_RATE: String(rateNum),
         ULTRON_VOICE_PITCH: pitch
       },
-      14000
+      speakTimeoutMs
     );
     const parsed = parseJsonOutput(res.stdout, { ok: res.code === 0, voice, rate: rateNum, pitch });
     appendAuditEntry({ trustTier: "L2", action: "system_voice_speak", actor: "windows-manager", detail: { length: text.length, voice: parsed.voice || voice, pitch, backend: "powershell_fallback" } });
