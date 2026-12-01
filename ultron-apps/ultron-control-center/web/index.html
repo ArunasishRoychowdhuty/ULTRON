@@ -97,59 +97,78 @@
       </section>
 
       <section class="page" id="page-chat">
-        <div class="page-title"><div><div class="eyebrow">DIRECT INTERFACE · ALWAYS-ON VOICE</div><h1>Command Center</h1><p>Talk to one unified ULTRON brain in বাংলা (Bengali) or English using your Windows built-in microphone.</p></div><span class="status-pill">● PRIVATE SESSION</span></div>
-
-        <div class="panel voice-hud" id="voice-hud" data-mode="off">
-          <div class="voice-hud-stage">
-            <div class="voice-wave" id="voice-wave-left" aria-hidden="true"></div>
-            <button id="voice-orb-btn" class="voice-orb" type="button" title="Click to toggle Always-On Voice Capture">
-              <span class="voice-orb-ring"></span>
-              <span class="voice-orb-icon">🎙</span>
-              <span class="voice-orb-copy">
-                <strong>VOICE COMMAND</strong>
-                <small id="voice-orb-sub">ACTIVATE ALWAYS-ON INPUT</small>
-              </span>
-            </button>
-            <div class="voice-wave" id="voice-wave-right" aria-hidden="true"></div>
+        <div class="ultron-console" id="ultron-console" data-pipeline="idle">
+          <div class="console-topline">
+            <div class="console-brand"><span class="console-brand-mark">U</span><span><strong>ULTRON</strong><small>VOICE-FIRST INTELLIGENCE</small></span></div>
+            <span class="console-state" id="chat-ready-badge">CORE READY</span>
           </div>
 
-          <div class="voice-hud-controls">
-            <div class="voice-mode-group" role="group" aria-label="Voice capture mode">
-              <button class="v-mode-btn" type="button" data-voice-mode="always_on">ON · ALWAYS</button>
-              <button class="v-mode-btn" type="button" data-voice-mode="standby">STANDBY</button>
-              <button class="v-mode-btn" type="button" data-voice-mode="muted">MUTE</button>
-              <button class="v-mode-btn active" type="button" data-voice-mode="off">OFF</button>
-            </div>
-            <div class="voice-hw-strip">
-              <span class="voice-hw-badge" id="voice-hw-badge" title="Windows built-in hardware microphone">🎙 Detecting Windows mic…</span>
-              <select id="voice-mic-select" class="voice-select" title="Windows microphone hardware"></select>
-              <div class="voice-meter" title="Live microphone input level"><i id="voice-meter-fill"></i></div>
-              <span class="voice-db" id="voice-db-label">-∞ dB</span>
-              <label class="speak-toggle" title="Automatically send finalized voice commands to ULTRON"><input type="checkbox" id="voice-autosend" checked> Auto-send</label>
-            </div>
-          </div>
-
-          <div class="voice-live-box" id="voice-live-box">
-            <span class="voice-lang-tag" id="voice-detected-tag">বাংলা + EN</span>
-            <span class="voice-live-text" id="voice-live-text">Click <strong>ON · ALWAYS</strong> or press the orb to start bilingual voice capture (বাংলা / English).</span>
-            <span class="voice-conf" id="voice-conf-label">READY</span>
-          </div>
-        </div>
-
-        <div class="chat-layout">
-          <div class="chat-panel panel">
-            <div class="chat-head"><div class="chat-avatar">U</div><div><strong>ULTRON</strong><span>Unified intelligence engine · Bilingual Voice Ready</span></div><button id="clear-chat-btn" class="text-btn" title="Clear saved chat history">Clear chat</button><span class="mini-live" id="chat-ready-badge">READY</span></div>
-            <div class="chat-messages" id="chat-messages"><div class="assistant-message"><div class="bubble-avatar">U</div><div class="bubble"><div class="bubble-meta">ULTRON <span>JUST NOW</span></div><p>I'm online. I combine planning, memory, research, engineering and review in one system. Speak in বাংলা or English, or type a command below.</p></div></div></div>
-            <div class="chat-compose">
-              <textarea id="chat-input" rows="1" placeholder="Give ULTRON an instruction in English or বাংলা… (Enter to send, Shift+Enter for new line)"></textarea>
-              <div class="compose-bottom"><div class="compose-tools"><button id="voice-btn" class="compose-icon" title="Toggle Always-On Voice Capture">🎙</button><select id="voice-lang" class="voice-select" title="Speech recognition language"><option value="auto">Auto (বাংলা + EN)</option><option value="bn-IN">BN-IN (বাংলা)</option><option value="bn-BD">BN-BD (বাংলা)</option><option value="en-IN">EN-IN (English)</option><option value="en-US">EN-US (English)</option></select><select id="voice-profile" class="voice-select" title="ULTRON voice profile"><option value="ultron-deep">ULTRON Deep (Heavy)</option><option value="windows-native">Windows Heavy (SAPI)</option><option value="mark">Microsoft Mark</option><option value="david">Microsoft David</option><option value="standard">System Default</option></select><button id="test-voice-btn" class="text-btn" type="button" title="Test ULTRON voice">🔊</button><span id="voice-status">Voice: OFF</span><span class="compose-hint">Tools run with local approval controls</span><label class="speak-toggle"><input type="checkbox" id="speak-replies"> Speak replies</label></div><button id="send-btn" class="send-btn">Send <span>↑</span></button></div>
+          <div class="console-center">
+            <div class="voice-hud" id="voice-hud" data-mode="off">
+              <div class="voice-hud-stage">
+                <div class="orb-stage">
+                  <button id="voice-orb-btn" class="voice-orb" type="button" title="Start or stop ULTRON voice" aria-label="Start ULTRON voice">
+                    <span class="voice-orb-ring"></span>
+                    <span class="voice-orb-ring voice-orb-ring-inner"></span>
+                    <span class="voice-orb-icon" aria-hidden="true">U</span>
+                    <span class="voice-orb-copy"><strong>ULTRON</strong><small id="voice-orb-sub">TAP TO ACTIVATE</small></span>
+                  </button>
+                </div>
+              </div>
+              <div class="console-identity">
+                <div class="console-name">ULTRON</div>
+                <div class="console-subtitle" id="voice-orb-sub-label">PERSONAL AI OPERATING INTERFACE</div>
+              </div>
+              <div class="voice-live-box" id="voice-live-box">
+                <span class="voice-lang-tag" id="voice-detected-tag">AUTO Â· BN + EN</span>
+                <span class="voice-live-text" id="voice-live-text">Tap the core to start listening. Speak naturally in à¦¬à¦¾à¦‚à¦²à¦¾ or English.</span>
+                <span class="voice-conf" id="voice-conf-label">READY</span>
+              </div>
+              <div class="voice-pipeline-status" id="voice-pipeline-status" aria-live="polite">
+                <span class="pipeline-led"></span>
+                <strong id="voice-pipeline-label">SYSTEM STANDBY</strong>
+                <span id="voice-pipeline-detail">Your microphone is off.</span>
+              </div>
+              <div class="voice-tool-summary" id="voice-tool-summary" aria-live="polite"></div>
             </div>
           </div>
-          <aside class="chat-side">
-            <div class="panel side-info"><div class="eyebrow">CURRENT BRAIN</div><h3 id="chat-model-name">Model not configured</h3><p id="chat-model-desc">Set up a local or cloud model to enable reasoning.</p><button class="text-btn" data-go="settings">Configure model ↗</button></div>
-            <div class="panel side-info"><div class="eyebrow">AVAILABLE TOOLS</div><div class="tool-list"><span>◈ Memory search & save</span><span>▣ PC status & app launch</span><span>⌘ Workspace read & file proposals</span><span>✳ Skill discovery</span><span>↗ Open approved web links</span></div></div>
-            <div class="privacy-note">🔒 <span>Private by default. Model calls go only to the provider you configure. Local PC tools remain on this device.</span></div>
-          </aside>
+
+          <div class="console-compose">
+            <div class="compose-shell">
+              <span class="compose-prompt" aria-hidden="true">â€º</span>
+              <textarea id="chat-input" rows="1" placeholder="Type a command for ULTRONâ€¦ (Enter to send)" aria-label="Message ULTRON"></textarea>
+              <button id="send-btn" class="send-btn" type="button" title="Send command" aria-label="Send command"><span>â†‘</span></button>
+            </div>
+            <div class="console-compose-hint"><span>VOICE + TEXT</span><span>ENTER TO SEND Â· SHIFT + ENTER FOR NEW LINE</span></div>
+          </div>
+
+          <div class="voice-compat-controls" aria-hidden="true">
+            <div class="voice-wave" id="voice-wave-left"></div>
+            <div class="voice-wave" id="voice-wave-right"></div>
+            <div class="voice-mode-group">
+              <button class="v-mode-btn" data-voice-mode="always_on" type="button">ON</button>
+              <button class="v-mode-btn" data-voice-mode="standby" type="button">STANDBY</button>
+              <button class="v-mode-btn" data-voice-mode="muted" type="button">MUTE</button>
+              <button class="v-mode-btn active" data-voice-mode="off" type="button">OFF</button>
+            </div>
+            <span id="voice-hw-badge"></span><select id="voice-mic-select"></select>
+            <div class="voice-meter"><i id="voice-meter-fill"></i></div><span id="voice-db-label"></span>
+            <label><input type="checkbox" id="voice-autosend" checked></label>
+            <select id="voice-lang"><option value="auto">Auto</option><option value="bn-IN">BN-IN</option><option value="bn-BD">BN-BD</option><option value="en-IN">EN-IN</option><option value="en-US">EN-US</option></select>
+            <select id="voice-profile"><option value="ultron-deep">ULTRON Deep</option><option value="windows-native">Windows Native</option><option value="mark">Mark</option><option value="david">David</option><option value="standard">Standard</option></select>
+            <button id="voice-btn" type="button"></button><button id="test-voice-btn" type="button"></button><span id="voice-status"></span>
+            <label><input type="checkbox" id="speak-replies"></label>
+          </div>
+
+          <div class="chat-layout compatibility-chat" aria-hidden="true">
+            <div class="chat-panel panel">
+              <div class="chat-head"><button id="clear-chat-btn" type="button">Clear</button></div>
+              <div class="chat-messages" id="chat-messages"></div>
+            </div>
+            <aside class="chat-side">
+              <div id="chat-model-name"></div><div id="chat-model-desc"></div>
+            </aside>
+          </div>
         </div>
       </section>
 

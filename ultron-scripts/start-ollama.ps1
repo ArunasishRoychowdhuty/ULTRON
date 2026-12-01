@@ -16,7 +16,7 @@ $envMap = @{
   OLLAMA_MAX_LOADED_MODELS = "1"
   OLLAMA_NUM_PARALLEL      = "1"
   OLLAMA_LOAD_TIMEOUT      = "15m"
-  OLLAMA_KEEP_ALIVE        = "10m"
+  OLLAMA_KEEP_ALIVE        = "5m"
 }
 
 foreach ($staleKey in @("HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES")) {
@@ -34,18 +34,10 @@ foreach ($persistKey in @("OLLAMA_FLASH_ATTENTION", "OLLAMA_KV_CACHE_TYPE", "OLL
 }
 
 function Start-LocalFastModelWarmup {
-  try {
-    $provPath = Join-Path $env:LOCALAPPDATA "ULTRON\providers.json"
-    if (-not (Test-Path $provPath)) { return }
-    $cfg = Get-Content -Raw $provPath | ConvertFrom-Json
-    if ($cfg.mode -eq "cloud") { return }
-    $warmModel = if ($cfg.local.fastModel) { [string]$cfg.local.fastModel } else { [string]$cfg.local.model }
-    if (-not $warmModel) { return }
-    $ps = Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/ps" -TimeoutSec 2 -ErrorAction Stop
-    if ($ps.models -and ($ps.models | Where-Object { $_.name -eq $warmModel -or $_.model -eq $warmModel })) { return }
-    $payload = @{ model = $warmModel; messages = @(@{ role = "user"; content = "ok" }); think = $false; stream = $false; keep_alive = "10m"; options = @{ num_predict = 1 } } | ConvertTo-Json -Compress
-    Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/chat" -Method POST -ContentType "application/json" -Body $payload -TimeoutSec 45 | Out-Null
-  } catch {}
+  # Deliberately do not load an LLM during Windows/ULTRON startup.
+  # The model router selects and loads one verified-fit model only when a task arrives.
+  # Ollama's keep-alive is also kept short so idle models release shared RAM.
+  Write-Host "Lazy model loading enabled; model load is deferred until the first ULTRON task." -ForegroundColor Cyan
 }
 
 try {

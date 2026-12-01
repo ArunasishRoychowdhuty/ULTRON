@@ -28,14 +28,14 @@ export const TEN_PROGRESSIVE_TASKS = [
     name: "Power & Battery Telemetry",
     prompt: "Check Windows power and battery percentage status briefly.",
     expectedTools: ["windows_power_status"],
-    assertLive: r => (r.transcript || []).some(t => ["windows_power_status", "get_pc_status", "windows_system_inspect"].includes(t.tool))
+    assertLive: r => (r.transcript || []).some(t => t.tool === "windows_power_status" && t.result?.ok === true)
   },
   {
     id: 4,
     name: "Serial COM & PnP Hardware Discovery",
     prompt: "Check connected Arduino serial COM ports and hardware driver status briefly.",
     expectedTools: ["windows_serial_ports", "windows_hardware_drivers"],
-    assertLive: r => (r.transcript || []).some(t => ["windows_serial_ports", "windows_hardware_drivers"].includes(t.tool) && t.result?.ok === true)
+    assertLive: r => ["windows_serial_ports", "windows_hardware_drivers"].every(name => (r.transcript || []).some(t => t.tool === name && t.result?.ok === true))
   },
   {
     id: 5,
@@ -87,12 +87,18 @@ export const TEN_PROGRESSIVE_TASKS = [
     assertLive: r =>
       !/tool-call limit/i.test(String(r.answer || "")) &&
       (r.transcript || []).some(t =>
-        t.tool === "run_app_workflow" && t.result?.action === "youtube_play" && t.result?.ok === true
+        t.tool === "run_app_workflow" &&
+        t.result?.action === "youtube_play" &&
+        t.result?.videoOpened === true &&
+        t.result?.playbackStarted === true &&
+        t.result?.playbackVerified === true
       )
   }
 ];
 
 async function runLiveTenTasks() {
+  const tokenPath = path.join(process.env.ULTRON_DATA_DIR || path.join(process.env.LOCALAPPDATA || os.homedir(), "ULTRON"), "local-api.token");
+  const liveToken = await fs.readFile(tokenPath, "utf8").then(s => s.trim()).catch(() => process.env.ULTRON_API_TOKEN || "");
   const health = await fetch(`${LIVE_URL}/api/health`).then(r => r.json());
   assert.equal(health.ok, true, "ULTRON Control Center must be online for --live tests.");
   const results = [];
@@ -105,8 +111,8 @@ async function runLiveTenTasks() {
     try {
       const res = await fetch(`${LIVE_URL}/api/chat`, {
         method: "POST",
-        headers: { "content-type": "application/json", origin: LIVE_URL },
-        body: JSON.stringify({ text: task.prompt, history, freshSession: true, voiceReply: true })
+        headers: { "content-type": "application/json", origin: LIVE_URL, ...(liveToken ? { "x-ultron-token": liveToken } : {}) },
+        body: JSON.stringify({ text: task.prompt, history, freshSession: true, voiceReply: false }), signal: AbortSignal.timeout(150000)
       });
       const data = await res.json();
       const wallMs = Date.now() - t0;
@@ -126,9 +132,13 @@ async function runLiveTenTasks() {
         voiceSpoken: Boolean(data.voiceSpoken),
         wallMs,
         tools: (data.transcript || []).map(x => `${x.tool}(${x.result?.ok !== false && !x.result?.error ? "ok" : "err"})`),
-        answerPreview: String(data.answer || "").slice(0, 140)
+        answerPreview: String(data.answer || "").slice(0, 140),
+        transcript: data.transcript || [],
+        routing: data.routing || {}
       };
       results.push(entry);
+      await fs.mkdir(path.join(process.cwd(), "ultron-logs"), { recursive: true });
+      await fs.writeFile(path.join(process.cwd(), "ultron-logs", "live-10-task-details.json"), JSON.stringify(results, null, 2), "utf8");
       if (passed) {
         console.log(`[PASS LIVE Task ${task.id}/10] ${task.name} (${wallMs} ms, voice=${entry.voiceSpoken}, model: ${entry.model}, tools: ${entry.tools.join(",") || "none"}) -> ${entry.answerPreview}`);
       } else {
@@ -145,7 +155,7 @@ async function runLiveTenTasks() {
   // Verify TTS voice output responds cleanly after tasks
   const ttsRes = await fetch(`${LIVE_URL}/api/voice/speak`, {
     method: "POST",
-    headers: { "content-type": "application/json", origin: LIVE_URL },
+    headers: { "content-type": "application/json", origin: LIVE_URL, ...(liveToken ? { "x-ultron-token": liveToken } : {}) },
     body: JSON.stringify({ text: `Live suite finished: ${results.filter(r => r.passed).length} of 10 tasks passed.` })
   }).then(r => r.json());
   assert.equal(ttsRes.ok, true, "Live voice TTS check must succeed.");
@@ -314,6 +324,8 @@ async function runOfflineDeterministicSuite() {
     assert.equal(turn2.transcript.length, 1);
     assert.equal(turn2.transcript[0].result.action, "youtube_play");
     assert.equal(turn2.transcript[0].result.ok, true);
+    assert.equal(turn2.transcript[0].result.playbackStarted, false, "Dry-run must never claim playback started");
+    assert.equal(turn2.transcript[0].result.playbackVerified, false, "Dry-run must never claim playback verified");
 
     // 4. Verify Calculator & PC telemetry through runAssistantTurn
     const calcTurn = await runAssistantTurn({ text: TEN_PROGRESSIVE_TASKS[0].prompt });

@@ -29,19 +29,32 @@ if ($Smoke) {
 $logs = Join-Path $root "ultron-logs"
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
 $pidFile = Join-Path $logs "desktop-ui.pid"
-if (Test-Path $pidFile) {
-  $oldPid = [int](Get-Content -Raw $pidFile -ErrorAction SilentlyContinue)
-  if ($oldPid -gt 0) {
-    $existingUi = Get-CimInstance Win32_Process -Filter "ProcessId=$oldPid" -ErrorAction SilentlyContinue
-    if ($existingUi -and ($existingUi.CommandLine -like "*ultron_minimal.py*" -or $existingUi.CommandLine -like "*ultron_desktop.py*")) {
-      Write-Host "ULTRON minimal UI already active (PID=$oldPid)." -ForegroundColor Green
-      exit 0
-    }
-  }
+function Get-ActiveDesktopUiPid {
+  $procs = @(Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -like "*ultron_minimal.py*" -or $_.CommandLine -like "*ultron_desktop.py*" })
+  if (-not $procs.Count) { return 0 }
+  $real = $procs | Where-Object { $_.ExecutablePath -notlike "*\.venv\*" } | Select-Object -First 1
+  if ($real) { return [int]$real.ProcessId }
+  return [int]$procs[0].ProcessId
+}
+$activePid = Get-ActiveDesktopUiPid
+if ($activePid -gt 0) {
+  Set-Content $pidFile $activePid -Encoding ASCII
+  Write-Host "ULTRON minimal UI already active (PID=$activePid)." -ForegroundColor Green
+  exit 0
 }
 $arguments = @($script, "--url", "http://127.0.0.1:$Port")
 if ($Hidden -and -not $Full) { $arguments += "--hidden" }
 $proc = Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory $root -PassThru
-Set-Content $pidFile $proc.Id -Encoding ASCII
+$recordedPid = $proc.Id
+for ($i = 0; $i -lt 10; $i++) {
+  Start-Sleep -Milliseconds 200
+  $childPid = Get-ActiveDesktopUiPid
+  if ($childPid -gt 0 -and ($childPid -ne $proc.Id -or $exe -notlike "*\.venv\*")) {
+    $recordedPid = $childPid
+    break
+  }
+}
+Set-Content $pidFile $recordedPid -Encoding ASCII
 $uiName = if ($Full) { "ULTRON legacy full dashboard" } else { "ULTRON minimal voice/text console" }
 Write-Host "$uiName launched (PID=$($proc.Id))." -ForegroundColor Green

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import os from "node:os";
 import { readJson, writeJson } from "../ultron-memory/store.mjs";
 import { discoverLocalServer, normalizeOpenAIBase, probeOpenAIBase, assessLocalModelFit } from "../../ultron-engines/ultron-local-llm/probe.mjs";
 
@@ -205,6 +206,82 @@ export async function discoverLocalProviders(options = {}) {
   return discoverLocalServer(options);
 }
 
+export async function unloadOllamaModels(apiBase, apiKey = "", keepModel = "", options = {}) {
+  let origin;
+  try { origin = new URL(normalizeLocalApiBase(apiBase)).origin; }
+  catch (error) { return { ok: false, unloaded: [], error: error.message }; }
+
+  const headers = { accept: "application/json", "content-type": "application/json" };
+  if (apiKey) headers.authorization = "Bearer " + apiKey;
+  const timeoutMs = Math.max(1000, Math.min(10000, Number(options.timeoutMs) || 5000));
+  const beforeMemoryMB = Math.round(os.freemem() / (1024 * 1024));
+  const listResponse = await fetch(origin + "/api/ps", {
+    headers,
+    signal: AbortSignal.timeout(timeoutMs)
+  }).catch(error => null);
+  if (!listResponse?.ok) {
+    return { ok: false, unloaded: [], beforeMemoryMB, error: "Ollama /api/ps could not be read." };
+  }
+  const payload = await listResponse.json().catch(() => ({}));
+  const loaded = (payload.models || []).map(item => String(item?.name || item?.model || "")).filter(Boolean);
+  const keep = String(keepModel || "").trim();
+  const targets = loaded.filter(name => name !== keep);
+  const unloaded = [];
+  const failures = [];
+
+  for (const model of targets) {
+    const response = await fetch(origin + "/api/generate", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ model, prompt: "", stream: false, keep_alive: 0 }),
+      signal: AbortSignal.timeout(timeoutMs)
+    }).catch(error => null);
+    if (response?.ok) {
+      await response.json().catch(() => ({}));
+      unloaded.push(model);
+    } else {
+      failures.push(model);
+    }
+  }
+  if (unloaded.length) await new Promise(resolve => setTimeout(resolve, 350));
+  const afterMemoryMB = Math.round(os.freemem() / (1024 * 1024));
+  return {
+    ok: failures.length === 0,
+    previouslyLoaded: loaded,
+    unloaded,
+    failedToUnload: failures,
+    keptModel: keep,
+    beforeMemoryMB,
+    afterMemoryMB,
+    releasedMemoryMB: Math.max(0, afterMemoryMB - beforeMemoryMB)
+  };
+}
+
+/**
+ * Reconcile the live Ollama model set before the memory-fit check. Ollama is
+ * configured for a single loaded model; explicit keep_alive:0 makes the
+ * unload visible and returns host RAM before the next model is considered.
+ */
+async function freeOtherOllamaModels(apiBase, apiKey, keepModel, options = {}) {
+  const result = await unloadOllamaModels(apiBase, apiKey, keepModel, options);
+  return result;
+}
+
+async function getLoadedOllamaModels(apiBase, apiKey = "", timeoutMs = 1500) {
+  let origin;
+  try { origin = new URL(normalizeLocalApiBase(apiBase)).origin; }
+  catch { return []; }
+  const headers = { accept: "application/json" };
+  if (apiKey) headers.authorization = "Bearer " + apiKey;
+  const response = await fetch(origin + "/api/ps", {
+    headers, signal: AbortSignal.timeout(Math.max(250, Math.min(5000, Number(timeoutMs) || 1500)))
+  }).catch(() => null);
+  if (!response?.ok) return [];
+  const payload = await response.json().catch(() => ({}));
+  return (Array.isArray(payload.models) ? payload.models : [])
+    .map(item => String(item?.name || item?.model || "").trim()).filter(Boolean);
+}
+
 export async function resolveProvider(kind = "chat", options = {}) {
   const cfg = await readJson("providers.json", {});
   const local = cfg.local || {}, cloud = cfg.cloud || {};
@@ -271,6 +348,25 @@ export async function resolveProvider(kind = "chat", options = {}) {
           continue;
         }
       }
+      // Avoid swapping a warm analysis model back to the fast role for ordinary turns.
+      // With MAX_LOADED_MODELS=1 this reuses the already resident model for the
+      // KEEP_ALIVE window, reducing repeated 5-15 second load/unload cycles.
+      if ((probe.serverType === "ollama" || options.forceWarmModelReuse === true) &&
+          finalSelection.role !== "analysis" && local.analysisModel &&
+          local.analysisModel !== finalSelection.model) {
+        const loadedModels = await getLoadedOllamaModels(normalizedBase, apiKey, options.timeoutMs || 1500);
+        const warmAnalysisModel = loadedModels.find(name => modelMatchesList([name], local.analysisModel));
+        if (warmAnalysisModel) {
+          finalSelection = {
+            ...finalSelection,
+            model: warmAnalysisModel,
+            role: "analysis",
+            reasoningMode: "none",
+            reason: "reuse_warm_analysis_model"
+          };
+        }
+      }
+
       // Validate the selected model's actual on-disk size before asking Ollama
       // to load it. A configured analysis model can be much larger than the
       // machine's safe budget even when the primary model fits.
@@ -281,6 +377,23 @@ export async function resolveProvider(kind = "chat", options = {}) {
         reserveMemoryMB: options.reserveMemoryMB,
         apiKey
       }).catch(() => ({ hardwareFit: "unknown", fitsRam: null, modelSizeMB: null }));
+
+      let modelLifecycle = null;
+      if (modelFit.fitsRam === false && probe.serverType === "ollama") {
+        // Free the previous model before judging the next one; otherwise
+        // RAM checks incorrectly reject every model swap on a 1-model host.
+        modelLifecycle = await freeOtherOllamaModels(normalizedBase, apiKey, finalSelection.model, {
+          timeoutMs: options.timeoutMs
+        }).catch(error => ({ ok: false, unloaded: [], error: error.message }));
+        if (modelLifecycle.unloaded?.length) {
+          modelFit = await assessLocalModelFit(normalizedBase, finalSelection.model, {
+            timeoutMs: options.timeoutMs,
+            maxSafeModelMB: options.maxSafeModelMB,
+            reserveMemoryMB: options.reserveMemoryMB,
+            apiKey
+          }).catch(() => ({ hardwareFit: "unknown", fitsRam: null, modelSizeMB: null }));
+        }
+      }
 
       if (modelFit.fitsRam === false) {
         const candidates = [...new Set([local.fastModel, local.model, local.analysisModel]
@@ -357,6 +470,7 @@ export async function resolveProvider(kind = "chat", options = {}) {
         provider: "local",
         probe,
         modelFit,
+        modelLifecycle,
         selectedRole: finalSelection.role,
         reasoningMode: finalSelection.reasoningMode,
         routingReason: finalSelection.reason

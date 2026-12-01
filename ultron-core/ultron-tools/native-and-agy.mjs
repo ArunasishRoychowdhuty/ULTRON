@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -81,6 +81,54 @@ export async function verifyVisibleTarget(targetHwnd) {
   return target;
 }
 
+function switchForegroundWindowVerified(hwnd) {
+  const target = Number(hwnd);
+  if (!Number.isSafeInteger(target) || target <= 0) {
+    return { ok: false, error: "A valid HWND is required for the foreground fallback." };
+  }
+  const ps = [
+    "$target = [IntPtr]" + target,
+    "Add-Type -TypeDefinition @' ",
+    "using System;",
+    "using System.Runtime.InteropServices;",
+    "public static class UltronFocusFallback {",
+    "  [DllImport(\"user32.dll\")] public static extern bool IsWindow(IntPtr hwnd);",
+    "  [DllImport(\"user32.dll\")] public static extern bool IsWindowVisible(IntPtr hwnd);",
+    "  [DllImport(\"user32.dll\")] public static extern bool IsIconic(IntPtr hwnd);",
+    "  [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow();",
+    "  [DllImport(\"user32.dll\")] public static extern void SwitchToThisWindow(IntPtr hwnd, bool altTab);",
+    "}",
+    "'@",
+    "$visible = [UltronFocusFallback]::IsWindow($target) -and [UltronFocusFallback]::IsWindowVisible($target) -and -not [UltronFocusFallback]::IsIconic($target)",
+    "$before = [UltronFocusFallback]::GetForegroundWindow().ToInt64()",
+    "if ($visible -and $before -ne $target.ToInt64()) { [UltronFocusFallback]::SwitchToThisWindow($target, $true); Start-Sleep -Milliseconds 45 }",
+    "$after = [UltronFocusFallback]::GetForegroundWindow().ToInt64()",
+    "[pscustomobject]@{ok=($visible -and $after -eq $target.ToInt64());targetHwnd=$target.ToInt64();beforeHwnd=$before;foregroundHwnd=$after;visible=$visible} | ConvertTo-Json -Compress"
+  ].join("\n");
+  try {
+    const raw = execFileSync("powershell.exe", [
+      "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps
+    ], {
+      cwd: APP_ROOT,
+      env: { ...process.env, ULTRON_DATA_DIR: DATA_ROOT },
+      windowsHide: true,
+      encoding: "utf8",
+      timeout: 5000,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    const result = JSON.parse(String(raw || "").trim());
+    return {
+      ok: result.ok === true,
+      focusedHwnd: Number(result.ok ? result.foregroundHwnd : 0),
+      foregroundHwnd: Number(result.foregroundHwnd || 0),
+      fallback: "SwitchToThisWindow",
+      beforeHwnd: Number(result.beforeHwnd || 0),
+      error: result.ok ? "" : "Foreground fallback did not verify the requested HWND."
+    };
+  } catch (error) {
+    return { ok: false, focusedHwnd: 0, fallback: "SwitchToThisWindow", error: String(error?.message || error) };
+  }
+}
 async function verifyForegroundTarget(targetHwnd) {
   const target = await verifyVisibleTarget(targetHwnd);
   const metrics = await runNativeAgentCommand("metrics", {}, { timeoutMs: 5000 });
@@ -197,9 +245,16 @@ export async function runWindowsDesktopCommand(command, args = {}) {
     const hwnd = Number(args.hwnd) || 0;
     const title = String(args.title || "").slice(0, 160);
     if (!hwnd && !title) throw new Error("Provide a window hwnd or title.");
-    return await withDesktopInputLock("windows_focus", () =>
-      runNativeAgentCommand("focus", { hwnd, title }, { timeoutMs: 6000 })
-    );
+    return await withDesktopInputLock("windows_focus", async () => {
+      if (hwnd) await verifyVisibleTarget(hwnd);
+      const native = await runNativeAgentCommand("focus", { hwnd, title }, { timeoutMs: 6000 });
+      if (native?.ok === true && (!hwnd || Number(native.focusedHwnd) === hwnd)) return native;
+      if (!hwnd) return native;
+      const fallback = switchForegroundWindowVerified(hwnd);
+      return fallback.ok
+        ? { ...fallback, nativeFocusError: native?.error || "Native focus did not reach the requested HWND." }
+        : { ...native, ok: false, focusedHwnd: 0, foregroundHwnd: fallback.foregroundHwnd || native?.foregroundHwnd || 0, fallback: fallback.fallback, fallbackError: fallback.error };
+    });
   }
   if (command === "manage_window") {
     assertKillSwitchInactive();

@@ -1,6 +1,53 @@
 import fs from "node:fs/promises";
+import fsSync from "node:fs";
+import crypto from "node:crypto";
 import path from "node:path";
 import { APP_ROOT, DATA_ROOT } from "../../../ultron-core/ultron-memory/store.mjs";
+
+const TOKEN_FILE_NAME = "local-api.token";
+const TOKEN_COOKIE_NAME = "ultron_local_token";
+let cachedLocalToken = "";
+
+function safeTokenMatch(candidate, expected) {
+  const a = Buffer.from(String(candidate || ""), "utf8");
+  const b = Buffer.from(String(expected || ""), "utf8");
+  return a.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function readCookieToken(cookieHeader) {
+  for (const part of String(cookieHeader || "").split(";")) {
+    const idx = part.indexOf("=");
+    if (idx > 0 && part.slice(0, idx).trim() === TOKEN_COOKIE_NAME) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return part.slice(idx + 1).trim();
+      }
+    }
+  }
+  return "";
+}
+
+export function initLocalApiToken(dataRoot = process.env.ULTRON_DATA_DIR || DATA_ROOT) {
+  const tokenPath = path.join(dataRoot, TOKEN_FILE_NAME);
+  try {
+    fsSync.mkdirSync(dataRoot, { recursive: true });
+    if (fsSync.existsSync(tokenPath)) {
+      const existing = fsSync.readFileSync(tokenPath, "utf8").trim();
+      if (/^[a-f0-9]{64}$/i.test(existing)) {
+        cachedLocalToken = existing;
+        return cachedLocalToken;
+      }
+    }
+    const token = crypto.randomBytes(32).toString("hex");
+    fsSync.writeFileSync(tokenPath, token + "\n", { encoding: "utf8", mode: 0o600 });
+    cachedLocalToken = token;
+    return cachedLocalToken;
+  } catch {
+    if (!cachedLocalToken) cachedLocalToken = crypto.randomBytes(32).toString("hex");
+    return cachedLocalToken;
+  }
+}
 
 export const KILL_SWITCH_PATH = path.join(DATA_ROOT, "KILL_SWITCH");
 export const PUBLIC = path.join(APP_ROOT, "ultron-apps", "ultron-control-center", "web");
@@ -53,7 +100,7 @@ function isAllowedOrigin(originHeader, activePort) {
   return o === `http://127.0.0.1:${activePort}` || o === `http://localhost:${activePort}`;
 }
 
-export function verifySameOriginAndJson(req, activePort) {
+export function verifySameOriginAndJson(req, activePort, localToken = cachedLocalToken) {
   if (!isAllowedHost(req.headers.host, activePort)) {
     return { status: 403, error: "Forbidden host header." };
   }
@@ -71,6 +118,15 @@ export function verifySameOriginAndJson(req, activePort) {
     const ct = String(req.headers["content-type"] || "").trim().toLowerCase();
     if (!/^application\/json(\s*;|$)/.test(ct)) {
       return { status: 415, error: "Content-Type must be application/json." };
+    }
+  }
+  if (localToken) {
+    const headerToken = String(req.headers["x-ultron-token"] || "").trim();
+    const auth = String(req.headers.authorization || "");
+    const bearer = auth.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : "";
+    const cookieToken = readCookieToken(req.headers.cookie);
+    if (!safeTokenMatch(headerToken || bearer || cookieToken, localToken)) {
+      return { status: 401, error: "Unauthorized: valid X-Ultron-Token required." };
     }
   }
   return null;
@@ -126,11 +182,15 @@ export async function serveStatic(req, res, url) {
       return;
     }
     const data = await fs.readFile(target);
-    res.writeHead(200, {
+    const respHeaders = {
       "content-type": MIME[path.extname(target).toLowerCase()] || "application/octet-stream",
       "cache-control": pathname.endsWith(".html") ? "no-cache" : "public, max-age=300",
       "x-content-type-options": "nosniff"
-    });
+    };
+    if (pathname.endsWith(".html") && cachedLocalToken) {
+      respHeaders["set-cookie"] = `${TOKEN_COOKIE_NAME}=${encodeURIComponent(cachedLocalToken)}; Path=/; HttpOnly; SameSite=Strict`;
+    }
+    res.writeHead(200, respHeaders);
     res.end(data);
   } catch {
     send(res, 404, "Not found");

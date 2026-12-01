@@ -421,6 +421,7 @@ try {
 
   srv = await startEphemeralServer();
   const baseUrl = srv.baseUrl;
+  const localToken = (await fs.readFile(path.join(tmpDataDir, "local-api.token"), "utf8")).trim();
 
   const rtHttp = await fetch(baseUrl + "/api/runtime/health").then(r => r.json());
   assert.equal(rtHttp.ok, true);
@@ -431,7 +432,7 @@ try {
 
   const verifySkillResp = await fetch(baseUrl + "/api/skills/verify", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-ultron-token": localToken },
     body: JSON.stringify({
       name: "Control Center Verified Skill",
       description: "Verifies workspace state safely.",
@@ -453,7 +454,7 @@ try {
   // Owner enables after review
   const enableResp = await fetch(baseUrl + "/api/skills/" + cand.id, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-ultron-token": localToken },
     body: JSON.stringify({ enabled: true })
   }).then(r => r.json());
   assert.equal(enableResp.enabled, true);
@@ -462,7 +463,7 @@ try {
   // Verify v2 -> rollback to v1
   const v2Resp = await fetch(baseUrl + "/api/skills/verify", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-ultron-token": localToken },
     body: JSON.stringify({
       id: cand.id,
       name: "Control Center Verified Skill",
@@ -474,7 +475,7 @@ try {
   assert.equal(v2Resp.ok, true);
   const rbResp = await fetch(baseUrl + "/api/skills/" + cand.id + "/rollback", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-ultron-token": localToken },
     body: "{}"
   }).then(r => r.json());
   assert.equal(rbResp.ok, true);

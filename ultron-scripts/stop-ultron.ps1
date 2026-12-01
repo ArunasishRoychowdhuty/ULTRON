@@ -131,7 +131,13 @@ if (Test-Path $llamaPidFile) {
   $llamaId = 0
   if ([int]::TryParse($llamaRaw, [ref]$llamaId) -and $llamaId -gt 0) {
     $lp = Get-CimInstance Win32_Process -Filter "ProcessId=$llamaId" -ErrorAction SilentlyContinue
-    if ($lp -and $lp.Name -like "llama-server*") {
+    $llamaParent = if ($lp) {
+      Get-CimInstance Win32_Process -Filter ("ProcessId=" + [int]$lp.ParentProcessId) -ErrorAction SilentlyContinue
+    } else { $null }
+    if ($lp -and $lp.Name -like "llama-server*" -and $llamaParent -and $llamaParent.Name -ieq "ollama.exe") {
+      Write-Host "Ollama-owned llama.cpp worker detected; leaving it running." -ForegroundColor Cyan
+      Remove-Item $llamaPidFile -Force -ErrorAction SilentlyContinue
+    } elseif ($lp -and $lp.Name -like "llama-server*") {
       try {
         $llamaOwner = Get-VerifiedOwner -Process $lp
         if ($llamaOwner -ieq $identity) {

@@ -201,7 +201,7 @@ export async function listenOnceWindowsMicrophone({
     "--whisper-model", String(whisperModel || "base")
   ];
   if (Number.isInteger(deviceIndex)) args.push("--device-index", String(deviceIndex));
-  const res = await runWorkerJson(args, (sec + 15) * 1000);
+  const res = await runWorkerJson(args, (sec + 35) * 1000);
   if (res?.device) state.activeDevice = res.device;
   if (res?.ok && res?.text) {
     await recordVoiceTranscript({

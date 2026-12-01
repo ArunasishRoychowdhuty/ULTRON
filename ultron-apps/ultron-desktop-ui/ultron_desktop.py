@@ -37,9 +37,23 @@ OK_GREEN = "#22c55e"
 WARN_AMBER = "#f59e0b"
 
 
+def _read_local_api_token() -> str:
+    data_dir = os.environ.get("ULTRON_DATA_DIR") or os.path.join(
+        os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "ULTRON"
+    )
+    try:
+        with open(os.path.join(data_dir, "local-api.token"), "r", encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return os.environ.get("ULTRON_API_TOKEN", "").strip()
+
+
 def api_request(base_url: str, path: str, method: str = "GET", payload: dict | None = None, timeout: float = 120.0) -> dict:
     url = base_url + path
     headers = {"Accept": "application/json"}
+    token = _read_local_api_token()
+    if token:
+        headers["X-Ultron-Token"] = token
     data = None
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")

@@ -412,11 +412,22 @@ async function openUrlInVisibleBrowser({ url, browser = "", expectedTitleHint = 
   if (!win) {
     win = await findMatchingWindow(procNames, "", 2000);
   }
+  let focusResult = null;
   if (win && !win.minimized) {
-    await runWindowsDesktopCommand("focus", { hwnd: win.hwnd }).catch(() => {});
+    try {
+      focusResult = await runWindowsDesktopCommand("focus", { hwnd: win.hwnd });
+    } catch (error) {
+      focusResult = { ok: false, error: String(error?.message || error) };
+    }
   }
+  const focusVerified = Boolean(
+    win && !win.minimized &&
+    focusResult?.ok === true &&
+    Number(focusResult.focusedHwnd) === Number(win.hwnd) &&
+    Number(focusResult.foregroundHwnd) === Number(win.hwnd)
+  );
   return {
-    ok: true,
+    ok: focusVerified,
     pid: launched.pid,
     browser: chosen.id,
     browserName: chosen.name,
@@ -425,6 +436,9 @@ async function openUrlInVisibleBrowser({ url, browser = "", expectedTitleHint = 
     installedBrowsers: discovery.browsers.map(b => b.id),
     defaultBrowser: discovery.defaultBrowser,
     windowDetected: Boolean(win),
+    focusVerified,
+    focusForegroundHwnd: Number(focusResult?.foregroundHwnd || 0),
+    focusError: focusResult?.error || "",
     window: win
   };
 }
@@ -432,49 +446,66 @@ async function openUrlInVisibleBrowser({ url, browser = "", expectedTitleHint = 
 async function resolveYoutubeWatchTarget(query) {
   const cleanQuery = String(query || "").trim().slice(0, 180);
   if (!cleanQuery) throw new Error("Provide a song name, video title, or topic to search on YouTube.");
-  const searchUrl = "https://www.youtube.com/results?search_query=" + encodeURIComponent(cleanQuery);
+  const guitarIntent = /\b(guitar|piano|instrumental|acoustic)\b/i.test(cleanQuery);
+  const needsMusicContext = guitarIntent && !/\b(music|song|instrumental)\b/i.test(cleanQuery);
+  const searchQuery = needsMusicContext
+    ? cleanQuery + " relaxing instrumental music song"
+    : cleanQuery;
+  const searchUrl = "https://www.youtube.com/results?search_query=" + encodeURIComponent(searchQuery);
   let resolved = null;
+  let relevanceScore = 0;
   try {
-    await browser_open({ url: searchUrl, timeoutMs: 18000 });
-    for (let attempt = 0; attempt < 6; attempt++) {
-      await new Promise(r => setTimeout(r, 700));
+    await browser_open({ url: searchUrl, timeoutMs: 12000 });
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await new Promise(r => setTimeout(r, 650));
       const evalRes = await browser_eval({
-        expression: `(() => {
-          const anchors = Array.from(document.querySelectorAll('a#video-title[href*="/watch?v="], ytd-video-renderer a#thumbnail[href*="/watch?v="], a[href*="/watch?v="]'));
-          for (const a of anchors) {
-            const href = a.getAttribute('href') || '';
-            if (!href.includes('/watch?v=')) continue;
-            const title = (a.getAttribute('title') || a.textContent || '').replace(/\\s+/g, ' ').trim();
-            if (!title && anchors.length > 1) continue;
-            return { url: new URL(href, 'https://www.youtube.com').href, title };
-          }
-          const html = document.documentElement ? document.documentElement.innerHTML : '';
-          const idMatch = html.match(/"videoRenderer":\\{"videoId":"([A-Za-z0-9_-]{11})"/);
-          if (idMatch) {
-            const titleMatch = html.slice(idMatch.index, idMatch.index + 1200).match(/"title":\\{"runs":\\[\\{"text":"([^"]+)"/);
-            return { url: 'https://www.youtube.com/watch?v=' + idMatch[1], title: titleMatch ? titleMatch[1] : '' };
-          }
-          return null;
-        })()`
+        expression: '(() => Array.from(document.querySelectorAll("ytd-video-renderer, ytd-rich-item-renderer")).slice(0, 24).map(row => { const a = row.querySelector("a#video-title[href*=\\\"/watch?v=\\\"]"); const title = (a?.textContent || a?.getAttribute("aria-label") || a?.getAttribute("title") || "").replace(/\\\\s+/g, " ").trim(); const url = a?.href || ""; const channel = (row.querySelector("#channel-name")?.textContent || "").replace(/\\\\s+/g, " ").trim(); return { title, url, channel }; }).filter(x => x.title && /youtube\\\\.com\\\\/watch\\\\?v=/.test(x.url)))()'
       }).catch(() => null);
-      if (evalRes?.value?.url) {
-        resolved = evalRes.value;
-        break;
+      const candidates = Array.isArray(evalRes?.value)
+        ? evalRes.value
+        : Array.isArray(evalRes) ? evalRes : [];
+      if (candidates.length) {
+        const queryTokens = [...new Set(cleanQuery.toLowerCase().match(/[a-z0-9]{3,}/g) || [])];
+        const scored = candidates.map(item => {
+          const title = String(item.title || "").toLowerCase();
+          let score = queryTokens.reduce((sum, token) => sum + (title.includes(token) ? 1 : 0), 0);
+          for (const term of ["relax", "relaxing", "calm", "instrumental", "acoustic", "guitar", "music", "no talking", "sleep", "study"]) {
+            if (title.includes(term)) score += 1;
+          }
+          if (/(gear|review|under\\s*\\$|pros?\\s+use|buy|comparison|vs\\.?|tutorial|lesson|how to|top\\s+\\d+)/i.test(title)) score -= 8;
+          return { ...item, score };
+        }).sort((a, b) => b.score - a.score);
+        const minimumScore = guitarIntent ? 3 : (queryTokens.length >= 2 ? 2 : 1);
+        if (scored[0]?.score >= minimumScore) {
+          resolved = scored[0];
+          relevanceScore = scored[0].score;
+          break;
+        }
       }
     }
   } catch {
-    // Fallback cleanly to visible search URL if headless resolution fails
+    // Fall back to the visible search page rather than opening an unrelated video.
   } finally {
     await browser_close().catch(() => {});
   }
+  let videoUrl = searchUrl;
+  if (resolved?.url) {
+    try {
+      const u = new URL(resolved.url);
+      u.searchParams.set("autoplay", "1");
+      videoUrl = validateUrl(u.href);
+    } catch {}
+  }
   return {
     searchUrl,
-    videoUrl: resolved?.url ? validateUrl(resolved.url) : searchUrl,
-    videoTitle: resolved?.title || cleanQuery,
+    searchQuery,
+    videoUrl,
+    videoTitle: resolved?.title || "",
+    channel: resolved?.channel || "",
+    relevanceScore,
     directWatchResolved: Boolean(resolved?.url)
   };
 }
-
 /**
  * Typed, postcondition-verified workflows across Calculator, Browser/YouTube, Notepad, Explorer, Edge, and Windows Settings.
  */
@@ -609,34 +640,69 @@ export async function runAppAdapterWorkflow({ app, action, params = {} }) {
           action: act,
           browser: chosen?.id || "edge",
           query,
+          playbackStarted: false,
+          playbackVerified: false,
+          playbackStatus: "not_run_dry_run",
           searchUrl: "https://www.youtube.com/results?search_query=" + encodeURIComponent(query)
         };
       }
       const yt = await resolveYoutubeWatchTarget(query);
+      const targetUrl = yt.directWatchResolved ? yt.videoUrl : yt.searchUrl;
       const opened = await openUrlInVisibleBrowser({
-        url: yt.videoUrl,
+        url: targetUrl,
         browser: requestedBrowser,
         expectedTitleHint: "YouTube",
         newWindow: true,
         dryRun: false
       });
       if (opened.ok) {
-        appendAuditEntry({ trustTier: "L2", action: "adapter_youtube_play", actor: "app-adapter", detail: { browser: opened.browser, query, videoUrl: yt.videoUrl, hwnd: opened.window?.hwnd || 0 } });
-        await logEvent("computer", "YouTube video opened in visible browser", { query, videoTitle: yt.videoTitle, videoUrl: yt.videoUrl, browser: opened.browser });
+        appendAuditEntry({
+          trustTier: "L2",
+          action: "adapter_youtube_play",
+          actor: "app-adapter",
+          detail: {
+            browser: opened.browser,
+            query,
+            targetUrl,
+            directWatchResolved: yt.directWatchResolved,
+            focusVerified: opened.focusVerified,
+            hwnd: opened.window?.hwnd || 0
+          }
+        });
+        await logEvent("computer", yt.directWatchResolved
+          ? "YouTube video page opened; playback not yet verified"
+          : "YouTube search results opened; no relevant video auto-selected", {
+          query,
+          videoTitle: yt.videoTitle,
+          videoUrl: yt.videoUrl,
+          searchUrl: yt.searchUrl,
+          browser: opened.browser,
+          focusVerified: opened.focusVerified
+        });
       }
       return {
         app: id,
         action: act,
         ok: Boolean(opened.ok),
-        playbackStarted: Boolean(opened.ok),
+        videoOpened: Boolean(opened.ok && yt.directWatchResolved),
+        searchOpened: Boolean(opened.ok && !yt.directWatchResolved),
+        playbackStarted: false,
+        playbackVerified: false,
+        playbackStatus: "unverified",
         browser: opened.browser,
         browserName: opened.browserName,
         query,
+        searchQuery: yt.searchQuery,
         videoTitle: yt.videoTitle,
+        channel: yt.channel,
         videoUrl: yt.videoUrl,
+        searchUrl: yt.searchUrl,
         directWatchResolved: yt.directWatchResolved,
+        relevanceScore: yt.relevanceScore,
+        focusVerified: opened.focusVerified,
         windowTitle: opened.window?.title || "",
-        windowHwnd: opened.window?.hwnd || 0
+        windowHwnd: opened.window?.hwnd || 0,
+        focusError: opened.focusError || ""
       };
     }
   }

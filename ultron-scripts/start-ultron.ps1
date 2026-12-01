@@ -5,8 +5,8 @@ param(
   [switch]$BrowserUI,
   [switch]$WithWatchdog,
   [switch]$NoOllama,
-  [switch]$DirectLlama,
-  [switch]$NoDesktopUI
+  [switch]$NoDesktopUI,
+  [switch]$WatchdogRestart
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -27,11 +27,6 @@ if (-not $NoOllama) {
   $ollamaScript = Join-Path $PSScriptRoot "start-ollama.ps1"
   if (Test-Path $ollamaScript) {
     try { & $ollamaScript } catch { Write-Warning "Ollama startup check failed: $($_.Exception.Message)" }
-  }
-} elseif ($DirectLlama) {
-  $hybridScript = Join-Path $PSScriptRoot "start-llama-hybrid.ps1"
-  if (Test-Path $hybridScript) {
-    try { & $hybridScript -Port 8080 } catch { Write-Warning "Direct llama-server check failed: $($_.Exception.Message)" }
   }
 }
 

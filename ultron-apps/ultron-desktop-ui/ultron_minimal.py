@@ -34,9 +34,23 @@ TEXT = "#f4f4f6"
 MUTED = "#909098"
 
 
+def _read_local_api_token() -> str:
+    data_dir = os.environ.get("ULTRON_DATA_DIR") or os.path.join(
+        os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "ULTRON"
+    )
+    try:
+        with open(os.path.join(data_dir, "local-api.token"), "r", encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return os.environ.get("ULTRON_API_TOKEN", "").strip()
+
+
 def api_request(base_url: str, route: str, method: str = "GET",
                 payload: dict | None = None, timeout: float = 1200.0) -> dict:
     headers = {"Accept": "application/json"}
+    token = _read_local_api_token()
+    if token:
+        headers["X-Ultron-Token"] = token
     data = None
     if payload is not None:
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")

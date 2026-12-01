@@ -19,10 +19,22 @@ const {
   launchInstalledApp,
   manageWindowsProcesses,
   parseWingetTable,
+  describeWingetExitCode,
   manageWingetApps
 } = await import("../ultron-core/ultron-system/daily-os-tools.mjs");
 
 await ensureStore();
+
+assert.match(
+  describeWingetExitCode(2316632080),
+  /no installer is applicable.*requested install scope/i,
+  "WinGet 0x8A150010 must be translated into a useful scope/applicability reason"
+);
+assert.match(
+  describeWingetExitCode(0x8A150106),
+  /insufficient memory/i,
+  "WinGet insufficient-memory errors must be actionable"
+);
 
 const tmpFolders = await fs.mkdtemp(path.join(os.tmpdir(), "ultron-user-folders-"));
 const rootsOverride = {
@@ -36,7 +48,7 @@ let childProc = null;
 try {
   // 1. Registry + flexible launch_app + Bengali/English routing
   const toolNames = new Set(toolDefinitions.map(t => t.function?.name));
-  for (const name of ["windows_user_files", "windows_installed_apps", "windows_processes", "windows_winget", "launch_app"]) {
+  for (const name of ["windows_user_files", "windows_installed_apps", "windows_processes", "windows_process_monitor", "windows_winget", "launch_app"]) {
     assert.ok(toolNames.has(name), "Missing registered tool: " + name);
     assert.ok(WINDOWS_AGENT_TOOL_NAMES.includes(name), "Missing Windows Agent tool: " + name);
   }
@@ -47,6 +59,8 @@ try {
   assert.ok(fileTools.has("windows_user_files"), "Bengali Downloads query must expose windows_user_files");
   const procTools = new Set(selectCompactToolsForPrompt("কোন প্রসেস বেশি র‍্যাম খাচ্ছে দেখাও").map(t => t.function.name));
   assert.ok(procTools.has("windows_processes"), "Bengali process monitor query must expose windows_processes");
+  const backgroundTools = new Set(selectCompactToolsForPrompt("Watch duplicate OpenTTD and Photoshop processes in background every 15 seconds").map(t => t.function.name));
+  assert.ok(backgroundTools.has("windows_process_monitor"), "Background duplicate monitoring intent must expose windows_process_monitor");
   const wingetTools = new Set(selectCompactToolsForPrompt("winget দিয়ে VLC ইনস্টল করো").map(t => t.function.name));
   assert.ok(wingetTools.has("windows_winget"), "winget query must expose windows_winget");
   assert.equal(isWindowsAgentIntent("show running processes and check downloads folder"), true);

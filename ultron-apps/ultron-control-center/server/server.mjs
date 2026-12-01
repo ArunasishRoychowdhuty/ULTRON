@@ -13,6 +13,9 @@ import { runNativeWindowsPerceive, runAntigravityCli, checkGitAvailability } fro
 import { shutdownNativeAgent } from "../../../ultron-core/ultron-desktop/native-client.mjs";
 import { stopDesktopCompanion } from "../../../ultron-core/ultron-desktop/companion.mjs";
 import { shutdownVoiceDaemon } from "../../../ultron-core/ultron-voice/voice-service.mjs";
+import { startProcessMonitor, stopProcessMonitor, getProcessMonitorStatus, takeProcessMonitorSnapshot } from "../../../ultron-core/ultron-system/process-monitor.mjs";
+import { startProactiveEngine, stopProactiveEngine, getProactiveEngineStatus } from "../../../ultron-core/ultron-system/proactive-engine.mjs";
+import { observeSuccessfulWorkflow, getAutoMacroDetectorStatus } from "../../../ultron-core/ultron-skill-macros/auto-macro-detector.mjs";
 import { getMirageStatus } from "../../../ultron-core/ultron-desktop/mirage-client.mjs";
 import { discoverLocalServer, localLlmStatus, get8GBRamProfile, getHybridEngineStatus, runTwoTierHybridTurn } from "../../../ultron-engines/ultron-local-llm/index.mjs";
 import { getEngineeringStatus } from "../../../ultron-engines/ultron-code-engine/bridge.mjs";
@@ -35,7 +38,8 @@ import {
   verifySameOriginAndJson,
   bodyJson,
   safeString,
-  serveStatic
+  serveStatic,
+  initLocalApiToken
 } from "./http-utils.mjs";
 import { buildPendingChangeView, handleChangeRoutes } from "./routes/changes.mjs";
 import { handleBridgeRoutes } from "./routes/bridges.mjs";
@@ -45,10 +49,12 @@ import { handleMissionAndSkillRoutes } from "./routes/missions-and-skills.mjs";
 const PKG = JSON.parse(await fs.readFile(path.join(APP_ROOT, "package.json"), "utf8"));
 const APP_VERSION = PKG.version || "1.0.0";
 
+const LOCAL_API_TOKEN = initLocalApiToken(DATA_ROOT);
+
 const server = http.createServer(async (req, res) => {
   try {
     const activePort = server.address()?.port || PORT;
-    const guard = verifySameOriginAndJson(req, activePort);
+    const guard = verifySameOriginAndJson(req, activePort, LOCAL_API_TOKEN);
     if (guard) {
       send(res, guard.status, { error: guard.error });
       return;
@@ -98,6 +104,8 @@ const server = http.createServer(async (req, res) => {
         chatHistory: (chats.items || []).slice(-60),
         killSwitch,
         providers,
+        processMonitor: getProcessMonitorStatus(),
+        proactiveEngine: getProactiveEngineStatus(),
         pc: {
           platform: os.platform(),
           release: os.release(),
@@ -108,6 +116,22 @@ const server = http.createServer(async (req, res) => {
           uptimeHours: +(os.uptime() / 3600).toFixed(1)
         }
       });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/process-monitor") {
+      send(res, 200, getProcessMonitorStatus());
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/process-monitor/snapshot") {
+      send(res, 200, await takeProcessMonitorSnapshot());
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/proactive/status") {
+      send(res, 200, getProactiveEngineStatus());
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/auto-macros/status") {
+      send(res, 200, await getAutoMacroDetectorStatus());
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/chat/history") {
@@ -144,8 +168,46 @@ const server = http.createServer(async (req, res) => {
         const hybrid = await runTwoTierHybridTurn({
           prompt: text,
           macroExecutor: (toolName, toolArgs) => executeTool(toolName, toolArgs),
-          fastInfer: (promptText) => runAssistantTurn({ text: promptText, history, providerKind: "chat" }),
-          deepInfer: (promptText) => runAssistantTurn({ text: promptText, history, providerKind: "research" })
+          fastInfer: async (promptText) => {
+            const observedSteps = [];
+            const result = await runAssistantTurn({
+              text: promptText, history, providerKind: "chat",
+              toolExecutor: async (toolName, toolArgs) => {
+                let output;
+                try { output = await executeTool(toolName, toolArgs); }
+                catch (error) {
+                  output = { error: String(error?.message || error) };
+                  observedSteps.push({ tool: toolName, args: toolArgs, output });
+                  throw error;
+                }
+                observedSteps.push({ tool: toolName, args: toolArgs, output });
+                return output;
+              }
+            });
+            const autoMacro = await observeSuccessfulWorkflow({ prompt: text, steps: observedSteps }).catch(() => null);
+            if (autoMacro?.compiled) result.autoMacro = autoMacro;
+            return result;
+          },
+          deepInfer: async (promptText) => {
+            const observedSteps = [];
+            const result = await runAssistantTurn({
+              text: promptText, history, providerKind: "research",
+              toolExecutor: async (toolName, toolArgs) => {
+                let output;
+                try { output = await executeTool(toolName, toolArgs); }
+                catch (error) {
+                  output = { error: String(error?.message || error) };
+                  observedSteps.push({ tool: toolName, args: toolArgs, output });
+                  throw error;
+                }
+                observedSteps.push({ tool: toolName, args: toolArgs, output });
+                return output;
+              }
+            });
+            const autoMacro = await observeSuccessfulWorkflow({ prompt: text, steps: observedSteps }).catch(() => null);
+            if (autoMacro?.compiled) result.autoMacro = autoMacro;
+            return result;
+          }
         });
         let result;
         if (hybrid.tierUsed === "tier0_zero_llm_macro") {
@@ -187,10 +249,14 @@ const server = http.createServer(async (req, res) => {
         });
         if (input.voiceReply === true && input.clientSpeaks !== true) {
           const spokenText = String(result.answer || "")
-            .replace(/[`*_#>\[\]|]+/g, " ")
+            .replace(/https?:\/\/\S+/gi, " a web link ")
+            .replace(/[`*_#>\[\]|~]+/g, " ")
+            .replace(/[-=]{2,}/g, " ")
+            .replace(/[—–]+/g, ", ")
+            .replace(/[\u2600-\u27BF\u{1F300}-\u{1FAFF}•·]+/gu, " ")
             .replace(/\s+/g, " ")
             .trim()
-            .slice(0, 320);
+            .slice(0, 180);
           if (spokenText) {
             try {
               const ttsOut = await executeTool("windows_system_action", { action: "voice_speak", params: { text: spokenText } });
@@ -324,12 +390,22 @@ const server = http.createServer(async (req, res) => {
 });
 
 await ensureStore();
+await startProcessMonitor({ intervalMs: 15_000 }).catch(err => console.error("ULTRON process monitor startup skipped:", err.message));
+await startProactiveEngine({
+  intervalMs: 60_000,
+  dailyBriefingAt: process.env.ULTRON_DAILY_BRIEFING_AT || "09:00",
+  readPowerStatus: () => executeTool("windows_power_status", {}),
+  readTopProcesses: () => executeTool("windows_processes", { action: "list", sortBy: "memory", limit: 5 }),
+  speak: text => executeTool("windows_system_action", { action: "voice_speak", params: { text: String(text || "").slice(0, 360) } })
+}).catch(err => console.error("ULTRON proactive engine startup skipped:", err.message));
 await bootstrapMemoryDbFromJson().catch(err => console.error("ULTRON SQLite memory bootstrap skipped:", err.message));
 await syncWithHermes().catch(err => console.error("ULTRON Hermes startup sync skipped:", err.message));
 await runStartupLifecycle({ probeNative: false }).catch(err => console.error("ULTRON startup lifecycle check skipped:", err.message));
 startRuntimeWatchdog(60_000);
 process.once("SIGINT", async () => {
   stopRuntimeWatchdog();
+  stopProcessMonitor();
+  stopProactiveEngine();
   stopDesktopCompanion();
   await shutdownVoiceDaemon().catch(() => {});
   await shutdownNativeAgent().catch(() => {});
@@ -337,6 +413,8 @@ process.once("SIGINT", async () => {
 });
 process.once("SIGTERM", async () => {
   stopRuntimeWatchdog();
+  stopProcessMonitor();
+  stopProactiveEngine();
   stopDesktopCompanion();
   await shutdownVoiceDaemon().catch(() => {});
   await shutdownNativeAgent().catch(() => {});

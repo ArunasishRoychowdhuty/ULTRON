@@ -19,7 +19,9 @@ const activeAbortControllers = new Map();
 export const DEFAULT_MISSION_BUDGETS = Object.freeze({
   maxRuntimeSeconds: 900,
   maxRetries: 8,
-  minFreeRamMB: 180,
+  // Keep Windows, the desktop companion and a single local LLM responsive.
+  // Existing missions are also clamped to this floor at execution time.
+  minFreeRamMB: 1100,
   maxSubagents: 1
 });
 
@@ -447,7 +449,12 @@ export async function runMissionDag(missionId, executors = {}, options = {}) {
   }
 
   const idempotentOverride = new Set(options.idempotentNodes || []);
-  const budgets = { ...DEFAULT_MISSION_BUDGETS, ...(mission0.budgets || {}), ...(options.budgets || {}) };
+  const requestedBudgets = { ...DEFAULT_MISSION_BUDGETS, ...(mission0.budgets || {}), ...(options.budgets || {}) };
+  const budgets = {
+    ...requestedBudgets,
+    // Persisted missions cannot lower the host safety floor.
+    minFreeRamMB: Math.max(DEFAULT_MISSION_BUDGETS.minFreeRamMB, Number(requestedBudgets.minFreeRamMB) || 0)
+  };
   const leaseTtlMs = Math.max(10_000, Math.min((Number(budgets.maxRuntimeSeconds) || 900) * 1000, 3_600_000));
   const leaseToken = randomUUID();
   const lease = acquireMissionLease(missionId, leaseToken, leaseTtlMs);

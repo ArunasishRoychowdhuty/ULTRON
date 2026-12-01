@@ -3,8 +3,8 @@
  * Experimental Hybrid Engine for 8 GB RAM Windows hosts:
  *  1. Discovers read-only GGUF v3 blobs (including Ollama blobs) without duplicating 25 GB on disk.
  *  2. Uses C++20 `ultron_gguf_streamer.exe` only for bounded file-chunk scanning/pre-warming (not inference-layer paging).
- *  3. Configures `llama-server.exe` with KV Prefix Cache Reuse (--cache-reuse) + optional Speculative Draft (--spec-draft-model).
- *  4. Routes requests across Tier 0 (Zero-LLM Macro JIT) -> Tier 1 (RAM-resident fast model) -> Tier 2 (27B deep model).
+ *  3. Uses one Ollama server at 127.0.0.1:11434; Ollama owns its internal llama.cpp worker process.
+ *  4. Routes requests across Tier 0 (Zero-LLM Macro JIT) -> Tier 1 (fast role) -> Tier 2 (analysis role) on the same Ollama endpoint.
  */
 
 import fs from "node:fs";
@@ -174,7 +174,9 @@ export function getHybridEngineStatus() {
   return {
     experimental: false,
     activeInDefaultChat: true,
-    defaultChatRoute: "POST /api/chat -> runTwoTierHybridTurn() -> Tier 0 (Skill Macro JIT) / Tier 1 (fast) / Tier 2 (deep)",
+    runtime: "single_ollama_server_11434",
+    directLlamaServerEnabledByDefault: false,
+    defaultChatRoute: "POST /api/chat -> runTwoTierHybridTurn() -> Tier 0 (Skill Macro JIT) / Tier 1 (fast model role) / Tier 2 (analysis model role on the same Ollama server)",
     ggufStreamerBuilt: fs.existsSync(GGUF_STREAMER_EXE),
     note: "Tier 0 deterministic macros run with 0 LLM calls; Tier 1/2 route through runAssistantTurn()."
   };
@@ -184,7 +186,7 @@ export function getHybridEngineStatus() {
  * Two-Tier Hybrid Inference Pipeline wired into Control Center /api/chat:
  *  Tier 0: Zero-LLM deterministic Skill Macro (<50 ms)
  *  Tier 1: Fast RAM-resident local model (triage / direct reply)
- *  Tier 2: Deep 27B / research model (invoked when Tier 1 cannot satisfy complex reasoning)
+ *  Tier 2: Configured analysis role on the same Ollama endpoint (invoked when the task requires deeper reasoning)
  */
 export async function runTwoTierHybridTurn({
   prompt,

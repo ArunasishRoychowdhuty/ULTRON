@@ -697,6 +697,60 @@ export function parseWingetTable(stdout) {
   return items;
 }
 
+const WINGET_INSTALL_LOCK_PATH = path.join(DATA_ROOT, "winget-install.lock");
+
+export function describeWingetExitCode(exitCode, details = "") {
+  const code = Number(exitCode) >>> 0;
+  if (code === 0x8A150010) {
+    return "WinGet found the package, but no installer is applicable to this Windows system and requested install scope. The requested user-scope install was not completed; do not silently retry with machine scope.";
+  }
+  if (code === 0x8A150019) {
+    return "WinGet reports that this operation requires administrator privileges.";
+  }
+  if (code === 0x8A150106) {
+    return "WinGet reports insufficient memory for installation.";
+  }
+  return String(details || ("WinGet exited with code " + code)).slice(0, 800);
+}
+
+function acquireWingetInstallLock(packageId) {
+  const createLock = () => {
+    const fd = fsSync.openSync(WINGET_INSTALL_LOCK_PATH, "wx", 0o600);
+    fsSync.writeFileSync(fd, JSON.stringify({
+      pid: process.pid,
+      packageId,
+      startedAt: new Date().toISOString()
+    }));
+    fsSync.closeSync(fd);
+  };
+  try {
+    createLock();
+  } catch (error) {
+    if (error?.code !== "EEXIST") throw error;
+    let owner = null;
+    try { owner = JSON.parse(fsSync.readFileSync(WINGET_INSTALL_LOCK_PATH, "utf8")); } catch {}
+    let ownerAlive = false;
+    if (Number(owner?.pid) > 0) {
+      try { process.kill(Number(owner.pid), 0); ownerAlive = true; }
+      catch (checkError) { ownerAlive = checkError?.code === "EPERM"; }
+    }
+    const ageMs = owner?.startedAt ? Date.now() - Date.parse(owner.startedAt) : Infinity;
+    if (ownerAlive && ageMs < 30 * 60_000) {
+      throw new Error("Another WinGet install/upgrade is already running for " + String(owner.packageId || "a package") + ".");
+    }
+    try { fsSync.unlinkSync(WINGET_INSTALL_LOCK_PATH); } catch {}
+    createLock();
+  }
+  return () => {
+    try {
+      const owner = JSON.parse(fsSync.readFileSync(WINGET_INSTALL_LOCK_PATH, "utf8"));
+      if (Number(owner.pid) === process.pid && owner.packageId === packageId) {
+        fsSync.unlinkSync(WINGET_INSTALL_LOCK_PATH);
+      }
+    } catch {}
+  };
+}
+
 /**
  * Manages Windows applications via built-in winget CLI (read-only queries + exact-ID user-scope install/upgrade; uninstall stays L5-blocked).
  */
@@ -791,24 +845,99 @@ export async function manageWingetApps({
   if (dryRun) {
     return { ok: true, dryRun: true, action: act, id: cleanId, scope: cleanScope, args };
   }
-  const res = await runTypedExe("winget.exe", args, 120000);
-  cachedApps = { at: 0, items: [] };
-  appendAuditEntry({
-    trustTier: "L3",
-    action: `winget_${act}`,
-    actor: "daily-os-tools",
-    detail: { id: cleanId, scope: cleanScope, exitCode: res.code, ok: res.code === 0 }
-  });
-  await logEvent("system", `winget ${act} ${cleanId} (${res.code === 0 ? "ok" : "exit " + res.code})`).catch(() => {});
-  return {
-    ok: res.code === 0,
-    action: act,
-    id: cleanId,
-    scope: cleanScope,
-    exitCode: res.code,
-    output: res.stdout.slice(0, 4000),
-    error: res.code === 0 ? "" : (res.stderr || res.stdout).slice(0, 800)
-  };
+
+  const freeRamMB = Math.round(os.freemem() / (1024 * 1024));
+  if (freeRamMB < 1100) {
+    throw new Error(`WinGet ${act} blocked: only ${freeRamMB} MB RAM is free; ULTRON requires at least 1100 MB before installation.`);
+  }
+  let freeDiskMB = null;
+  try {
+    const root = path.parse(APP_ROOT).root || "C:\\";
+    const disk = fsSync.statfsSync(root);
+    freeDiskMB = Math.floor((Number(disk.bavail) * Number(disk.bsize)) / (1024 * 1024));
+  } catch {}
+  if (freeDiskMB !== null && freeDiskMB < 1536) {
+    throw new Error(`WinGet ${act} blocked: only ${freeDiskMB} MB is free on the system drive; at least 1536 MB is required.`);
+  }
+
+  const releaseLock = acquireWingetInstallLock(cleanId);
+  try {
+    // Idempotency check under the global install lock prevents concurrent calls
+    // from starting a second copy of the same installer.
+    if (act === "install") {
+      const before = await runTypedExe("winget.exe", [
+        "list", "--exact", "--id", cleanId,
+        "--accept-source-agreements", "--disable-interactivity"
+      ], 20000).catch(error => ({ code: 1, stdout: "", stderr: error.message }));
+      const beforeRows = parseWingetTable(before.stdout);
+      const existing = beforeRows.find(row => String(row.id || "").toLowerCase() === cleanId.toLowerCase());
+      if (existing) {
+        return {
+          ok: true,
+          action: act,
+          id: cleanId,
+          alreadyInstalled: true,
+          verified: true,
+          installedRecord: existing,
+          note: "Installer skipped because the exact package ID is already installed."
+        };
+      }
+    }
+
+    // Check RAM again after acquiring the lock in case another workload started.
+    const ramBeforeInstallMB = Math.round(os.freemem() / (1024 * 1024));
+    if (ramBeforeInstallMB < 1100) {
+      throw new Error(`WinGet ${act} paused after preflight: free RAM fell to ${ramBeforeInstallMB} MB (<1100 MB).`);
+    }
+
+    const res = await runTypedExe("winget.exe", args, 120000);
+    cachedApps = { at: 0, items: [] };
+    let verification = { checked: false, installed: false, record: null };
+    if (res.code === 0) {
+      const after = await runTypedExe("winget.exe", [
+        "list", "--exact", "--id", cleanId,
+        "--accept-source-agreements", "--disable-interactivity"
+      ], 20000).catch(error => ({ code: 1, stdout: "", stderr: error.message }));
+      const afterRows = parseWingetTable(after.stdout);
+      const installedRecord = afterRows.find(row => String(row.id || "").toLowerCase() === cleanId.toLowerCase()) || null;
+      verification = { checked: true, installed: Boolean(installedRecord), record: installedRecord };
+      cachedApps = { at: 0, items: [] };
+    }
+
+    appendAuditEntry({
+      trustTier: "L3",
+      action: `winget_${act}`,
+      actor: "daily-os-tools",
+      detail: {
+        id: cleanId,
+        scope: cleanScope,
+        exitCode: res.code,
+        exitCodeHex: "0x" + (Number(res.code) >>> 0).toString(16).toUpperCase().padStart(8, "0"),
+        ok: res.code === 0 && (act !== "install" || verification.installed),
+        verified: act !== "install" || verification.installed,
+        freeRamBeforeMB: ramBeforeInstallMB,
+        freeDiskBeforeMB: freeDiskMB
+      }
+    });
+    await logEvent("system", `winget ${act} ${cleanId} (${res.code === 0 ? "installer-ok" : "exit " + res.code}; verified=${verification.installed})`).catch(() => {});
+    return {
+      ok: res.code === 0 && (act !== "install" || verification.installed),
+      action: act,
+      id: cleanId,
+      scope: cleanScope,
+      exitCode: res.code,
+      exitCodeHex: "0x" + (Number(res.code) >>> 0).toString(16).toUpperCase().padStart(8, "0"),
+      verification,
+      freeRamBeforeMB: ramBeforeInstallMB,
+      freeDiskBeforeMB: freeDiskMB,
+      output: res.stdout.slice(0, 4000),
+      error: res.code === 0
+        ? (act === "install" && !verification.installed ? "Installer exited successfully, but WinGet could not verify the exact package as installed." : "")
+        : describeWingetExitCode(res.code, res.stderr || res.stdout)
+    };
+  } finally {
+    releaseLock();
+  }
 }
 
 const CLI_ANYTHING_ROOT = path.join(APP_ROOT, "ultron-integrations", "CLI-Anything");

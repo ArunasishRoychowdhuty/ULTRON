@@ -29,6 +29,7 @@ import { localLlmStatus, get8GBRamProfile } from "../../ultron-engines/ultron-lo
 import { analyzeDesktopWithMirage, getMirageStatus } from "../ultron-desktop/mirage-client.mjs";
 import { getDesktopCompanionStatus, refreshDesktopCompanion } from "../ultron-desktop/companion.mjs";
 import { getPrivilegedBrokerStatus } from "../ultron-system/privileged-broker.mjs";
+import { getProcessMonitorStatus, takeProcessMonitorSnapshot, startProcessMonitor, stopProcessMonitor } from "../ultron-system/process-monitor.mjs";
 import { executePrivilegedOperation } from "../ultron-system/privileged-operations.mjs";
 import { getAdaptiveRecoveryStats, registerLearnedRecoveryStrategy } from "../ultron-orchestrator/adaptive-recovery.mjs";
 import { compileSkillMacro, listSkillMacros, runCompiledMacro } from "../ultron-skill-macros/macro-compiler.mjs";
@@ -83,6 +84,7 @@ export const toolDefinitions = [
   { type:"function", function:{ name:"windows_user_files", description:"Manage daily files inside Desktop, Downloads, or Documents (roots, list, info, read_text, mkdir, copy, move, rename, or Recycle Bin trash).", parameters:{type:"object",properties:{action:{type:"string",enum:["roots","list","info","read_text","mkdir","copy","move","rename","trash"]},scope:{type:"string",enum:["desktop","downloads","documents"]},path:{type:"string",maxLength:260},destScope:{type:"string",enum:["desktop","downloads","documents"]},destPath:{type:"string",maxLength:260},filter:{type:"string",maxLength:100},overwrite:{type:"boolean"},limit:{type:"integer",minimum:1,maximum:200},dryRun:{type:"boolean"}},required:["action"],additionalProperties:false} } },
   { type:"function", function:{ name:"windows_installed_apps", description:"List or search safe installed Windows desktop and Store applications beyond the core presets.", parameters:{type:"object",properties:{query:{type:"string",maxLength:120},limit:{type:"integer",minimum:1,maximum:100},refresh:{type:"boolean"}},additionalProperties:false} } },
   { type:"function", function:{ name:"windows_processes", description:"Monitor running Windows processes (sort by memory/cpu/name/pid) or safely close/stop non-critical user-session processes.", parameters:{type:"object",properties:{action:{type:"string",enum:["list","stop"]},query:{type:"string",maxLength:120},sortBy:{type:"string",enum:["memory","cpu","name","pid"]},limit:{type:"integer",minimum:1,maximum:100},pid:{type:"integer"},name:{type:"string",maxLength:120},purpose:{type:"string",maxLength:300},force:{type:"boolean"},dryRun:{type:"boolean"}},required:["action"],additionalProperties:false} } },
+  { type:"function", function:{ name:"windows_process_monitor", description:"Inspect and control ULTRON background duplicate-process watcher for OpenTTD and Adobe apps. It polls every 15 seconds and logs duplicate instances.", parameters:{type:"object",properties:{action:{type:"string",enum:["status","snapshot","start","stop"]},intervalMs:{type:"integer",minimum:15000,maximum:120000}},required:["action"],additionalProperties:false} } },
   { type:"function", function:{ name:"windows_winget", description:"Check winget status, search/list/inspect packages, view upgrades, or install/upgrade packages by exact ID (user scope default; uninstall is blocked).", parameters:{type:"object",properties:{action:{type:"string",enum:["status","list","search","upgrades","show","install","upgrade"]},query:{type:"string",maxLength:100},id:{type:"string",maxLength:120},scope:{type:"string",enum:["user","machine"]},limit:{type:"integer",minimum:1,maximum:50},dryRun:{type:"boolean"}},required:["action"],additionalProperties:false} } },
   { type:"function", function:{ name:"windows_cli_hub", description:"Browse local/registry CLI-Anything software harnesses (GIMP, Blender, Shotcut, Audacity, etc.) and safely install verified local harnesses into ULTRON's Python venv.", parameters:{type:"object",properties:{action:{type:"string",enum:["status","local_harnesses","list","search","info","install"]},query:{type:"string",maxLength:100},name:{type:"string",maxLength:64},limit:{type:"integer",minimum:1,maximum:100},dryRun:{type:"boolean"}},required:["action"],additionalProperties:false} } },
   { type:"function", function:{ name:"windows_system_action", description:"Execute a typed, allowlisted Windows user-session system or voice operation (audio_volume, set_power_scheme, restore_power_scheme, network_dns_probe, storage_temp_preview, open_settings_page, voice_speak, voice_listen_once, launch_voice_access).", parameters:{type:"object",properties:{action:{type:"string",enum:["audio_volume","set_power_scheme","restore_power_scheme","network_dns_probe","storage_temp_preview","open_settings_page","voice_speak","voice_listen_once","launch_voice_access"]},params:{type:"object"}},required:["action"],additionalProperties:false} } },
@@ -580,6 +582,13 @@ export async function executeTool(name,args={}) {
   }
   if(name==="windows_installed_apps"){
     return discoverInstalledApps({query:args.query||"",limit:args.limit||50,refresh:Boolean(args.refresh)});
+  }
+  if(name==="windows_process_monitor"){
+    const action = String(args.action || "status").toLowerCase();
+    if (action === "start") return startProcessMonitor({ intervalMs: args.intervalMs });
+    if (action === "stop") return stopProcessMonitor();
+    if (action === "snapshot") return takeProcessMonitorSnapshot();
+    return getProcessMonitorStatus();
   }
   if(name==="windows_processes"){
     return manageWindowsProcesses(args);

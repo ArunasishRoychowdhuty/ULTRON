@@ -1,4 +1,4 @@
-﻿#include "win_manager.hpp"
+#include "win_manager.hpp"
 #include "json_mini.hpp"
 #include <psapi.h>
 #include <sstream>
@@ -224,6 +224,15 @@ bool focus_window_by_hwnd_or_title(unsigned long long hwndValue, const std::stri
     if (attachedFg) AttachThreadInput(curTid, fgTid, FALSE);
   }
 
+  // Windows may reject SetForegroundWindow under its foreground-lock policy
+  // even after the temporary input-queue attachment. Use the task-switch
+  // request as a narrowly scoped fallback, then verify the exact HWND below.
+  // This target has already passed visibility, process-image and cloak checks.
+  if (GetForegroundWindow() != target && IsWindow(target) &&
+      IsWindowVisible(target) && !IsIconic(target) && !is_window_cloaked(target)) {
+    SwitchToThisWindow(target, TRUE);
+    Sleep(35);
+  }
   // SetForegroundWindow's return value is only a request result. Treat focus
   // as successful only after the OS reports this exact HWND as foreground.
   for (int attempt = 0; attempt < 12 && IsWindow(target); ++attempt) {

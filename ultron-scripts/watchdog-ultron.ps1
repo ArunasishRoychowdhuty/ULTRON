@@ -15,6 +15,7 @@ $watchdogPidFile = Join-Path $logsDir "watchdog.pid"
 $stopSentinel = Join-Path $logsDir "ultron.stopped"
 $watchdogLog = Join-Path $logsDir "watchdog.log"
 $startScript = Join-Path $PSScriptRoot "start-ultron.ps1"
+$uiScript = Join-Path $PSScriptRoot "launch-desktop-ui.ps1"
 
 function Write-WatchdogLog {
   param([string]$Message)
@@ -31,6 +32,7 @@ if (-not $Once) {
 }
 
 $restartTimestamps = New-Object System.Collections.Generic.List[datetime]
+$lastUiRestart = [datetime]::MinValue
 Write-WatchdogLog "Watchdog active (Port=$Port, Interval=${CheckIntervalSeconds}s, Once=$Once)"
 
 while ($true) {
@@ -71,8 +73,24 @@ while ($true) {
     } catch {
       Write-WatchdogLog "Restart attempt failed: $($_.Exception.Message)"
     }
-  } elseif ($Once) {
-    Write-WatchdogLog "Health check passed (PID=$($PID))."
+  } else {
+    if ($Once) {
+      Write-WatchdogLog "Health check passed (PID=$($PID))."
+    } elseif ((Test-Path $uiScript) -and -not (Test-Path $stopSentinel)) {
+      $uiAlive = Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -like "*ultron_minimal.py*" -or $_.CommandLine -like "*ultron_desktop.py*" } |
+        Select-Object -First 1
+      if (-not $uiAlive -and (((Get-Date) - $lastUiRestart).TotalSeconds -ge 30)) {
+        $lastUiRestart = Get-Date
+        Write-WatchdogLog "Desktop orb UI missing; restarting via launch-desktop-ui.ps1..."
+        try {
+          $uiProc = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $uiScript, "-Port", "$Port") -WindowStyle Hidden -PassThru -Wait
+          Write-WatchdogLog "Desktop orb UI restart completed (exit=$($uiProc.ExitCode))."
+        } catch {
+          Write-WatchdogLog "Desktop orb UI restart failed: $($_.Exception.Message)"
+        }
+      }
+    }
   }
 
   if ($Once) { break }
