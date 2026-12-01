@@ -26,39 +26,43 @@ Core Orchestrator                              Assistant Runtime
                                                      |
                                       Disposable workspace copy
                                                      |
-                                      Inspection result only
+                                      Review + trusted checks
+                                                     |
+                                      Pending Approvals queue
+                                                     |
+                                      Owner approval + backup/rollback
 ```
 
-The Control Center is the management UI and local HTTP service. The Assistant Runtime is the primary conversational agent. The Engineering Engine performs specialist engineering inspection through a narrow MCP adapter.
+The Control Center is the management UI and local HTTP service (`:8765`). For live chat (`POST /api/chat`), the Control Center invokes ULTRON's **Core Orchestrator** (`ultron-core/ultron-orchestrator/agents.mjs` -> `runAssistantTurn()`) and **Model Router** directly; the Tier 0/1/2 hybrid streamer (`ultron-engines/ultron-local-llm/hybrid-streamer.mjs`) remains an experimental helper outside the default chat loop. The standalone **Assistant Runtime** (Hermes) is a separate external runtime connected via memory/skill synchronization and the local stdio MCP bridge (`ultron_engineering`). ULTRON Engineering Engine performs specialist inspection and sandboxed proposal work through that MCP adapter; original files change only after owner approval.
 
 ## Components
 
 ### Control Center
-- Entry point: `apps/control-center/server/server.mjs`
-- Web assets: `apps/control-center/web/`
+- Entry point: `ultron-apps/ultron-control-center/server/server.mjs`
+- Web assets: `ultron-apps/ultron-control-center/web/`
 - Local endpoint: `http://127.0.0.1:8765`
 - Loopback binding only; not a public service.
 
 ### Core
-- `core/memory/`: application data location and JSON store access.
-- `core/model-router/`: Local/Cloud provider routing and Windows DPAPI-protected keys.
-- `core/orchestrator/`: assistant turn and sequential specialist task flow.
-- `core/tools/`: allowlisted PC tools, project inspection and staged file proposals.
+- `ultron-core/ultron-memory/`: application data location and JSON store access.
+- `ultron-core/ultron-model-router/`: Local/Cloud provider routing and Windows DPAPI-protected keys.
+- `ultron-core/ultron-orchestrator/`: assistant turn and sequential specialist task flow.
+- `ultron-core/ultron-tools/`: allowlisted PC tools, project inspection and staged file proposals.
 
 ### Engines
-- `engines/assistant-runtime/`: ULTRON policy, setup notes and adapter boundary for the primary assistant.
-- `engines/code-engine/`: local MCP bridge to the specialist coding CLI.
-- The code-engine bridge exposes `engineering_status` and `engineering_inspect`. Inspection is performed on a disposable workspace copy and cleaned afterwards.
+- `ultron-engines/ultron-assistant-runtime/`: ULTRON policy, setup notes and adapter boundary for the primary assistant.
+- `ultron-engines/ultron-code-engine/`: ULTRON-owned adapter to the vendor-managed engineering runtime.
+- The bridge exposes status, read-only inspection, bounded proposal staging and ULTRON self-improvement. Proposal runs use disposable copies, independent review, trusted checks, path/hash validation and the Pending Approvals queue; no direct production overwrite occurs.
 
 ### Integrations and skills
-- `integrations/mcp/`: MCP registration and compatibility notes.
-- `integrations/messaging/`: future messaging connector slots; not connected yet.
-- `skills/`: reusable instructions. The engineering delegation skill defines allowed and prohibited actions.
+- `ultron-integrations/ultron-mcp/`: MCP registration and compatibility notes.
+- `ultron-integrations/ultron-messaging/`: future messaging connector slots; not connected yet.
+- `ultron-skills/`: reusable instructions. The engineering delegation skill defines allowed and prohibited actions.
 
 ### Storage
 - Live Control Center state is kept in `%LOCALAPPDATA%\ULTRON`, outside the source tree.
-- Approved project folders live under `workspaces/projects/`.
-- Disposable inspect copies live under `workspaces/scratch/`.
+- Approved project folders live under `ultron-workspaces/projects/`.
+- Disposable inspect copies live under `ultron-workspaces/scratch/`.
 
 ## Permission model
 

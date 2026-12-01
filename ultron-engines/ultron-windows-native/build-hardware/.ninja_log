@@ -1,0 +1,26 @@
+# ninja log v7
+25	2775	8178117516865446	CMakeFiles/ultron_win_agent.dir/src/main.cpp.obj	311a6777deefe1cc
+34	2883	8178117517036688	CMakeFiles/ultron_win_agent.dir/src/win_manager.cpp.obj	1babc77c85fc4fe3
+2783	5390	8178117544511693	CMakeFiles/ultron_win_agent.dir/src/input_engine.cpp.obj	aec419cc064a6399
+2884	5548	8178117545538665	CMakeFiles/ultron_win_agent.dir/src/uia_engine.cpp.obj	f0c073ca6c299d
+5550	6897	8178117572149589	CMakeFiles/ultron_win_agent.dir/src/os_perception.cpp.obj	9eea8966a0d2fa10
+5391	7935	8178117570482367	CMakeFiles/ultron_win_agent.dir/src/dxgi_capture.cpp.obj	5652c49093e5c03
+7936	9903	8178117596047232	CMakeFiles/ultron_privileged_broker.dir/src/privileged_broker.cpp.obj	6a04ef59ad78354c
+6898	10149	8178117585661850	CMakeFiles/ultron_win_agent.dir/src/hardware_engine.cpp.obj	26d4360b70758cc1
+9904	12184	8178117615726769	CMakeFiles/ultron_gguf_streamer.dir/src/gguf_streamer.cpp.obj	af56d5409d347824
+12185	14081	8178117638509652	CMakeFiles/ultron_win_test.dir/src/win_manager.cpp.obj	8e1b033fbae0d383
+55	2610	8178117862936111	CMakeFiles/ultron_win_test.dir/src/input_engine.cpp.obj	48093987c92a9aa7
+46	2824	8178117862818135	CMakeFiles/ultron_win_test.dir/tests/native_test.cpp.obj	d5458d447a81cc3a
+2825	5437	8178117890617786	CMakeFiles/ultron_win_test.dir/src/dxgi_capture.cpp.obj	bbb306a3c5760de5
+2611	5451	8178117888500428	CMakeFiles/ultron_win_test.dir/src/uia_engine.cpp.obj	7a395681675a95db
+5437	6784	8178117916752982	CMakeFiles/ultron_win_test.dir/src/os_perception.cpp.obj	5ceaaad39bbc8ec3
+6785	6998	8178117930218979	ultron_win_agent.exe	cce24d8951ca56f0
+6998	7173	8178117932363170	ultron_privileged_broker.exe	48f4a62e545461fd
+7174	7366	8178117934118991	ultron_gguf_streamer.exe	b447d529a7fff28e
+5451	8573	8178117916882813	CMakeFiles/ultron_win_test.dir/src/hardware_engine.cpp.obj	8e6cf4a7e4426ea4
+8573	8759	8178117948114858	ultron_win_test.exe	7ad0f68d27099ba1
+27	2678	8178118465941174	CMakeFiles/ultron_win_test.dir/tests/native_test.cpp.obj	d5458d447a81cc3a
+18	2964	8178118465840012	CMakeFiles/ultron_win_agent.dir/src/hardware_engine.cpp.obj	26d4360b70758cc1
+2964	3254	8178118495308365	ultron_win_agent.exe	cce24d8951ca56f0
+2680	5764	8178118492462714	CMakeFiles/ultron_win_test.dir/src/hardware_engine.cpp.obj	8e6cf4a7e4426ea4
+5765	5940	8178118523319373	ultron_win_test.exe	7ad0f68d27099ba1

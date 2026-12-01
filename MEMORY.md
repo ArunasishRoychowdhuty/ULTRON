@@ -2,3 +2,55 @@
 
 ## Deployment status — 2026-11-30
 - Self-improvement/adaptive-recovery source changes saved and targeted tests pass. Current Control Center health was OK, but source reload did not complete: current non-elevated shell received Access Denied stopping the existing port-8765 Node listener; the old PID file is absent and process command line is unreadable. New modules may not be loaded until an owner-approved elevated stop/restart or reboot. Keep Control Center at Limited interactive integrity; do not run the full UI elevated.
+
+
+## Deployment status — 2026-11-30 (continued ULTRON audit)
+- Product-facing identity is ULTRON; the coding subsystem is ULTRON Engineering Engine. The vendor-managed executable path under the user profile is intentionally unchanged.
+- Hardened source tool dispatch so a model call can execute only tools explicitly offered to that turn/role, including native and local-model fallback formats. Removed model-facing external-review consent; model-generated arguments cannot authorize an external source-code handoff.
+- Corrected orchestration/review prompt newline formatting, adaptive-recovery CR/LF sanitization, and the Engineering Engine child PATH Node.js entry. A focused runtime assertion verifies the actual Node installation directory is present.
+- Full npm.cmd test exited 0 across all 15 configured Node test stages. The final PATH correction then passed node --check for the bridge/self-test and a dedicated environment assertion; the full suite was not rerun after that last small correction.
+- Current Control Center health is ok:true; kill-switch is inactive; audit hash chain is valid (36 entries at final live check). Broker and Desktop Companion were previously observed connected/running in the live bridge snapshot.
+- Current project Git branch is main, HEAD 39f1522; 18 tracked files are modified; git diff --check was clean after trailing whitespace cleanup. Changes are intentionally uncommitted.
+- Fresh live inference from the configured large local model is not verified in this pass: the diagnostic request returned no saved assistant reply and Ollama reported no model in its active-process list. Free RAM fell to about 0.15 GB, so no retry was attempted.
+- At the time of that intermediate checkpoint, the existing Control Center process had not yet been reloaded. This was superseded by the successful normal-user reload recorded in the later lifecycle follow-up; the current process has imported the corrected parser.
+- ULTRON Engineering Engine runtime version 0.10.5 is installed; the last live self-edit run failed before code generation because no authenticated model/provider was configured. No model/provider settings were changed.
+
+
+## 2026-11-30 — Safe reload and lifecycle follow-up
+- Control Center safely reloaded as the normal user: old PID 20180 exited; new PID 16260 returned healthy. Broker connected/authorized, Desktop Companion and native agent running, audit chain valid (38 entries), kill-switch off, no pending reconciliation.
+- ultron-scripts/stop-ultron.ps1 now validates the expected server command line and owner, performs non-forced stop with verified exit, and cooperates with watchdog sentinel shutdown. Added ultron-scripts/restart-ultron.ps1 with idle-work preflight and post-start health checks. Both scripts passed PowerShell AST parse. The restart wrapper was subsequently exercised end-to-end; it replaced the listener and verified runtime, Broker, Companion, native agent, audit chain and kill-switch.
+- README documents the safe restart/stop commands. System graph refreshed after these source/doc changes: 132 files, 30 groups, 66 dependencies, 185 imports, 56 capabilities. Graph regression passed.
+- Post-final-change checks: npm syntax check, agent-pipeline test, self-test, graph test, PowerShell parser and git diff --check passed. Full 15-stage test run was not repeated after the final PATH/lifecycle changes.
+- Provider settings remain Local / qwen3.8-ultron:latest at Ollama 11434; untouched. A direct Ollama completion worked with smollm2:135m, but the configured ~24.1 GB model and complete ULTRON chat path are not verified on this 7.33 GB RAM host. Engineering Engine self-edit still needs an authenticated provider. Owner must select a suitable model and configure provider auth; do not silently change the selection.
+- Git branch main, HEAD 39f1522; changes remain uncommitted. Existing untracked voice-related paths were left untouched. Do not report full ULTRON completion yet.
+
+
+### Final lifecycle-wrapper result — 2026-11-30
+- End-to-end ultron-scripts/restart-ultron.ps1 completed with exit 0. Old PID 11428 exited; new Control Center PID 21140 healthy; watchdog PID 20452 alive.
+- Broker connected and client-authorized; Desktop Companion and native agent running; no reconciliation pending; audit chain valid with 47 entries; kill-switch inactive.
+- Live graph: 132 files, 30 groups, 66 dependencies, 185 imports, 56 capabilities. Selected local provider/model remained unchanged. Final free RAM ~1.91 GB.
+
+
+### Memory-pressure blocker discovered after final restart — 2026-11-30
+- Latest health sample: runtime degraded, memoryPressure true, free RAM varied around 0.12–0.42 GB. Broker/Companion/native agent remain connected/running; audit valid with 49 entries; kill-switch off; no reconciliation required.
+- Idle llama-server.exe PID 9892 consumes ~2.81 GB working set / 1.44 GB private memory and listens on 127.0.0.1:8080. Its PID matches the ULTRON sidecar PID file; saved provider uses Ollama 11434; there were no connected clients and Ollama /api/ps showed no loaded model.
+- Normal Stop-Process returned Access Denied. Process/PID file left untouched; no elevated termination, force kill, UAC bypass or provider change. Owner action needed to close the optional sidecar from its elevated launch context after confirming it is no longer needed. Do not run Control Center elevated.
+
+
+## 2026-12-01 — 2D desktop control phase
+- Added universal `desktop_app_control` tool and UIA-first controller. It supports exact HWND targeting for any visible top-level application window, plus registered profiles for Notepad, Notepad++, Explorer, Edge, Settings, VS Code, Chrome, Firefox, Word, Excel, PowerPoint, Paint, Calculator and VLC.
+- Generic actions: inspect/UIA tree, read text, capture, UIA invoke/toggle/select/expand/collapse/set_text, focus/minimize/maximize/restore, safe type_text, allowlisted keyboard shortcuts and bounded mouse actions. App/HWND ambiguity is rejected; mutating operations use existing kill-switch/input-lock/foreground/bounds checks.
+- Added optional text postcondition readback. The controller reports `verified=true` only when the requested text/value is read back; post-window sampling alone is not called action success.
+- Validation: `npm.cmd test` exit 0. New desktop app-control request-validation test passed. Live read-only Explorer inspection at HWND 592676 returned UIA nodeCount 23. No real click/type/mouse input was sent in the smoke test.
+- Documentation: `ultron-docs/2d-app-control.md`. Backup: `ultron-backups/before-2d-app-control-20261201/`.
+- Remaining limitation: custom-rendered apps may expose little UIA information; they need screenshot/vision fallback or a dedicated app adapter. No 3D/game vision work included in this phase.
+
+
+
+## 2026-12-01 — 2D app-control hardening complete
+- Universal `desktop_app_control` is registered in the running Control Center tool registry. Direct post-restart check: 14 application profiles, all exposing generic control; arbitrary app windows can be inspected by exact HWND. File Explorer live UIA smoke test returned 23 nodes.
+- Rebuilt native C++20 agent/test after capture content-verification change. DXGI/GDI/PrintWindow no longer mark blank/flat frames as successful. Mirage retries foreground HWND PrintWindow when full-desktop capture has unverified pixels. Native build and test both exit 0.
+- Fixed HostAgent GUI test fixture DPI mismatch with SetProcessDPIAware. Isolated interactive canvas test confirmed 10 drag steps and score 10. Full npm.cmd test exit 0.
+- ULTRON Control Center restarted normally at 127.0.0.1:8765; health endpoint returned ok=true and watchdog was started. Model/provider settings were not changed.
+- Detailed instructions: `ultron-docs/2d-app-control.md`. Backups: `ultron-backups/before-2d-app-control-20261201/` and `ultron-backups/before-capture-verification-fix-20261201/`.
+- 3D/game-specific Vision Brain remains a later phase; this phase focused on general 2D Windows GUI interaction.

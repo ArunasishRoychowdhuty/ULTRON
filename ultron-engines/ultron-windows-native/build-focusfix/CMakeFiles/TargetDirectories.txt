@@ -1,0 +1,7 @@
+C:/Users/archa/ULTRON/ultron-engines/ultron-windows-native/build-focusfix/CMakeFiles/ultron_win_agent.dir
+C:/Users/archa/ULTRON/ultron-engines/ultron-windows-native/build-focusfix/CMakeFiles/ultron_privileged_broker.dir
+C:/Users/archa/ULTRON/ultron-engines/ultron-windows-native/build-focusfix/CMakeFiles/ultron_gguf_streamer.dir
+C:/Users/archa/ULTRON/ultron-engines/ultron-windows-native/build-focusfix/CMakeFiles/ultron_win_test.dir
+C:/Users/archa/ULTRON/ultron-engines/ultron-windows-native/build-focusfix/CMakeFiles/test.dir
+C:/Users/archa/ULTRON/ultron-engines/ultron-windows-native/build-focusfix/CMakeFiles/edit_cache.dir
+C:/Users/archa/ULTRON/ultron-engines/ultron-windows-native/build-focusfix/CMakeFiles/rebuild_cache.dir

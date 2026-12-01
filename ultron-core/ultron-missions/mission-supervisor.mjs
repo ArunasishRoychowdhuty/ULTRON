@@ -1,0 +1,781 @@
+import fsSync from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { DATA_ROOT, updateJson, logEvent } from "../ultron-memory/store.mjs";
+import {
+  getMemoryDb,
+  appendAuditEntry,
+  recordEpisodicMemory,
+  recordFailureMemory,
+  acquireMissionLease,
+  renewMissionLease,
+  releaseMissionLease
+} from "../ultron-memory/memory-db.mjs";
+import { getRecoveryStrategyCandidates, registerLearnedRecoveryStrategy, recordRecoveryOutcome } from "../ultron-orchestrator/adaptive-recovery.mjs";
+
+const activeAbortControllers = new Map();
+
+export const DEFAULT_MISSION_BUDGETS = Object.freeze({
+  maxRuntimeSeconds: 900,
+  maxRetries: 8,
+  minFreeRamMB: 180,
+  maxSubagents: 1
+});
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function isKillSwitchActive() {
+  return fsSync.existsSync(path.join(DATA_ROOT, "KILL_SWITCH"));
+}
+
+function parseJsonSafe(raw, fallback) {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+function mapDagRow(row) {
+  const checkpoint = parseJsonSafe(row.checkpoint_json, {});
+  return {
+    taskId: row.task_id,
+    nodeId: row.node_id,
+    title: row.title,
+    role: row.role,
+    dependsOn: parseJsonSafe(row.depends_on, []),
+    status: row.status,
+    idempotent: Boolean(checkpoint.idempotent),
+    checkpoint,
+    attempts: Number(row.attempts || 0),
+    updatedAt: row.updated_at
+  };
+}
+
+function mapMissionRow(row, dagNodes = []) {
+  return {
+    id: row.id,
+    objective: row.objective,
+    normalizedIntent: row.normalized_intent,
+    taskType: row.task_type,
+    workspace: row.workspace,
+    mode: row.mode,
+    riskTier: row.risk_tier,
+    status: row.status,
+    budgets: parseJsonSafe(row.budgets_json, DEFAULT_MISSION_BUDGETS),
+    acceptanceChecks: parseJsonSafe(row.acceptance_json, []),
+    evidence: parseJsonSafe(row.evidence_json, {}),
+    checkpointId: row.checkpoint_id || "",
+    error: row.error || "",
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    finishedAt: row.finished_at || "",
+    dagNodes
+  };
+}
+
+export function buildDefaultMissionNodes(taskType = "general", mode = "supervised") {
+  const readOnly = mode === "read_only";
+  return [
+    {
+      nodeId: "plan",
+      title: "Planner",
+      role: "planner",
+      dependsOn: [],
+      idempotent: true,
+      preconditions: ["objective_validated", "workspace_safe"],
+      postconditions: ["ordered_plan_produced"]
+    },
+    {
+      nodeId: "research",
+      title: "Researcher",
+      role: "researcher",
+      dependsOn: ["plan"],
+      idempotent: true,
+      preconditions: ["plan_completed"],
+      postconditions: ["facts_and_risks_identified"]
+    },
+    {
+      nodeId: "execute",
+      title: "Engineer",
+      role: "engineer",
+      dependsOn: ["research"],
+      idempotent: readOnly,
+      preconditions: ["research_completed"],
+      postconditions: [readOnly ? "read_only_analysis_produced" : "proposals_or_actions_staged"]
+    },
+    {
+      nodeId: "review",
+      title: "Reviewer",
+      role: "security",
+      dependsOn: ["execute"],
+      idempotent: true,
+      preconditions: ["execute_completed"],
+      postconditions: ["security_and_quality_reviewed"]
+    },
+    {
+      nodeId: "verify",
+      title: "Verifier",
+      role: "verifier",
+      dependsOn: ["review"],
+      idempotent: true,
+      preconditions: ["review_completed"],
+      postconditions: ["independent_postconditions_verified"]
+    },
+    {
+      nodeId: "synthesize",
+      title: "Synthesizer",
+      role: "orchestrator",
+      dependsOn: ["verify"],
+      idempotent: true,
+      preconditions: ["verify_completed"],
+      postconditions: ["evidence_backed_summary_recorded"]
+    }
+  ];
+}
+
+export function createMission({
+  missionId = randomUUID(),
+  objective,
+  normalizedIntent = "",
+  taskType = "general",
+  workspace = "sample-project",
+  mode = "supervised",
+  riskTier = "L1",
+  budgets = {},
+  acceptanceChecks = [],
+  nodes = null
+}) {
+  const db = getMemoryDb();
+  const now = nowIso();
+  const mergedBudgets = { ...DEFAULT_MISSION_BUDGETS, ...(budgets || {}) };
+  const dagSpecs = Array.isArray(nodes) && nodes.length ? nodes : buildDefaultMissionNodes(taskType, mode);
+
+  db.prepare(`
+    INSERT OR IGNORE INTO missions
+      (id, objective, normalized_intent, task_type, workspace, mode, risk_tier, status, budgets_json, acceptance_json, evidence_json, checkpoint_id, error, created_at, updated_at, finished_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, '{}', ?, '', ?, ?, '')
+  `).run(
+    missionId,
+    String(objective || ""),
+    String(normalizedIntent || objective || "").slice(0, 500),
+    String(taskType || "general"),
+    String(workspace || "sample-project"),
+    String(mode || "supervised"),
+    String(riskTier || "L1"),
+    JSON.stringify(mergedBudgets),
+    JSON.stringify(Array.isArray(acceptanceChecks) ? acceptanceChecks : []),
+    "chk-" + randomUUID().slice(0, 8),
+    now,
+    now
+  );
+
+  const insertNode = db.prepare(`
+    INSERT OR IGNORE INTO task_dag (task_id, node_id, title, role, depends_on, status, checkpoint_json, attempts, updated_at)
+    VALUES (?, ?, ?, ?, ?, 'pending', ?, 0, ?)
+  `);
+  for (const n of dagSpecs) {
+    const ck = {
+      idempotent: Boolean(n.idempotent),
+      preconditions: Array.isArray(n.preconditions) ? n.preconditions : [],
+      postconditions: Array.isArray(n.postconditions) ? n.postconditions : [],
+      output: null
+    };
+    insertNode.run(
+      missionId,
+      String(n.nodeId),
+      String(n.title || n.nodeId),
+      String(n.role || "orchestrator"),
+      JSON.stringify(Array.isArray(n.dependsOn) ? n.dependsOn : []),
+      JSON.stringify(ck),
+      now
+    );
+  }
+
+  appendAuditEntry({
+    trustTier: riskTier,
+    action: "mission_created",
+    actor: "mission-supervisor",
+    detail: { missionId, workspace, taskType, nodeCount: dagSpecs.length }
+  });
+  return getMission(missionId);
+}
+
+export function getMission(missionId) {
+  const db = getMemoryDb();
+  const row = db.prepare("SELECT * FROM missions WHERE id = ?").get(String(missionId));
+  if (!row) return null;
+  const dagRows = db.prepare("SELECT * FROM task_dag WHERE task_id = ? ORDER BY rowid ASC").all(String(missionId));
+  return mapMissionRow(row, dagRows.map(mapDagRow));
+}
+
+export function listMissions(limit = 30) {
+  const db = getMemoryDb();
+  const safeLimit = Math.max(1, Math.min(Number(limit) || 30, 200));
+  const rows = db.prepare("SELECT * FROM missions ORDER BY created_at DESC LIMIT ?").all(safeLimit);
+  return rows.map(r => {
+    const dagRows = db.prepare("SELECT * FROM task_dag WHERE task_id = ? ORDER BY rowid ASC").all(r.id);
+    return mapMissionRow(r, dagRows.map(mapDagRow));
+  });
+}
+
+export function saveNodeCheckpoint(missionId, nodeId, status, checkpointPatch = {}, { incrementAttempt = false } = {}) {
+  const db = getMemoryDb();
+  const now = nowIso();
+  const existing = db.prepare("SELECT checkpoint_json FROM task_dag WHERE task_id = ? AND node_id = ?").get(String(missionId), String(nodeId));
+  const prevCk = parseJsonSafe(existing?.checkpoint_json || "{}", {});
+  const nextCk = { ...prevCk, ...(checkpointPatch || {}) };
+  const checkpointId = "chk-" + randomUUID().slice(0, 8);
+
+  if (incrementAttempt) {
+    db.prepare(`
+      UPDATE task_dag
+      SET status = ?, checkpoint_json = ?, attempts = attempts + 1, updated_at = ?
+      WHERE task_id = ? AND node_id = ?
+    `).run(status, JSON.stringify(nextCk), now, String(missionId), String(nodeId));
+  } else {
+    db.prepare(`
+      UPDATE task_dag
+      SET status = ?, checkpoint_json = ?, updated_at = ?
+      WHERE task_id = ? AND node_id = ?
+    `).run(status, JSON.stringify(nextCk), now, String(missionId), String(nodeId));
+  }
+
+  db.prepare("UPDATE missions SET checkpoint_id = ?, updated_at = ? WHERE id = ?")
+    .run(checkpointId, now, String(missionId));
+  return { checkpointId, checkpoint: nextCk };
+}
+
+export function updateMissionStatus(missionId, status, patch = {}) {
+  const db = getMemoryDb();
+  const now = nowIso();
+  const current = db.prepare("SELECT * FROM missions WHERE id = ?").get(String(missionId));
+  if (!current) return null;
+  if (current.status === "cancelled" && status !== "cancelled") {
+    return getMission(missionId);
+  }
+  const nextEvidence = patch.evidence !== undefined
+    ? JSON.stringify(patch.evidence)
+    : current.evidence_json;
+  const nextError = patch.error !== undefined ? String(patch.error) : current.error;
+  const finishedAt = ["completed", "failed", "cancelled"].includes(status)
+    ? (patch.finishedAt || now)
+    : (patch.finishedAt !== undefined ? patch.finishedAt : current.finished_at);
+
+  db.prepare(`
+    UPDATE missions
+    SET status = ?, evidence_json = ?, error = ?, updated_at = ?, finished_at = ?
+    WHERE id = ?
+  `).run(status, nextEvidence, nextError, now, finishedAt, String(missionId));
+  return getMission(missionId);
+}
+
+async function syncMissionToTasksJson(mission) {
+  if (!mission) return;
+  await updateJson("tasks.json", { items: [] }, db => {
+    const nodes = mission.dagNodes || [];
+    const doneCount = nodes.filter(n => n.status === "completed").length;
+    const progress = mission.status === "completed"
+      ? 100
+      : Math.min(95, nodes.length ? Math.round((doneCount / nodes.length) * 100) : 0);
+    const stages = nodes.map(n => ({
+      nodeId: n.nodeId,
+      name: n.title,
+      role: n.role,
+      idempotent: n.idempotent,
+      dependsOn: n.dependsOn,
+      status: n.status,
+      attempts: n.attempts,
+      output: typeof n.checkpoint?.output === "string"
+        ? n.checkpoint.output
+        : (n.checkpoint?.summary || n.checkpoint?.error || ""),
+      at: n.updatedAt
+    }));
+    const existing = db.items.find(x => x.id === mission.id);
+    const target = existing || {
+      id: mission.id,
+      objective: mission.objective,
+      taskType: mission.taskType,
+      workspace: mission.workspace,
+      proposals: [],
+      createdAt: mission.createdAt
+    };
+    target.status = mission.status;
+    target.progress = progress;
+    target.checkpointId = mission.checkpointId;
+    target.riskTier = mission.riskTier;
+    target.stages = stages;
+    target.dagNodes = nodes;
+    if (mission.error) target.error = mission.error;
+    else delete target.error;
+    if (mission.evidence?.finalResult) target.result = mission.evidence.finalResult;
+    if (Array.isArray(mission.evidence?.proposals)) target.proposals = mission.evidence.proposals;
+    if (mission.finishedAt) target.finishedAt = mission.finishedAt;
+    if (!existing) db.items.unshift(target);
+    db.items = db.items.slice(0, 100);
+    return db;
+  }).catch(() => {});
+}
+
+/**
+ * On startup, scan persisted missions for work left in-flight during a crash/reboot.
+ * Non-idempotent interrupted nodes are paused as `reconciliation_required` so ULTRON never
+ * blindly replays side effects.
+ */
+export async function reconcileInterruptedMissionsOnStartup() {
+  const db = getMemoryDb();
+  const activeRows = db.prepare(`
+    SELECT * FROM missions
+    WHERE status IN ('queued', 'planning', 'running', 'verifying', 'recovering', 'interrupted')
+  `).all();
+  const reconciled = [];
+  const now = nowIso();
+
+  for (const row of activeRows) {
+    const dagRows = db.prepare("SELECT * FROM task_dag WHERE task_id = ? ORDER BY rowid ASC").all(row.id);
+    const nodes = dagRows.map(mapDagRow);
+    let needsReconciliation = false;
+    let interruptedNode = null;
+
+    for (const node of nodes) {
+      if (node.status === "running" || node.status === "interrupted") {
+        if (!node.idempotent) {
+          needsReconciliation = true;
+          interruptedNode = node.nodeId;
+        }
+        saveNodeCheckpoint(row.id, node.nodeId, "interrupted", {
+          interruptedByRestartAt: now,
+          previousStatus: node.status
+        });
+      }
+    }
+
+    const nextStatus = needsReconciliation ? "reconciliation_required" : "paused";
+    const reason = needsReconciliation
+      ? `Interrupted during non-idempotent node '${interruptedNode}'; owner reconciliation required before replay.`
+      : "Interrupted before completion; safe to resume from last verified checkpoint.";
+    const updated = updateMissionStatus(row.id, nextStatus, { error: reason });
+    await syncMissionToTasksJson(updated);
+    appendAuditEntry({
+      trustTier: row.risk_tier || "L1",
+      action: needsReconciliation ? "mission_reconciliation_required" : "mission_paused_for_resume",
+      actor: "startup-reconciler",
+      detail: { missionId: row.id, interruptedNode, previousStatus: row.status }
+    });
+    reconciled.push({ missionId: row.id, status: nextStatus, interruptedNode });
+  }
+  return reconciled;
+}
+
+export async function reconcileMissionNode(missionId, { decision = "confirm_completed", nodeId = "", note = "" } = {}) {
+  const mission = getMission(missionId);
+  if (!mission) throw new Error("Mission not found: " + missionId);
+
+  const targetNode = nodeId
+    ? mission.dagNodes.find(n => n.nodeId === nodeId)
+    : mission.dagNodes.find(n => ["interrupted", "running", "failed"].includes(n.status));
+
+  if (decision === "abort") {
+    if (targetNode && targetNode.status !== "completed") {
+      saveNodeCheckpoint(missionId, targetNode.nodeId, "failed", { abortedByOwner: true, note: String(note || "") });
+    }
+    const updated = updateMissionStatus(missionId, "cancelled", { error: note || "Cancelled during reconciliation by owner." });
+    await syncMissionToTasksJson(updated);
+    appendAuditEntry({ trustTier: mission.riskTier, action: "mission_reconcile_abort", actor: "owner", detail: { missionId, nodeId: targetNode?.nodeId || "" } });
+    return updated;
+  }
+
+  if (!targetNode) throw new Error("No interrupted or failed node found to reconcile.");
+
+  if (decision === "confirm_completed") {
+    saveNodeCheckpoint(missionId, targetNode.nodeId, "completed", {
+      reconciledAt: nowIso(),
+      reconcileDecision: "confirm_completed",
+      reconcileNote: String(note || "Owner verified external postcondition."),
+      output: targetNode.checkpoint?.output || "Verified by owner reconciliation."
+    });
+    const updated = updateMissionStatus(missionId, "paused", { error: "" });
+    await syncMissionToTasksJson(updated);
+    appendAuditEntry({ trustTier: mission.riskTier, action: "mission_reconcile_confirmed", actor: "owner", detail: { missionId, nodeId: targetNode.nodeId } });
+    return updated;
+  }
+
+  if (decision === "retry_node") {
+    saveNodeCheckpoint(missionId, targetNode.nodeId, "pending", {
+      reconciledAt: nowIso(),
+      reconcileDecision: "retry_node",
+      reconcileNote: String(note || "Owner authorized retry."),
+      idempotentOverride: true
+    });
+    const updated = updateMissionStatus(missionId, "paused", { error: "" });
+    await syncMissionToTasksJson(updated);
+    appendAuditEntry({ trustTier: mission.riskTier, action: "mission_reconcile_retry_authorized", actor: "owner", detail: { missionId, nodeId: targetNode.nodeId } });
+    return updated;
+  }
+
+  throw new Error("Unsupported reconciliation decision: " + decision);
+}
+
+export async function cancelMission(missionId, reason = "Cancelled by owner.") {
+  const mission = getMission(missionId);
+  if (!mission) throw new Error("Mission not found: " + missionId);
+  const updated = updateMissionStatus(missionId, "cancelled", { error: String(reason || "Cancelled") });
+  const controller = activeAbortControllers.get(String(missionId));
+  if (controller && !controller.signal.aborted) {
+    try {
+      controller.abort(new Error(String(reason || "Mission cancelled by owner.")));
+    } catch {}
+  }
+  await syncMissionToTasksJson(updated);
+  appendAuditEntry({ trustTier: mission.riskTier, action: "mission_cancelled", actor: "owner", detail: { missionId, reason } });
+  return updated;
+}
+
+/**
+ * Executes or resumes a persistent Task DAG mission with checkpointing, idempotency protection,
+ * budget enforcement, cooperative cancellation, persistent single-runner lease, and verification.
+ */
+export async function runMissionDag(missionId, executors = {}, options = {}) {
+  const mission0 = getMission(missionId);
+  if (!mission0) throw new Error("Mission not found: " + missionId);
+
+  if (mission0.status === "cancelled" || options.abortSignal?.aborted) {
+    return { status: "cancelled", mission: mission0, executed: [], skipped: [] };
+  }
+
+  const idempotentOverride = new Set(options.idempotentNodes || []);
+  const budgets = { ...DEFAULT_MISSION_BUDGETS, ...(mission0.budgets || {}), ...(options.budgets || {}) };
+  const leaseTtlMs = Math.max(10_000, Math.min((Number(budgets.maxRuntimeSeconds) || 900) * 1000, 3_600_000));
+  const leaseToken = randomUUID();
+  const lease = acquireMissionLease(missionId, leaseToken, leaseTtlMs);
+  if (!lease.acquired) {
+    return {
+      status: "already_running",
+      ownerPid: lease.ownerPid,
+      mission: getMission(missionId),
+      executed: [],
+      skipped: []
+    };
+  }
+
+  const controller = new AbortController();
+  if (options.abortSignal) {
+    if (options.abortSignal.aborted) {
+      controller.abort(options.abortSignal.reason);
+    } else {
+      options.abortSignal.addEventListener("abort", () => controller.abort(options.abortSignal.reason), { once: true });
+    }
+  }
+  activeAbortControllers.set(String(missionId), controller);
+
+  const isMissionCancelled = () => {
+    if (controller.signal.aborted) return true;
+    const live = getMission(missionId);
+    return !live || live.status === "cancelled";
+  };
+
+  const startTime = Date.now();
+  const executed = [];
+  const skipped = (mission0.dagNodes || [])
+    .filter(n => n.status === "completed")
+    .map(n => n.nodeId)
+    .sort();
+
+  try {
+    updateMissionStatus(missionId, "running", { error: "" });
+    await syncMissionToTasksJson(getMission(missionId));
+
+    while (true) {
+      if (isMissionCancelled()) {
+        const cancelledMission = getMission(missionId);
+        await syncMissionToTasksJson(cancelledMission);
+        return { status: "cancelled", mission: cancelledMission, executed, skipped };
+      }
+
+      if (isKillSwitchActive()) {
+        const m = updateMissionStatus(missionId, "paused", { error: "Halted by ULTRON emergency kill-switch." });
+        await syncMissionToTasksJson(m);
+        return { status: "halted", mission: m, executed, skipped };
+      }
+
+      const elapsedSec = (Date.now() - startTime) / 1000;
+      if (elapsedSec > budgets.maxRuntimeSeconds) {
+        const m = updateMissionStatus(missionId, "paused", { error: `Mission deadline exceeded (${budgets.maxRuntimeSeconds}s).` });
+        await syncMissionToTasksJson(m);
+        return { status: "budget_exceeded", mission: m, executed, skipped };
+      }
+
+      const freeRamMB = os.freemem() / (1024 * 1024);
+      if (options.enforceMemoryBudget !== false && freeRamMB < budgets.minFreeRamMB) {
+        const m = updateMissionStatus(missionId, "paused", { error: `Low free RAM (${Math.round(freeRamMB)} MB < ${budgets.minFreeRamMB} MB).` });
+        await syncMissionToTasksJson(m);
+        return { status: "budget_exceeded", mission: m, executed, skipped };
+      }
+
+      renewMissionLease(missionId, leaseToken, leaseTtlMs);
+      const current = getMission(missionId);
+      if (!current || current.status === "cancelled") {
+        await syncMissionToTasksJson(current);
+        return { status: "cancelled", mission: current, executed, skipped };
+      }
+      const nodes = current.dagNodes || [];
+      if (!nodes.length) {
+        const m = updateMissionStatus(missionId, "failed", { error: "Mission has no DAG nodes." });
+        await syncMissionToTasksJson(m);
+        return { status: "failed", mission: m, executed, skipped };
+      }
+
+      const completedIds = new Set(nodes.filter(n => n.status === "completed").map(n => n.nodeId));
+
+      if (completedIds.size === nodes.length) {
+        let verification = { ok: true, checks: ["all_dag_nodes_completed"] };
+        if (typeof options.verifier === "function") {
+          updateMissionStatus(missionId, "verifying");
+          await syncMissionToTasksJson(getMission(missionId));
+          try {
+            verification = await options.verifier(current);
+          } catch (err) {
+            verification = { ok: false, error: err?.message || String(err) };
+          }
+          if (isMissionCancelled()) {
+            const cm = getMission(missionId);
+            await syncMissionToTasksJson(cm);
+            return { status: "cancelled", mission: cm, executed, skipped };
+          }
+          if (!verification?.ok) {
+            const m = updateMissionStatus(missionId, "failed", {
+              error: verification?.error || "Post-execution verification failed.",
+              evidence: { ...(current.evidence || {}), verification }
+            });
+            await syncMissionToTasksJson(m);
+            return { status: "failed", mission: m, executed, skipped };
+          }
+        }
+        if (isMissionCancelled()) {
+          const cm = getMission(missionId);
+          await syncMissionToTasksJson(cm);
+          return { status: "cancelled", mission: cm, executed, skipped };
+        }
+        const prevEvidence = current.evidence || {};
+        const priorOutputs = Object.fromEntries(nodes.map(n => [n.nodeId, n.checkpoint]));
+        const finalResult = prevEvidence.finalResult
+          || priorOutputs.synthesize?.output
+          || priorOutputs.verify?.output
+          || priorOutputs.review?.output
+          || "";
+        const finished = updateMissionStatus(missionId, "completed", {
+          error: "",
+          evidence: { ...prevEvidence, verification, finalResult, executedNodes: executed, skippedNodes: skipped }
+        });
+        await syncMissionToTasksJson(finished);
+        if (finished?.status === "cancelled") {
+          return { status: "cancelled", mission: finished, executed, skipped };
+        }
+        appendAuditEntry({
+          trustTier: current.riskTier,
+          action: "mission_completed",
+          actor: "mission-supervisor",
+          detail: { missionId, executed, skipped }
+        });
+        await recordEpisodicMemory({
+          summary: `Mission '${current.objective.slice(0, 180)}' completed (${nodes.length} DAG nodes, ${skipped.length} resumed from checkpoint).`,
+          workspace: current.workspace,
+          source: "mission-supervisor",
+          tags: ["mission", current.taskType]
+        }).catch(() => {});
+        return { status: "completed", mission: finished, executed, skipped };
+      }
+
+      const ready = nodes.filter(n => n.status !== "completed" && n.dependsOn.every(dep => completedIds.has(dep)));
+      if (!ready.length) {
+        const m = updateMissionStatus(missionId, "blocked", { error: "Dependency cycle or failed upstream node." });
+        await syncMissionToTasksJson(m);
+        return { status: "blocked", mission: m, executed, skipped };
+      }
+
+      const node = ready[0];
+      const isIdempotent = node.idempotent || node.checkpoint?.idempotentOverride || idempotentOverride.has(node.nodeId);
+      if ((node.status === "running" || node.status === "interrupted") && !isIdempotent) {
+        const reason = `Node '${node.nodeId}' was interrupted after start and is not idempotent; reconciliation required.`;
+        const m = updateMissionStatus(missionId, "reconciliation_required", { error: reason });
+        await syncMissionToTasksJson(m);
+        appendAuditEntry({
+          trustTier: current.riskTier,
+          action: "mission_reconciliation_required",
+          actor: "mission-supervisor",
+          detail: { missionId, nodeId: node.nodeId, status: node.status }
+        });
+        return { status: "reconciliation_required", failedNode: node.nodeId, mission: m, executed, skipped };
+      }
+
+      if (node.attempts > budgets.maxRetries && !node.checkpoint?.idempotentOverride) {
+        const reason = `Node '${node.nodeId}' exceeded retry budget (${budgets.maxRetries}).`;
+        const m = updateMissionStatus(missionId, "failed", { error: reason });
+        await syncMissionToTasksJson(m);
+        return { status: "failed", failedNode: node.nodeId, mission: m, executed, skipped };
+      }
+
+      const fn = executors[node.nodeId];
+      if (typeof fn !== "function") {
+        saveNodeCheckpoint(missionId, node.nodeId, "failed", { error: `No executor registered for '${node.nodeId}'.` });
+        const m = updateMissionStatus(missionId, "failed", { error: `Missing executor for node '${node.nodeId}'.` });
+        await syncMissionToTasksJson(m);
+        return { status: "failed", failedNode: node.nodeId, mission: m, executed, skipped };
+      }
+
+      const priorOutputs = Object.fromEntries(nodes.filter(n => n.status === "completed").map(n => [n.nodeId, n.checkpoint]));
+      saveNodeCheckpoint(missionId, node.nodeId, "running", { startedAt: nowIso(), idempotentOverride: false, activeStrategyId: node.checkpoint?.activeStrategyId || "baseline" }, { incrementAttempt: true });
+      await syncMissionToTasksJson(getMission(missionId));
+      await logEvent("task", `${node.title} running`, { missionId, nodeId: node.nodeId, workspace: current.workspace });
+
+      try {
+        const activeStrategyId = node.checkpoint?.activeStrategyId || "baseline";
+        const result = await fn(priorOutputs, current, {
+          ...node.checkpoint,
+          activeStrategyId,
+          abortSignal: controller.signal
+        });
+        if (isMissionCancelled()) {
+          saveNodeCheckpoint(missionId, node.nodeId, "interrupted", { error: "Mission cancelled before completing node.", cancelledAt: nowIso() });
+          const cm = getMission(missionId);
+          await syncMissionToTasksJson(cm);
+          return { status: "cancelled", mission: cm, executed, skipped };
+        }
+        const patch = result && typeof result === "object" && !Array.isArray(result)
+          ? { ...result, completedAt: nowIso() }
+          : { output: String(result ?? ""), completedAt: nowIso() };
+        saveNodeCheckpoint(missionId, node.nodeId, "completed", patch);
+        await recordRecoveryOutcome({ strategyId: activeStrategyId, category: node.role, success: true, missionId, nodeId: node.nodeId }).catch(() => {});
+        if (result && typeof result === "object" && Array.isArray(result.proposals)) {
+          const cur = getMission(missionId);
+          updateMissionStatus(missionId, "running", {
+            evidence: { ...(cur.evidence || {}), proposals: result.proposals }
+          });
+        }
+        if (result && typeof result === "object" && typeof result.finalResult === "string") {
+          const cur = getMission(missionId);
+          updateMissionStatus(missionId, "running", {
+            evidence: { ...(cur.evidence || {}), finalResult: result.finalResult }
+          });
+        }
+        executed.push(node.nodeId);
+        await syncMissionToTasksJson(getMission(missionId));
+        await logEvent("task", `${node.title} completed`, { missionId, nodeId: node.nodeId, workspace: current.workspace });
+      } catch (err) {
+        if (isMissionCancelled()) {
+          saveNodeCheckpoint(missionId, node.nodeId, "interrupted", { error: "Mission cancelled during execution.", cancelledAt: nowIso() });
+          const cm = getMission(missionId);
+          await syncMissionToTasksJson(cm);
+          return { status: "cancelled", mission: cm, executed, skipped };
+        }
+        const msg = err?.message || String(err);
+        const failedAt = nowIso();
+        const activeStrategyId = node.checkpoint?.activeStrategyId || "baseline";
+        saveNodeCheckpoint(missionId, node.nodeId, "interrupted", { error: msg, interruptedAt: failedAt });
+        await recordRecoveryOutcome({ strategyId: activeStrategyId, category: node.role, success: false, missionId, nodeId: node.nodeId, error: msg }).catch(() => {});
+        let m = updateMissionStatus(missionId, "interrupted", { error: msg });
+        await syncMissionToTasksJson(m);
+        await recordFailureMemory({
+          action: `mission_node:${node.nodeId}`,
+          error: msg,
+          workspace: current.workspace,
+          source: "mission-supervisor"
+        }).catch(() => {});
+        await logEvent("error", `${node.title} interrupted: ${msg}`, { missionId, nodeId: node.nodeId });
+
+        const latestMission = getMission(missionId);
+        if (!latestMission || latestMission.status === "cancelled") {
+          return { status: "cancelled", mission: latestMission, executed, skipped };
+        }
+        const latestNode = latestMission?.dagNodes?.find(item => item.nodeId === node.nodeId);
+        const nodeAllowsRetry = Boolean(node.idempotent || idempotentOverride.has(node.nodeId));
+        if (!nodeAllowsRetry) {
+          const reason = `Node '${node.nodeId}' failed after a potentially non-idempotent action. Inspect the external state and reconcile with the owner before retrying. Original error: ${msg}`;
+          m = updateMissionStatus(missionId, "reconciliation_required", { error: reason });
+          await syncMissionToTasksJson(m);
+          appendAuditEntry({ trustTier: current.riskTier, action: "mission_recovery_blocked_for_reconciliation", actor: "mission-supervisor", detail: { missionId, nodeId: node.nodeId } });
+          return { status: "reconciliation_required", failedNode: node.nodeId, error: reason, mission: m, executed, skipped };
+        }
+
+        const attempts = Number(latestNode?.attempts || 0);
+        const recoveryHistory = Array.isArray(latestNode?.checkpoint?.recoveryHistory) ? latestNode.checkpoint.recoveryHistory : [];
+        const elapsedAfterFailure = (Date.now() - startTime) / 1000;
+        if (typeof options.recover === "function" && attempts <= budgets.maxRetries && elapsedAfterFailure < budgets.maxRuntimeSeconds) {
+          try {
+            const attemptedIds = recoveryHistory.map(item => item.strategyId).filter(Boolean);
+            const candidates = await getRecoveryStrategyCandidates({ category: node.role, attemptedStrategyIds: attemptedIds, limit: 12 });
+            const decision = await options.recover({
+              mission: latestMission,
+              node: latestNode,
+              error: msg,
+              priorOutputs,
+              recoveryHistory,
+              candidates,
+              abortSignal: controller.signal,
+              allowLearnedStrategy: candidates.length === 0
+            });
+            if (isMissionCancelled()) {
+              const cm = getMission(missionId);
+              await syncMissionToTasksJson(cm);
+              return { status: "cancelled", mission: cm, executed, skipped };
+            }
+            if (decision?.noStrategy === true) {
+              throw new Error(String(decision?.reason || "Recovery declined further strategies."));
+            }
+            let selected = candidates.find(item => item.id === String(decision?.strategyId || ""));
+            if (!selected && candidates.length > 0) selected = candidates[0];
+            if (!selected && candidates.length === 0 && decision?.learnedStrategy && typeof decision.learnedStrategy === "object") {
+              selected = await registerLearnedRecoveryStrategy({
+                name: decision.learnedStrategy.name,
+                instructions: decision.learnedStrategy.instructions,
+                category: node.role,
+                source: "adaptive-recovery-planner"
+              });
+            }
+            const instructions = String(decision?.instructions || selected?.instructions || "").trim().slice(0, 2500);
+            if (selected && instructions) {
+              const nextHistory = [...recoveryHistory, {
+                failedAttempt: attempts,
+                failedStrategyId: activeStrategyId,
+                strategyId: selected.id,
+                strategyName: selected.name || selected.id,
+                learnedStrategy: Boolean(selected.learned),
+                instructions,
+                error: msg.slice(0, 500),
+                selectedAt: nowIso()
+              }].slice(-16);
+              saveNodeCheckpoint(missionId, node.nodeId, "pending", {
+                recoveryHistory: nextHistory,
+                activeStrategyId: selected.id,
+                lastRecoveryDecisionAt: nowIso(),
+                error: ""
+              });
+              m = updateMissionStatus(missionId, "running", { error: "" });
+              appendAuditEntry({
+                trustTier: current.riskTier,
+                action: "mission_adaptive_recovery_scheduled",
+                actor: "adaptive-recovery",
+                detail: { missionId, nodeId: node.nodeId, failedStrategyId: activeStrategyId, nextStrategyId: selected.id, learnedStrategy: Boolean(selected.learned), attempt: attempts }
+              });
+              await syncMissionToTasksJson(m);
+              await logEvent("learning", "ULTRON selected a different recovery strategy", { missionId, nodeId: node.nodeId, strategyId: selected.id, learnedStrategy: Boolean(selected.learned), attempt: attempts });
+              continue;
+            }
+          } catch (recoveryError) {
+            await logEvent("error", "Adaptive recovery planner failed", { missionId, nodeId: node.nodeId, error: recoveryError?.message || String(recoveryError) });
+          }
+        }
+
+        return { status: "interrupted", failedNode: node.nodeId, error: msg, mission: getMission(missionId), executed, skipped };
+      }
+    }
+  } finally {
+    if (activeAbortControllers.get(String(missionId)) === controller) {
+      activeAbortControllers.delete(String(missionId));
+    }
+    try { releaseMissionLease(missionId, leaseToken); } catch {}
+  }
+}

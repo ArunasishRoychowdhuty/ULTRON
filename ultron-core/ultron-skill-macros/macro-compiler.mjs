@@ -1,0 +1,205 @@
+import fsSync from "node:fs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { DATA_ROOT, readJson, updateJson, logEvent } from "../ultron-memory/store.mjs";
+import { appendAuditEntry } from "../ultron-memory/memory-db.mjs";
+
+const MACRO_STORE_FILE = "skill-macros.json";
+const MAX_MACRO_STEPS = 12;
+
+export const SAFE_MACRO_TOOLS = Object.freeze(new Set([
+  "get_pc_status",
+  "local_llm_status",
+  "search_memory",
+  "windows_metrics",
+  "windows_power_status",
+  "windows_list",
+  "windows_focus",
+  "windows_uia_tree",
+  "windows_uia_read_text",
+  "windows_uia_action",
+  "list_app_adapters",
+  "run_app_workflow",
+  "windows_system_inspect",
+  "desktop_companion_status",
+  "privileged_broker_status",
+  "system_graph_status"
+]));
+
+const MUTATING_MACRO_TOOLS = new Set(["windows_uia_action", "windows_focus", "run_app_workflow"]);
+
+function normalizeText(value) {
+  return String(value || "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+function validateMacroSteps(steps) {
+  if (!Array.isArray(steps) || steps.length === 0 || steps.length > MAX_MACRO_STEPS) {
+    throw new Error(`Macro requires 1..${MAX_MACRO_STEPS} deterministic tool steps.`);
+  }
+  return steps.map((step, index) => {
+    const tool = String(step?.tool || "").trim();
+    if (!SAFE_MACRO_TOOLS.has(tool)) {
+      throw new Error(`Step ${index + 1} tool '${tool}' is not in the deterministic safe macro allowlist.`);
+    }
+    const args = step?.args && typeof step.args === "object" && !Array.isArray(step.args) ? step.args : {};
+    return { tool, args };
+  });
+}
+
+/**
+ * Compile a verified multi-step workflow into a zero-LLM deterministic Skill Macro.
+ */
+export async function compileSkillMacro({
+  id = "",
+  name,
+  description = "",
+  triggers = [],
+  steps = [],
+  source = "owner"
+}) {
+  const cleanName = String(name || "").trim().slice(0, 120);
+  if (cleanName.length < 3) throw new Error("Macro name must be at least 3 characters.");
+  const validatedSteps = validateMacroSteps(steps);
+  const normalizedTriggers = Array.from(new Set(
+    (Array.isArray(triggers) ? triggers : [triggers])
+      .map(t => String(t || "").trim())
+      .filter(t => t.length >= 3)
+  )).slice(0, 12);
+  if (!normalizedTriggers.length) {
+    normalizedTriggers.push(cleanName.toLowerCase());
+  }
+
+  const macroId = String(id || cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || randomUUID().slice(0, 8));
+  const now = new Date().toISOString();
+  let saved = null;
+
+  await updateJson(MACRO_STORE_FILE, { items: [] }, db => {
+    const existing = db.items.find(x => x.id === macroId);
+    const record = {
+      id: macroId,
+      name: cleanName,
+      description: String(description || "").trim().slice(0, 400),
+      triggers: normalizedTriggers,
+      steps: validatedSteps,
+      source: String(source || "owner"),
+      runCount: existing ? Number(existing.runCount || 0) : 0,
+      avgLatencyMs: existing ? Number(existing.avgLatencyMs || 0) : 0,
+      lastRunAt: existing?.lastRunAt || null,
+      createdAt: existing?.createdAt || now,
+      updatedAt: now
+    };
+    if (existing) {
+      Object.assign(existing, record);
+    } else {
+      db.items.unshift(record);
+    }
+    saved = record;
+    return db;
+  });
+
+  appendAuditEntry({
+    trustTier: "L2",
+    action: "skill_macro_compiled",
+    actor: String(source || "owner"),
+    detail: { macroId, steps: validatedSteps.length, triggers: normalizedTriggers }
+  });
+  return saved;
+}
+
+export async function listSkillMacros() {
+  const db = await readJson(MACRO_STORE_FILE, { items: [] });
+  return Array.isArray(db?.items) ? db.items : [];
+}
+
+export async function matchSkillMacro(queryText) {
+  const q = normalizeText(queryText);
+  if (!q) return null;
+  const macros = await listSkillMacros();
+  let best = null;
+  let bestLen = 0;
+  for (const m of macros) {
+    if (q === normalizeText(m.id) || q === normalizeText(m.name)) return m;
+    for (const trig of (m.triggers || [])) {
+      const norm = normalizeText(trig);
+      if (norm && q.includes(norm) && norm.length > bestLen) {
+        best = m;
+        bestLen = norm.length;
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Execute a compiled macro deterministically with zero LLM inference calls.
+ */
+export async function runCompiledMacro(macroIdOrQuery, { dryRun = false, executor } = {}) {
+  const macros = await listSkillMacros();
+  const macro = macros.find(m => m.id === macroIdOrQuery || normalizeText(m.name) === normalizeText(macroIdOrQuery))
+    || await matchSkillMacro(macroIdOrQuery);
+  if (!macro) {
+    throw new Error("Compiled skill macro not found: " + String(macroIdOrQuery || ""));
+  }
+
+  const hasMutating = macro.steps.some(s => MUTATING_MACRO_TOOLS.has(s.tool));
+  if (!dryRun && hasMutating && fsSync.existsSync(path.join(DATA_ROOT, "KILL_SWITCH"))) {
+    throw new Error("ULTRON emergency kill-switch is active; mutating skill macro blocked.");
+  }
+
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      macroId: macro.id,
+      name: macro.name,
+      llmCalls: 0,
+      steps: macro.steps
+    };
+  }
+
+  if (typeof executor !== "function") {
+    throw new Error("A deterministic tool executor function is required.");
+  }
+
+  const t0 = Date.now();
+  const stepResults = [];
+  for (const step of macro.steps) {
+    const stepStart = Date.now();
+    const output = await executor(step.tool, step.args);
+    stepResults.push({
+      tool: step.tool,
+      durationMs: Date.now() - stepStart,
+      output
+    });
+  }
+  const durationMs = Date.now() - t0;
+
+  await updateJson(MACRO_STORE_FILE, { items: [] }, db => {
+    const target = db.items.find(m => m.id === macro.id);
+    if (target) {
+      const prevCount = Number(target.runCount || 0);
+      const prevAvg = Number(target.avgLatencyMs || 0);
+      target.runCount = prevCount + 1;
+      target.avgLatencyMs = Math.round(((prevAvg * prevCount) + durationMs) / target.runCount);
+      target.lastRunAt = new Date().toISOString();
+    }
+    return db;
+  }).catch(() => {});
+
+  appendAuditEntry({
+    trustTier: hasMutating ? "L2" : "L0",
+    action: "skill_macro_executed",
+    actor: "macro-jit",
+    detail: { macroId: macro.id, steps: macro.steps.length, durationMs, llmCalls: 0 }
+  });
+  await logEvent("skill", `Zero-LLM macro executed: ${macro.name} (${durationMs}ms)`).catch(() => {});
+
+  return {
+    ok: true,
+    macroId: macro.id,
+    name: macro.name,
+    llmCalls: 0,
+    durationMs,
+    stepResults
+  };
+}

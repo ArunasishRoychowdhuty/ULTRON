@@ -1,0 +1,24 @@
+# ninja log v7
+8	2906	8178088669088399	CMakeFiles/ultron_win_agent.dir/src/main.cpp.obj	311a6777deefe1cc
+16	3127	8178088669175093	CMakeFiles/ultron_win_agent.dir/src/win_manager.cpp.obj	1babc77c85fc4fe3
+3131	7415	8178088700322967	CMakeFiles/ultron_win_agent.dir/src/uia_engine.cpp.obj	f0c073ca6c299d
+2914	7458	8178088698154415	CMakeFiles/ultron_win_agent.dir/src/input_engine.cpp.obj	aec419cc064a6399
+7459	9218	8178088743605534	CMakeFiles/ultron_win_agent.dir/src/os_perception.cpp.obj	9eea8966a0d2fa10
+7418	11004	8178088743191712	CMakeFiles/ultron_win_agent.dir/src/dxgi_capture.cpp.obj	5652c49093e5c03
+9218	11780	8178088761183743	CMakeFiles/ultron_privileged_broker.dir/src/privileged_broker.cpp.obj	6a04ef59ad78354c
+11004	13164	8178088779042147	CMakeFiles/ultron_gguf_streamer.dir/src/gguf_streamer.cpp.obj	af56d5409d347824
+11781	15132	8178088786821013	CMakeFiles/ultron_win_test.dir/tests/native_test.cpp.obj	d5458d447a81cc3a
+13164	15301	8178088800655300	CMakeFiles/ultron_win_test.dir/src/win_manager.cpp.obj	8e1b033fbae0d383
+15133	17980	8178088820344275	CMakeFiles/ultron_win_test.dir/src/input_engine.cpp.obj	48093987c92a9aa7
+15302	18327	8178088822012710	CMakeFiles/ultron_win_test.dir/src/uia_engine.cpp.obj	7a395681675a95db
+18327	20342	8178088852286624	CMakeFiles/ultron_win_test.dir/src/os_perception.cpp.obj	5ceaaad39bbc8ec3
+20342	20597	8178088872438074	ultron_win_agent.exe	7c9501edfe868a54
+20597	20825	8178088874973684	ultron_privileged_broker.exe	48f4a62e545461fd
+20825	21064	8178088877264395	ultron_gguf_streamer.exe	b447d529a7fff28e
+17980	21498	8178088848817421	CMakeFiles/ultron_win_test.dir/src/dxgi_capture.cpp.obj	bbb306a3c5760de5
+21499	21764	8178088884001547	ultron_win_test.exe	4d08f0de73222c6f
+34	2044	8178088868257455	CMakeFiles/ultron_win_test.dir/src/os_perception.cpp.obj	5ceaaad39bbc8ec3
+2045	2304	8178088888389784	ultron_win_agent.exe	7c9501edfe868a54
+2304	2512	8178088890916902	ultron_privileged_broker.exe	48f4a62e545461fd
+2512	2768	8178088893050032	ultron_gguf_streamer.exe	b447d529a7fff28e
+23	3430	8178088868160150	CMakeFiles/ultron_win_test.dir/src/dxgi_capture.cpp.obj	bbb306a3c5760de5

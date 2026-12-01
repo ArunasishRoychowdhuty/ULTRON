@@ -104,33 +104,33 @@ Future voice components: local wake-word detector, speech-to-text, spoken respon
 ## 4. System architecture and ownership boundaries
 
 ### Control plane
-- `apps/control-center/server/`: local HTTP service, health, chat, tasks, settings, approvals, audit and dashboard APIs.
-- `apps/control-center/web/`: operator dashboard and owner review surface.
+- `ultron-apps/ultron-control-center/server/`: local HTTP service, health, chat, tasks, settings, approvals, audit and dashboard APIs.
+- `ultron-apps/ultron-control-center/web/`: operator dashboard and owner review surface.
 - Bind to loopback by default. Do not expose the control plane to LAN/internet without authentication, CSRF protection, rate limits, and a security review.
 
 ### Core
-- `core/orchestrator/`: goal understanding, planning, specialist routing, mission lifecycle.
-- `core/memory/`: SQLite/FTS5 memory, JSON compatibility state, Hermes sync, audit trail.
-- `core/model-router/`: provider selection, readiness, protected credentials.
-- `core/tools/`: typed tool schemas and the only approved model-to-execution boundary.
-- `core/desktop/`: native agent client, desktop state, input lock, window context (planned/under implementation).
-- `core/apps/`: app adapter registry and capability profiles (planned).
-- `core/missions/`: DAG scheduler, checkpoints, resumability (planned/extend current task router).
-- `core/policy/`: risk classification, permission checks, approval routing (planned/extend existing L0-L5 audit model).
-- `core/recovery/`: failure taxonomy, fallback strategies, circuit breaker (planned/extend existing memory and Antigravity recovery engine).
+- `ultron-core/ultron-orchestrator/`: goal understanding, planning, specialist routing, mission lifecycle.
+- `ultron-core/ultron-memory/`: SQLite/FTS5 memory, JSON compatibility state, Hermes sync, audit trail.
+- `ultron-core/ultron-model-router/`: provider selection, readiness, protected credentials.
+- `ultron-core/ultron-tools/`: typed tool schemas and the only approved model-to-execution boundary.
+- `ultron-core/ultron-desktop/`: native agent client, desktop state, input lock, window context (planned/under implementation).
+- `ultron-core/ultron-app-adapters/`: app adapter registry and capability profiles (planned).
+- `ultron-core/ultron-missions/`: DAG scheduler, checkpoints, resumability (planned/extend current task router).
+- `ultron-core/policy/`: risk classification, permission checks, approval routing (planned/extend existing L0-L5 audit model).
+- `ultron-core/recovery/`: failure taxonomy, fallback strategies, circuit breaker (planned/extend existing memory and Antigravity recovery engine).
 
 ### Execution engines
-- `engines/windows-native/`: C++20 user-mode Win32/UIA/DXGI/input/process engine. No kernel driver.
-- `engines/antigravity-engine/`: specialist council, recovery, skill factory, policy and task supervision through the installed SDK.
-- `engines/code-engine/`: bounded coding/research engine bridge; source changes are staged, diffed, and owner-approved.
-- `engines/assistant-runtime/`: primary conversational runtime adapter/policy.
+- `ultron-engines/ultron-windows-native/`: C++20 user-mode Win32/UIA/DXGI/input/process engine. No kernel driver.
+- `ultron-engines/ultron-antigravity-engine/`: specialist council, recovery, skill factory, policy and task supervision through the installed SDK.
+- `ultron-engines/ultron-code-engine/`: bounded coding/research engine bridge; source changes are staged, diffed, and owner-approved.
+- `ultron-engines/ultron-assistant-runtime/`: primary conversational runtime adapter/policy.
 
 ### Persistent state
 - Source and documentation: repository.
 - Live ULTRON state: `%LOCALAPPDATA%\ULTRON`.
 - Credentials: Windows DPAPI-protected provider store and vendor-managed auth stores.
-- Projects: `workspaces/projects/`.
-- Disposable inspection/sandbox copies: `workspaces/scratch/`.
+- Projects: `ultron-workspaces/projects/`.
+- Disposable inspection/sandbox copies: `ultron-workspaces/scratch/`.
 - Backups: repository backups for source snapshots and data-root backups for runtime state.
 - Never commit live DBs, credentials, logs with sensitive content, or browser data.
 
@@ -159,22 +159,22 @@ Additional invariants:
 ## 6. Current repository map
 
 Preserve and extend these existing project paths; do not create a parallel replacement:
-- `apps/control-center/`
-- `core/memory/`
-- `core/model-router/`
-- `core/orchestrator/`
-- `core/tools/`
-- `engines/windows-native/`
-- `engines/antigravity-engine/`
-- `engines/code-engine/`
-- `engines/assistant-runtime/`
-- `integrations/`
-- `skills/`
-- `security/`
-- `scripts/`
-- `tests/`
-- `docs/`
-- `workspaces/projects/`
+- `ultron-apps/ultron-control-center/`
+- `ultron-core/ultron-memory/`
+- `ultron-core/ultron-model-router/`
+- `ultron-core/ultron-orchestrator/`
+- `ultron-core/ultron-tools/`
+- `ultron-engines/ultron-windows-native/`
+- `ultron-engines/ultron-antigravity-engine/`
+- `ultron-engines/ultron-code-engine/`
+- `ultron-engines/ultron-assistant-runtime/`
+- `ultron-integrations/`
+- `ultron-skills/`
+- `ultron-security/`
+- `ultron-scripts/`
+- `ultron-tests/`
+- `ultron-docs/`
+- `ultron-workspaces/projects/`
 
 Before modifying a module, read its implementation and tests. Reuse existing APIs and paths; do not add duplicate registries or competing memory stores.
 
@@ -249,7 +249,7 @@ ULTRON is not “complete” until the following are demonstrated on the actual 
 
 ## 10. Instructions to every future ULTRON engineering agent
 
-1. Read this file, `MEMORY.md`, `ARCHITECTURE.md`, `docs/SECURITY.md`, and the relevant source/tests before editing.
+1. Read this file, `MEMORY.md`, `ARCHITECTURE.md`, `ultron-docs/security.md`, and the relevant source/tests before editing.
 2. Start with a fresh baseline. Check repository status, backups, active server, process list, and current test results.
 3. Make small, reversible changes. Back up before broad refactors.
 4. Never change user credentials or global Windows security settings.

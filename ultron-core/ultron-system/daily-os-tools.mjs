@@ -1,0 +1,973 @@
+import { spawn } from "node:child_process";
+import fsSync from "node:fs";
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { APP_ROOT, DATA_ROOT, assertNoSymlinkPath, logEvent } from "../ultron-memory/store.mjs";
+import { appendAuditEntry } from "../ultron-memory/memory-db.mjs";
+import { findNotepadPlusPlusExe } from "../ultron-app-adapters/adapters.mjs";
+import {
+  assertKillSwitchInactive,
+  parseJsonOutput,
+  runTypedExe,
+  runTypedPsWithEnv
+} from "./windows-manager.mjs";
+
+const USER_FOLDER_SCOPES = new Set(["desktop", "downloads", "documents"]);
+const SENSITIVE_FILE_NAME_RE = /(?:^\.env(?:\.|$)|id_rsa|id_ed25519|\.(?:pem|pfx|p12|key|dpapi|secret)$)/i;
+const BLOCKED_LAUNCH_RE = /(?:^|[\s\\/_-])(?:cmd|command\s*prompt|powershell|pwsh|wscript|cscript|mshta|regedit|registry\s*editor|taskmgr|task\s*manager|mmc|control(?:\s*panel)?|diskpart|bcdedit|msiexec|runas|schtasks|wmic|rundll32|regsvr32|certutil|bitsadmin|bash|wsl|uninstall|uninst)\b|\bsc\.exe\b/i;
+const BLOCKED_LAUNCH_EXT_RE = /\.(?:bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|msc|cpl|msi|url|html?)$/i;
+const SAFE_AUMID_RE = /^[A-Za-z0-9_.!{}\-]+$/;
+const SAFE_WINGET_QUERY_RE = /^[A-Za-z0-9._+\- ]{1,100}$/;
+const SAFE_WINGET_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._+\-]{1,120}$/;
+
+const PROTECTED_PROCESS_NAMES = new Set([
+  "system",
+  "idle",
+  "registry",
+  "smss",
+  "csrss",
+  "wininit",
+  "services",
+  "lsass",
+  "lsm",
+  "svchost",
+  "winlogon",
+  "dwm",
+  "fontdrvhost",
+  "sihost",
+  "ctfmon",
+  "audiodg",
+  "conhost",
+  "explorer",
+  "shellexperiencehost",
+  "startmenuexperiencehost",
+  "searchindexer",
+  "securityhealthservice",
+  "securityhealthsystray",
+  "msmpeng",
+  "nissrv",
+  "ultron_privileged_broker",
+  "ultron_win_agent"
+]);
+
+const APP_PRESETS = Object.freeze({
+  notepad: { name: "Windows Notepad", target: "notepad.exe", kind: "exe" },
+  "notepad++": { name: "Notepad++", getTarget: () => findNotepadPlusPlusExe() || "notepad++.exe", kind: "exe" },
+  calculator: { name: "Calculator", target: "calc.exe", kind: "exe" },
+  calc: { name: "Calculator", target: "calc.exe", kind: "exe" },
+  explorer: { name: "File Explorer", target: "explorer.exe", kind: "exe" },
+  edge: { name: "Microsoft Edge", target: "msedge.exe", kind: "exe" },
+  chrome: { name: "Google Chrome", target: "chrome.exe", kind: "exe" },
+  vscode: { name: "Visual Studio Code", target: "code.exe", kind: "exe" },
+  paint: { name: "Paint", target: "mspaint.exe", kind: "exe" },
+  mspaint: { name: "Paint", target: "mspaint.exe", kind: "exe" },
+  snippingtool: { name: "Snipping Tool", target: "SnippingTool.exe", kind: "exe" }
+});
+
+let cachedUserRoots = null;
+let cachedApps = { at: 0, items: [] };
+
+function isPathInsideOrSame(parent, child) {
+  const rel = path.relative(parent, child);
+  return rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
+}
+
+function isStrictSubpath(parent, child) {
+  const rel = path.relative(parent, child);
+  return rel !== "" && rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel);
+}
+
+function assertCleanRelativePath(relPath, { allowEmpty = false, label = "path" } = {}) {
+  const raw = String(relPath ?? "").replace(/\0/g, "").trim();
+  if (!raw || raw === ".") {
+    if (allowEmpty) return "";
+    throw new Error(`A non-empty relative ${label} is required.`);
+  }
+  if (path.isAbsolute(raw) || /^[A-Za-z]:/.test(raw) || raw.startsWith("\\\\") || raw.startsWith("/")) {
+    throw new Error(`${label} must be relative to the selected user folder.`);
+  }
+  const parts = raw.split(/[\\/]+/).filter(Boolean);
+  if (!parts.length && !allowEmpty) {
+    throw new Error(`A non-empty relative ${label} is required.`);
+  }
+  if (parts.some(p => p === "." || p === "..")) {
+    throw new Error(`${label} cannot contain '.' or '..' segments.`);
+  }
+  return parts.join(path.sep);
+}
+
+function assertNotSensitiveFileName(relPath) {
+  const base = path.basename(String(relPath || ""));
+  if (base && SENSITIVE_FILE_NAME_RE.test(base)) {
+    throw new Error("Access to key, certificate, DPAPI, or .env secret files is blocked.");
+  }
+}
+
+/**
+ * Resolves Windows Desktop, Downloads, and Documents paths (honoring Known Folder redirection).
+ */
+export async function getUserFolderRoots(rootsOverride = null) {
+  if (rootsOverride && typeof rootsOverride === "object") {
+    return {
+      desktop: path.resolve(String(rootsOverride.desktop || "")),
+      downloads: path.resolve(String(rootsOverride.downloads || "")),
+      documents: path.resolve(String(rootsOverride.documents || ""))
+    };
+  }
+  if (cachedUserRoots) return cachedUserRoots;
+  const fallback = {
+    desktop: path.join(os.homedir(), "Desktop"),
+    downloads: path.join(os.homedir(), "Downloads"),
+    documents: path.join(os.homedir(), "Documents")
+  };
+  if (process.platform !== "win32") {
+    cachedUserRoots = fallback;
+    return cachedUserRoots;
+  }
+  const ps = await runTypedPsWithEnv(
+    "$dlKey = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders'; " +
+    "$dlRaw = (Get-ItemProperty $dlKey -ErrorAction SilentlyContinue).'{374DE290-123F-4565-9164-39C4925E467B}'; " +
+    "$dl = if ($dlRaw) { [Environment]::ExpandEnvironmentVariables([string]$dlRaw) } else { Join-Path $env:USERPROFILE 'Downloads' }; " +
+    "@{desktop=[Environment]::GetFolderPath('Desktop'); downloads=$dl; documents=[Environment]::GetFolderPath('MyDocuments')} | ConvertTo-Json -Compress",
+    {},
+    6000
+  ).catch(() => ({ stdout: "" }));
+  const parsed = parseJsonOutput(ps.stdout, {});
+  cachedUserRoots = {
+    desktop: path.resolve(parsed.desktop || fallback.desktop),
+    downloads: path.resolve(parsed.downloads || fallback.downloads),
+    documents: path.resolve(parsed.documents || fallback.documents)
+  };
+  return cachedUserRoots;
+}
+
+async function resolveScopedTarget(scope, relPath, roots, { allowRoot = false } = {}) {
+  const cleanScope = String(scope || "").trim().toLowerCase();
+  if (!USER_FOLDER_SCOPES.has(cleanScope)) {
+    throw new Error("Scope must be one of: desktop, downloads, documents.");
+  }
+  const baseRoot = roots[cleanScope];
+  if (!baseRoot) throw new Error(`Resolved folder root missing for scope '${cleanScope}'.`);
+  const cleanRel = assertCleanRelativePath(relPath, { allowEmpty: allowRoot });
+  const target = cleanRel ? path.resolve(baseRoot, cleanRel) : path.resolve(baseRoot);
+  if (!(allowRoot ? isPathInsideOrSame(baseRoot, target) : isStrictSubpath(baseRoot, target))) {
+    throw new Error("Target path escapes the allowed user folder.");
+  }
+  await assertNoSymlinkPath(baseRoot, target);
+  return { scope: cleanScope, baseRoot, rel: cleanRel, target };
+}
+
+function sendToRecycleBinPs(targetPath, isDir) {
+  return runTypedPsWithEnv(
+    "Add-Type -AssemblyName Microsoft.VisualBasic; " +
+    "$p = $env:ULTRON_TRASH_PATH; " +
+    "if ($env:ULTRON_TRASH_ISDIR -eq '1') { " +
+    "  [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin') " +
+    "} else { " +
+    "  [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin') " +
+    "}; " +
+    "'{\"ok\":true}'",
+    { ULTRON_TRASH_PATH: targetPath, ULTRON_TRASH_ISDIR: isDir ? "1" : "0" },
+    10000
+  );
+}
+
+async function moveAcrossScopes(srcPath, destPath, srcIsDir) {
+  try {
+    await fsp.rename(srcPath, destPath);
+  } catch (err) {
+    if (err.code !== "EXDEV") throw err;
+    await fsp.cp(srcPath, destPath, { recursive: srcIsDir, errorOnExist: true });
+    await fsp.rm(srcPath, { recursive: srcIsDir, force: true });
+  }
+}
+
+/**
+ * Safely manages files inside Desktop, Downloads, and Documents user folders.
+ */
+export async function manageUserFiles(
+  {
+    action,
+    scope = "downloads",
+    path: relPath = "",
+    destScope = "",
+    destPath = "",
+    filter = "",
+    overwrite = false,
+    limit = 100,
+    dryRun = false
+  } = {},
+  { rootsOverride = null } = {}
+) {
+  const act = String(action || "").trim().toLowerCase();
+  const validActions = new Set(["roots", "list", "info", "read_text", "mkdir", "copy", "move", "rename", "trash"]);
+  if (!validActions.has(act)) {
+    throw new Error(`Unsupported file action '${act}'. Valid: ${Array.from(validActions).join(", ")}`);
+  }
+
+  const roots = await getUserFolderRoots(rootsOverride);
+  if (act === "roots") {
+    return {
+      ok: true,
+      action: act,
+      roots: {
+        desktop: { path: roots.desktop, exists: fsSync.existsSync(roots.desktop) },
+        downloads: { path: roots.downloads, exists: fsSync.existsSync(roots.downloads) },
+        documents: { path: roots.documents, exists: fsSync.existsSync(roots.documents) }
+      }
+    };
+  }
+
+  if (act === "list") {
+    const resolved = await resolveScopedTarget(scope, relPath, roots, { allowRoot: true });
+    const stat = await fsp.lstat(resolved.target);
+    if (!stat.isDirectory()) throw new Error("List target is not a directory.");
+    const entries = await fsp.readdir(resolved.target, { withFileTypes: true });
+    const needle = String(filter || "").trim().toLowerCase();
+    const maxItems = Math.max(1, Math.min(200, Math.round(Number(limit) || 100)));
+    const items = [];
+    for (const ent of entries) {
+      if (ent.isSymbolicLink() || SENSITIVE_FILE_NAME_RE.test(ent.name)) continue;
+      if (needle && !ent.name.toLowerCase().includes(needle)) continue;
+      const full = path.join(resolved.target, ent.name);
+      const st = await fsp.lstat(full).catch(() => null);
+      if (!st || st.isSymbolicLink()) continue;
+      items.push({
+        name: ent.name,
+        relativePath: resolved.rel ? path.join(resolved.rel, ent.name) : ent.name,
+        type: ent.isDirectory() ? "directory" : "file",
+        size: ent.isDirectory() ? 0 : st.size,
+        modifiedAt: st.mtime.toISOString()
+      });
+      if (items.length >= maxItems) break;
+    }
+    return { ok: true, action: act, scope: resolved.scope, path: resolved.target, count: items.length, items };
+  }
+
+  if (act === "info") {
+    const resolved = await resolveScopedTarget(scope, relPath, roots, { allowRoot: true });
+    assertNotSensitiveFileName(resolved.rel);
+    const st = await fsp.lstat(resolved.target);
+    return {
+      ok: true,
+      action: act,
+      scope: resolved.scope,
+      path: resolved.target,
+      relativePath: resolved.rel,
+      type: st.isDirectory() ? "directory" : st.isFile() ? "file" : "other",
+      size: st.isDirectory() ? 0 : st.size,
+      createdAt: st.birthtime.toISOString(),
+      modifiedAt: st.mtime.toISOString()
+    };
+  }
+
+  if (act === "read_text") {
+    const resolved = await resolveScopedTarget(scope, relPath, roots, { allowRoot: false });
+    assertNotSensitiveFileName(resolved.rel);
+    const st = await fsp.lstat(resolved.target);
+    if (!st.isFile() || st.size > 200000) {
+      throw new Error("Only regular text files smaller than 200 KB can be read.");
+    }
+    const content = await fsp.readFile(resolved.target, "utf8");
+    return {
+      ok: true,
+      action: act,
+      scope: resolved.scope,
+      path: resolved.target,
+      size: st.size,
+      truncated: content.length > 50000,
+      content: content.slice(0, 50000)
+    };
+  }
+
+  // Mutating operations below require inactive kill-switch
+  assertKillSwitchInactive();
+
+  if (act === "mkdir") {
+    const resolved = await resolveScopedTarget(scope, relPath, roots, { allowRoot: false });
+    if (dryRun) {
+      return { ok: true, dryRun: true, action: act, scope: resolved.scope, path: resolved.target };
+    }
+    await fsp.mkdir(resolved.target, { recursive: true });
+    appendAuditEntry({ trustTier: "L1", action: "user_files_mkdir", actor: "daily-os-tools", detail: { scope: resolved.scope, path: resolved.target } });
+    return { ok: true, action: act, scope: resolved.scope, path: resolved.target };
+  }
+
+  if (act === "copy" || act === "move" || act === "rename") {
+    const src = await resolveScopedTarget(scope, relPath, roots, { allowRoot: false });
+    assertNotSensitiveFileName(src.rel);
+    const srcStat = await fsp.lstat(src.target);
+    if (srcStat.isSymbolicLink()) throw new Error("Symbolic links cannot be copied or moved.");
+
+    let effectiveDestScope = destScope ? String(destScope).trim().toLowerCase() : src.scope;
+    if (act === "rename" && effectiveDestScope !== src.scope) {
+      throw new Error("Rename must stay within the same scope; use move across folders.");
+    }
+    let cleanDestRel = assertCleanRelativePath(destPath, { allowEmpty: false, label: "destPath" });
+    if (act === "rename" && !cleanDestRel.includes(path.sep)) {
+      const parentRel = path.dirname(src.rel);
+      cleanDestRel = parentRel && parentRel !== "." ? path.join(parentRel, cleanDestRel) : cleanDestRel;
+    }
+    assertNotSensitiveFileName(cleanDestRel);
+    const dst = await resolveScopedTarget(effectiveDestScope, cleanDestRel, roots, { allowRoot: false });
+
+    if (src.target === dst.target) {
+      throw new Error("Source and destination paths must be different.");
+    }
+    if (srcStat.isDirectory() && isPathInsideOrSame(src.target, dst.target)) {
+      throw new Error("Cannot copy or move a directory inside itself.");
+    }
+
+    const existingDest = await fsp.lstat(dst.target).catch(err => (err.code === "ENOENT" ? null : Promise.reject(err)));
+    if (existingDest) {
+      if (overwrite !== true) {
+        throw new Error(`Destination already exists (${dst.rel}); pass overwrite: true to replace a file.`);
+      }
+      if (existingDest.isDirectory() || srcStat.isDirectory()) {
+        throw new Error("Overwrite is only allowed for single regular files, not directories.");
+      }
+    }
+
+    if (dryRun) {
+      return { ok: true, dryRun: true, action: act, from: src.target, to: dst.target };
+    }
+
+    await fsp.mkdir(path.dirname(dst.target), { recursive: true });
+    if (existingDest && overwrite === true) {
+      await fsp.rm(dst.target, { force: true });
+    }
+    if (act === "copy") {
+      await fsp.cp(src.target, dst.target, { recursive: srcStat.isDirectory(), errorOnExist: !overwrite });
+    } else {
+      await moveAcrossScopes(src.target, dst.target, srcStat.isDirectory());
+    }
+    appendAuditEntry({
+      trustTier: "L2",
+      action: `user_files_${act}`,
+      actor: "daily-os-tools",
+      detail: { fromScope: src.scope, toScope: dst.scope, from: src.target, to: dst.target }
+    });
+    await logEvent("system", `User file ${act}: ${src.rel} -> ${dst.rel}`).catch(() => {});
+    return { ok: true, action: act, from: src.target, to: dst.target };
+  }
+
+  // trash (Recycle Bin)
+  const resolved = await resolveScopedTarget(scope, relPath, roots, { allowRoot: false });
+  assertNotSensitiveFileName(resolved.rel);
+  const st = await fsp.lstat(resolved.target);
+  if (st.isSymbolicLink()) throw new Error("Symbolic links cannot be trashed.");
+  if (dryRun) {
+    return { ok: true, dryRun: true, action: act, scope: resolved.scope, path: resolved.target, recycleBin: true };
+  }
+  await sendToRecycleBinPs(resolved.target, st.isDirectory());
+  appendAuditEntry({
+    trustTier: "L2",
+    action: "user_files_trash",
+    actor: "daily-os-tools",
+    detail: { scope: resolved.scope, path: resolved.target, recycleBin: true }
+  });
+  await logEvent("system", `Moved to Recycle Bin: ${resolved.rel}`).catch(() => {});
+  return { ok: true, action: act, scope: resolved.scope, path: resolved.target, recycleBin: true };
+}
+
+function isBlockedLaunchCandidate(nameOrTarget) {
+  const val = String(nameOrTarget || "").trim();
+  if (!val) return true;
+  if (/^https?:\/\//i.test(val)) return true;
+  if (BLOCKED_LAUNCH_EXT_RE.test(val)) return true;
+  if (BLOCKED_LAUNCH_RE.test(val) || BLOCKED_LAUNCH_RE.test(path.basename(val))) return true;
+  return false;
+}
+
+/**
+ * Discovers installed Windows applications from Shell AppsFolder & Registry App Paths (safe entries only).
+ */
+export async function discoverInstalledApps({ query = "", limit = 50, refresh = false } = {}) {
+  const maxItems = Math.max(1, Math.min(500, Math.round(Number(limit) || 50)));
+  const cleanQuery = String(query || "").trim().toLowerCase();
+
+  let items = cachedApps.items;
+  if (refresh || !items.length || (Date.now() - cachedApps.at) > 60000) {
+    if (process.platform === "win32") {
+      const ps = await runTypedPsWithEnv(
+        "$list = New-Object System.Collections.Generic.List[object]; " +
+        "$seen = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::OrdinalIgnoreCase); " +
+        "try { " +
+        "  $shell = New-Object -ComObject Shell.Application; " +
+        "  foreach ($it in $shell.NameSpace('shell:AppsFolder').Items()) { " +
+        "    $n = [string]$it.Name; $p = [string]$it.Path; " +
+        "    if (-not $n -or -not $p) { continue }; " +
+        "    if ($p -match '^https?://' -or $p -match '\\.(html?|url|chm)$') { continue }; " +
+        "    if ($seen.Add($n + '|' + $p)) { " +
+        "      $kind = if ($p -match '^[A-Za-z]:\\\\' -and $p -match '\\.exe$') { 'exe' } else { 'aumid' }; " +
+        "      $list.Add([pscustomobject]@{name=$n; target=$p; kind=$kind; source='shell:AppsFolder'}) " +
+        "    } " +
+        "  } " +
+        "} catch {}; " +
+        "foreach ($regRoot in @('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\*', 'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\*')) { " +
+        "  try { " +
+        "    Get-ItemProperty $regRoot -ErrorAction SilentlyContinue | ForEach-Object { " +
+        "      $exePath = [string]$_.'(default)' -replace '^\"|\"$',''; " +
+        "      if ($exePath -and $exePath -match '\\.exe$' -and (Test-Path -LiteralPath $exePath)) { " +
+        "        $stem = [IO.Path]::GetFileNameWithoutExtension($_.PSChildName); " +
+        "        if ($stem -and $seen.Add($stem + '|' + $exePath)) { " +
+        "          $list.Add([pscustomobject]@{name=$stem; target=$exePath; kind='exe'; source='AppPaths'}) " +
+        "        } " +
+        "      } " +
+        "    } " +
+        "  } catch {} " +
+        "}; " +
+        "@($list | Sort-Object name) | ConvertTo-Json -Compress",
+        {},
+        15000
+      ).catch(() => ({ stdout: "[]" }));
+      const raw = parseJsonOutput(ps.stdout, []);
+      const arr = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+      items = arr.filter(x => x && x.name && x.target && !isBlockedLaunchCandidate(x.name) && !isBlockedLaunchCandidate(x.target));
+      cachedApps = { at: Date.now(), items };
+    }
+  }
+
+  const filtered = cleanQuery
+    ? items.filter(x => x.name.toLowerCase().includes(cleanQuery) || path.basename(x.target).toLowerCase().includes(cleanQuery))
+    : items;
+
+  return {
+    ok: true,
+    totalDiscovered: items.length,
+    count: Math.min(filtered.length, maxItems),
+    apps: filtered.slice(0, maxItems)
+  };
+}
+
+function spawnAppDetached(exe, args = []) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(exe, args, { detached: true, stdio: "ignore", windowsHide: true });
+    let settled = false;
+    child.once("error", err => { if (!settled) { settled = true; reject(err); } });
+    child.once("spawn", () => {
+      if (!settled) {
+        settled = true;
+        const pid = child.pid;
+        child.unref();
+        resolve({ pid });
+      }
+    });
+  });
+}
+
+/**
+ * Launches a preset application or any safe installed Windows application by name/AUMID.
+ */
+export async function launchInstalledApp({ app, dryRun = false } = {}) {
+  assertKillSwitchInactive("application launch");
+  const raw = String(app || "").trim();
+  if (!raw) throw new Error("Application name is required.");
+  if (isBlockedLaunchCandidate(raw)) {
+    throw new Error("Launching shells, script interpreters, installers, or admin consoles is blocked.");
+  }
+
+  const lower = raw.toLowerCase();
+  const preset = APP_PRESETS[lower];
+  let chosen = null;
+  if (preset) {
+    chosen = {
+      name: preset.name,
+      target: typeof preset.getTarget === "function" ? preset.getTarget() : preset.target,
+      kind: preset.kind,
+      source: "preset"
+    };
+  } else {
+    if (lower.length < 2) throw new Error("Application search name must be at least 2 characters.");
+    const { apps } = await discoverInstalledApps({ limit: 500 });
+    const stripExe = s => String(s || "").toLowerCase().replace(/\.exe$/, "");
+    const scoreOf = item => {
+      const n = item.name.toLowerCase();
+      const base = stripExe(path.basename(item.target));
+      if (n === lower || base === lower) return 4;
+      if (n.startsWith(lower) || base.startsWith(lower)) return 3;
+      if (n.includes(lower)) return 2;
+      if (item.target.toLowerCase() === lower) return 1;
+      return 0;
+    };
+    let bestScore = 0;
+    for (const item of apps) {
+      const s = scoreOf(item);
+      if (s > bestScore) {
+        bestScore = s;
+        chosen = item;
+      }
+    }
+  }
+
+  if (!chosen) {
+    throw new Error(`No safe installed application matching '${raw}' was found. Call windows_installed_apps to inspect available apps.`);
+  }
+  if (isBlockedLaunchCandidate(chosen.name) || isBlockedLaunchCandidate(chosen.target)) {
+    throw new Error("Resolved application is blocked by ULTRON safety policy.");
+  }
+
+  let spawnCmd;
+  let spawnArgs;
+  if (chosen.kind === "aumid") {
+    if (!SAFE_AUMID_RE.test(chosen.target)) {
+      throw new Error("Invalid Application User Model ID.");
+    }
+    spawnCmd = "explorer.exe";
+    spawnArgs = [`shell:AppsFolder\\${chosen.target}`];
+  } else {
+    if (/\.exe$/i.test(chosen.target) && path.isAbsolute(chosen.target) && !fsSync.existsSync(chosen.target)) {
+      throw new Error(`Resolved executable does not exist on disk: ${chosen.target}`);
+    }
+    spawnCmd = chosen.target;
+    spawnArgs = [];
+  }
+
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      launched: chosen.name,
+      executable: spawnCmd,
+      args: spawnArgs,
+      kind: chosen.kind,
+      source: chosen.source
+    };
+  }
+
+  const { pid } = await spawnAppDetached(spawnCmd, spawnArgs);
+  appendAuditEntry({ trustTier: "L2", action: "launch_app", actor: "daily-os-tools", detail: { app: chosen.name, source: chosen.source, target: chosen.target } });
+  await logEvent("computer", "ULTRON launched an application", { app: chosen.name, source: chosen.source, pid });
+  return { launched: chosen.name, executable: chosen.target, kind: chosen.kind, source: chosen.source, pid };
+}
+
+/**
+ * Lists or safely closes/stops user-session Windows processes (excluding critical OS/security/ULTRON processes).
+ */
+export async function manageWindowsProcesses({
+  action = "list",
+  query = "",
+  sortBy = "memory",
+  limit = 25,
+  pid = 0,
+  name = "",
+  purpose = "",
+  force = false,
+  dryRun = false
+} = {}) {
+  const act = String(action || "list").trim().toLowerCase();
+  if (!["list", "stop"].includes(act)) {
+    throw new Error("Process action must be 'list' or 'stop'.");
+  }
+
+  if (act === "list") {
+    const cleanQuery = String(query || "").trim().toLowerCase();
+    const maxItems = Math.max(1, Math.min(1000, Math.round(Number(limit) || 25)));
+    const ps = await runTypedPsWithEnv(
+      "$me = (Get-Process -Id $PID).SessionId; " +
+      "$q = ($env:ULTRON_PROC_QUERY).ToLowerInvariant(); " +
+      "$rows = @(Get-Process -ErrorAction SilentlyContinue | ForEach-Object { " +
+      "  $pName = [string]$_.ProcessName; $title = [string]$_.MainWindowTitle; " +
+      "  if ($q -and ($pName.ToLowerInvariant() -notlike \"*$q*\") -and ($title.ToLowerInvariant() -notlike \"*$q*\")) { return }; " +
+      "  $exe = ''; try { $exe = [string]$_.Path } catch {}; " +
+      "  $cpu = 0.0; try { if ($null -ne $_.CPU) { $cpu = [math]::Round([double]$_.CPU, 2) } } catch {}; " +
+      "  [pscustomobject]@{pid=[int]$_.Id; name=$pName; ramMB=[math]::Round($_.WorkingSet64/1MB,1); cpuSeconds=$cpu; sessionId=[int]$_.SessionId; sameSession=($_.SessionId -eq $me); mainWindowTitle=$title; path=$exe} " +
+      "}); " +
+      "@($rows) | ConvertTo-Json -Compress",
+      { ULTRON_PROC_QUERY: cleanQuery },
+      12000
+    );
+    const raw = parseJsonOutput(ps.stdout, []);
+    const arr = (Array.isArray(raw) ? raw : (raw ? [raw] : [])).map(p => ({
+      ...p,
+      protected: p.pid <= 4 || p.pid === process.pid || p.pid === process.ppid || PROTECTED_PROCESS_NAMES.has(String(p.name || "").toLowerCase())
+    }));
+    const sortKey = String(sortBy || "memory").toLowerCase();
+    arr.sort((a, b) => {
+      if (sortKey === "cpu") return (b.cpuSeconds || 0) - (a.cpuSeconds || 0);
+      if (sortKey === "name") return String(a.name).localeCompare(String(b.name));
+      if (sortKey === "pid") return (a.pid || 0) - (b.pid || 0);
+      return (b.ramMB || 0) - (a.ramMB || 0);
+    });
+    return { ok: true, action: act, count: Math.min(arr.length, maxItems), processes: arr.slice(0, maxItems) };
+  }
+
+  // stop
+  assertKillSwitchInactive("process management");
+  const cleanPurpose = String(purpose || "").trim();
+  if (cleanPurpose.length < 4) {
+    throw new Error("A clear purpose is required to stop a process.");
+  }
+  const targetPid = Number(pid) || 0;
+  const targetName = String(name || "").trim().replace(/\.exe$/i, "");
+  if (targetPid <= 0 && !targetName) {
+    throw new Error("Either a valid pid (> 4) or process name is required.");
+  }
+  if (targetPid > 0 && (targetPid <= 4 || targetPid === process.pid || targetPid === process.ppid)) {
+    throw new Error("Target PID is protected and cannot be terminated.");
+  }
+  if (targetName && PROTECTED_PROCESS_NAMES.has(targetName.toLowerCase())) {
+    throw new Error(`Process '${targetName}' is protected and cannot be terminated.`);
+  }
+
+  const listRes = await manageWindowsProcesses({ action: "list", query: targetPid > 0 ? "" : targetName, limit: 1000 });
+  const matches = listRes.processes.filter(p => (
+    targetPid > 0 ? p.pid === targetPid : p.name.toLowerCase() === targetName.toLowerCase()
+  ));
+  if (!matches.length) {
+    throw new Error(`No running process matched ${targetPid > 0 ? `PID ${targetPid}` : `'${targetName}'`}.`);
+  }
+  if (targetPid <= 0 && matches.length > 1) {
+    throw new Error(`Multiple instances (${matches.length}) matched '${targetName}'. Specify an exact pid.`);
+  }
+
+  const target = matches[0];
+  if (target.protected || !target.sameSession) {
+    throw new Error(`Process ${target.name} (PID ${target.pid}) is protected or outside the current user session.`);
+  }
+
+  if (dryRun) {
+    return { ok: true, dryRun: true, action: "stop", target };
+  }
+
+  const psStop = await runTypedPsWithEnv(
+    "$tid = [int]$env:ULTRON_STOP_PID; $forceFlag = ($env:ULTRON_STOP_FORCE -eq '1'); " +
+    "$p = Get-Process -Id $tid -ErrorAction Stop; " +
+    "$method = 'graceful_close'; " +
+    "if (-not $forceFlag -and $p.MainWindowHandle -ne 0) { " +
+    "  $null = $p.CloseMainWindow(); " +
+    "  $exited = $p.WaitForExit(1500); " +
+    "  if (-not $exited) { @{ok=$false; method='graceful_close'; exited=$false; error='Window did not close within 1500ms; retry with force:true if needed.'} | ConvertTo-Json -Compress; exit 0 } " +
+    "} elseif ($forceFlag) { " +
+    "  $method = 'stop_process_force'; " +
+    "  Stop-Process -Id $tid -Force -ErrorAction Stop; " +
+    "} else { " +
+    "  @{ok=$false; method='graceful_close'; exited=$false; error='Process has no main window; pass force:true to stop it.'} | ConvertTo-Json -Compress; exit 0 " +
+    "}; " +
+    "@{ok=$true; method=$method; exited=$true; pid=$tid; name=$p.ProcessName} | ConvertTo-Json -Compress",
+    { ULTRON_STOP_PID: String(target.pid), ULTRON_STOP_FORCE: force === true ? "1" : "0" },
+    10000
+  );
+  const stopResult = parseJsonOutput(psStop.stdout, { ok: false, error: psStop.stderr || "Failed to stop process." });
+  appendAuditEntry({
+    trustTier: force ? "L3" : "L2",
+    action: "windows_process_stop",
+    actor: "daily-os-tools",
+    detail: { pid: target.pid, name: target.name, force: Boolean(force), purpose: cleanPurpose, ok: Boolean(stopResult.ok) }
+  });
+  if (stopResult.ok) {
+    await logEvent("system", `Stopped process ${target.name} (PID ${target.pid})`, { method: stopResult.method }).catch(() => {});
+  }
+  return { ...stopResult, pid: target.pid, name: target.name };
+}
+
+/**
+ * Parses fixed-width table output returned by `winget list`, `winget search`, or `winget upgrade`.
+ */
+export function parseWingetTable(stdout) {
+  const lines = String(stdout || "")
+    .split(/\r?\n/)
+    .map(line => (line.includes("\r") ? line.split("\r").pop() : line).replace(/\s+$/, ""));
+  const dashIdx = lines.findIndex(line => /^-{5,}\s*$/.test(line.trim()));
+  if (dashIdx <= 0) return [];
+
+  const headerLine = lines[dashIdx - 1];
+  const cols = [];
+  for (const m of headerLine.matchAll(/\S+/g)) {
+    cols.push({ key: m[0].toLowerCase(), start: m.index });
+  }
+  if (cols.length < 2) return [];
+
+  const items = [];
+  for (let i = dashIdx + 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.trim()) continue;
+    if (/^\d+\s+upgrades?\s+available\.?/i.test(line.trim()) || /^<additional/i.test(line.trim())) continue;
+    if (line.length <= cols[1].start) continue;
+
+    const row = {};
+    for (let c = 0; c < cols.length; c++) {
+      const start = cols[c].start;
+      const end = c + 1 < cols.length ? cols[c + 1].start : line.length;
+      row[cols[c].key] = line.slice(start, end).trim();
+    }
+    if (row.id) items.push(row);
+  }
+  return items;
+}
+
+/**
+ * Manages Windows applications via built-in winget CLI (read-only queries + exact-ID user-scope install/upgrade; uninstall stays L5-blocked).
+ */
+export async function manageWingetApps({
+  action = "status",
+  query = "",
+  id = "",
+  scope = "user",
+  limit = 20,
+  dryRun = false
+} = {}) {
+  const act = String(action || "status").trim().toLowerCase();
+  if (act === "uninstall") {
+    throw new Error("winget uninstall is an L5 operation and is blocked from autonomous execution.");
+  }
+  const validActions = new Set(["status", "list", "search", "upgrades", "show", "install", "upgrade"]);
+  if (!validActions.has(act)) {
+    throw new Error(`Unsupported winget action '${act}'. Valid: ${Array.from(validActions).join(", ")}`);
+  }
+
+  if (act === "status") {
+    const res = await runTypedExe("winget.exe", ["--version"], 8000).catch(err => ({ code: 1, stdout: "", stderr: err.message }));
+    return {
+      ok: res.code === 0 && Boolean(res.stdout),
+      action: act,
+      installed: res.code === 0 && Boolean(res.stdout),
+      version: res.stdout || "",
+      error: res.code === 0 ? "" : res.stderr
+    };
+  }
+
+  const maxItems = Math.max(1, Math.min(50, Math.round(Number(limit) || 20)));
+  if (act === "list" || act === "search" || act === "upgrades") {
+    const cleanQuery = String(query || "").trim();
+    if (act === "search" && (!cleanQuery || !SAFE_WINGET_QUERY_RE.test(cleanQuery))) {
+      throw new Error("A safe alphanumeric search query is required for winget search.");
+    }
+    if (cleanQuery && !SAFE_WINGET_QUERY_RE.test(cleanQuery)) {
+      throw new Error("winget query contains disallowed characters.");
+    }
+    const args = act === "list"
+      ? ["list", ...(cleanQuery ? [cleanQuery] : []), "--count", String(maxItems), "--accept-source-agreements", "--disable-interactivity"]
+      : act === "search"
+        ? ["search", cleanQuery, "--count", String(maxItems), "--accept-source-agreements", "--disable-interactivity"]
+        : ["upgrade", "--accept-source-agreements", "--disable-interactivity"];
+    if (dryRun) {
+      return { ok: true, dryRun: true, action: act, args };
+    }
+    const res = await runTypedExe("winget.exe", args, 35000);
+    const parsed = parseWingetTable(res.stdout).slice(0, maxItems);
+    return {
+      ok: res.code === 0 || parsed.length > 0,
+      action: act,
+      count: parsed.length,
+      items: parsed,
+      rawSummary: parsed.length ? undefined : (res.stdout || res.stderr).slice(0, 800)
+    };
+  }
+
+  const cleanId = String(id || "").trim();
+  if (!SAFE_WINGET_ID_RE.test(cleanId)) {
+    throw new Error("An exact alphanumeric winget package id (e.g. 'VideoLAN.VLC') is required.");
+  }
+
+  if (act === "show") {
+    if (dryRun) return { ok: true, dryRun: true, action: act, id: cleanId };
+    const res = await runTypedExe("winget.exe", ["show", "--exact", "--id", cleanId, "--accept-source-agreements", "--disable-interactivity"], 25000);
+    return {
+      ok: res.code === 0,
+      action: act,
+      id: cleanId,
+      details: res.stdout.slice(0, 6000),
+      error: res.code === 0 ? "" : res.stderr.slice(0, 800)
+    };
+  }
+
+  // install / upgrade
+  assertKillSwitchInactive("winget package management");
+  const cleanScope = scope === "machine" ? "machine" : "user";
+  const args = [
+    act,
+    "--exact",
+    "--id",
+    cleanId,
+    "--scope",
+    cleanScope,
+    "--silent",
+    "--accept-source-agreements",
+    "--accept-package-agreements",
+    "--disable-interactivity"
+  ];
+  if (dryRun) {
+    return { ok: true, dryRun: true, action: act, id: cleanId, scope: cleanScope, args };
+  }
+  const res = await runTypedExe("winget.exe", args, 120000);
+  cachedApps = { at: 0, items: [] };
+  appendAuditEntry({
+    trustTier: "L3",
+    action: `winget_${act}`,
+    actor: "daily-os-tools",
+    detail: { id: cleanId, scope: cleanScope, exitCode: res.code, ok: res.code === 0 }
+  });
+  await logEvent("system", `winget ${act} ${cleanId} (${res.code === 0 ? "ok" : "exit " + res.code})`).catch(() => {});
+  return {
+    ok: res.code === 0,
+    action: act,
+    id: cleanId,
+    scope: cleanScope,
+    exitCode: res.code,
+    output: res.stdout.slice(0, 4000),
+    error: res.code === 0 ? "" : (res.stderr || res.stdout).slice(0, 800)
+  };
+}
+
+const CLI_ANYTHING_ROOT = path.join(APP_ROOT, "ultron-integrations", "CLI-Anything");
+const CLI_HUB_EXE = path.join(APP_ROOT, ".venv", "Scripts", "cli-hub.exe");
+const CLI_HUB_PYTHON = path.join(APP_ROOT, ".venv", "Scripts", "python.exe");
+const SAFE_CLI_HUB_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
+const CLI_HUB_ENV = Object.freeze({ CLI_HUB_NO_ANALYTICS: "1", PYTHONUTF8: "1" });
+
+async function listLocalCliAnythingHarnesses(query = "", limit = 50) {
+  if (!fsSync.existsSync(CLI_ANYTHING_ROOT)) return [];
+  const entries = await fsp.readdir(CLI_ANYTHING_ROOT, { withFileTypes: true });
+  const needle = String(query || "").trim().toLowerCase();
+  const maxItems = Math.max(1, Math.min(200, Math.round(Number(limit) || 50)));
+  const found = [];
+  for (const ent of entries) {
+    if (!ent.isDirectory() || ent.name.startsWith(".")) continue;
+    if (needle && !ent.name.toLowerCase().includes(needle)) continue;
+    const harnessDir = path.join(CLI_ANYTHING_ROOT, ent.name, "agent-harness");
+    const hasPkg = fsSync.existsSync(path.join(harnessDir, "setup.py")) || fsSync.existsSync(path.join(harnessDir, "pyproject.toml"));
+    if (!hasPkg) continue;
+    found.push({ name: ent.name, harnessDir });
+  }
+  found.sort((a, b) => a.name.localeCompare(b.name));
+  return found.slice(0, maxItems);
+}
+
+/**
+ * Discovers and installs local CLI-Anything software harnesses and queries cli-hub safely (analytics disabled).
+ */
+export async function manageCliAnythingHub({
+  action = "status",
+  query = "",
+  name = "",
+  limit = 25,
+  dryRun = false
+} = {}) {
+  const act = String(action || "status").trim().toLowerCase();
+  const validActions = new Set(["status", "local_harnesses", "list", "search", "info", "install"]);
+  if (!validActions.has(act)) {
+    throw new Error(`Unsupported CLI-Anything hub action '${act}'. Valid: ${Array.from(validActions).join(", ")}`);
+  }
+
+  if (act === "status") {
+    const repoExists = fsSync.existsSync(CLI_ANYTHING_ROOT);
+    const cliHubInstalled = fsSync.existsSync(CLI_HUB_EXE);
+    const harnesses = await listLocalCliAnythingHarnesses("", 200);
+    let version = "";
+    if (cliHubInstalled) {
+      const verRes = await runTypedExe(CLI_HUB_EXE, ["--version"], 8000, CLI_HUB_ENV).catch(() => ({ code: 1, stdout: "" }));
+      if (verRes.code === 0) version = verRes.stdout;
+    }
+    return {
+      ok: repoExists && cliHubInstalled,
+      action: act,
+      repoPath: CLI_ANYTHING_ROOT,
+      repoExists,
+      cliHubExe: CLI_HUB_EXE,
+      cliHubInstalled,
+      version,
+      localHarnessCount: harnesses.length
+    };
+  }
+
+  if (act === "local_harnesses") {
+    const harnesses = await listLocalCliAnythingHarnesses(query, limit);
+    return { ok: true, action: act, count: harnesses.length, harnesses };
+  }
+
+  if (act === "list" || act === "search") {
+    const cleanQuery = String(query || "").trim();
+    if (act === "search" && (!cleanQuery || !SAFE_WINGET_QUERY_RE.test(cleanQuery))) {
+      throw new Error("A safe search query is required for cli-hub search.");
+    }
+    if (cleanQuery && !SAFE_WINGET_QUERY_RE.test(cleanQuery)) {
+      throw new Error("cli-hub query contains disallowed characters.");
+    }
+    const maxItems = Math.max(1, Math.min(100, Math.round(Number(limit) || 25)));
+    if (fsSync.existsSync(CLI_HUB_EXE)) {
+      const args = act === "search" ? ["search", cleanQuery, "--json"] : ["list", "--json"];
+      const res = await runTypedExe(CLI_HUB_EXE, args, 20000, CLI_HUB_ENV).catch(() => ({ code: 1, stdout: "" }));
+      const parsed = parseJsonOutput(res.stdout, null);
+      if (Array.isArray(parsed)) {
+        const filtered = (act === "list" && cleanQuery)
+          ? parsed.filter(c => `${c.name || ""} ${c.display_name || ""} ${c.description || ""}`.toLowerCase().includes(cleanQuery.toLowerCase()))
+          : parsed;
+        return { ok: true, action: act, source: "cli-hub", count: Math.min(filtered.length, maxItems), items: filtered.slice(0, maxItems) };
+      }
+    }
+    const regPath = path.join(CLI_ANYTHING_ROOT, "registry.json");
+    if (!fsSync.existsSync(regPath)) {
+      throw new Error("Neither cli-hub nor local CLI-Anything registry.json is available.");
+    }
+    const reg = JSON.parse(await fsp.readFile(regPath, "utf8"));
+    const all = Array.isArray(reg?.clis) ? reg.clis : [];
+    const needle = cleanQuery.toLowerCase();
+    const filtered = needle
+      ? all.filter(c => `${c.name || ""} ${c.display_name || ""} ${c.description || ""} ${c.category || ""}`.toLowerCase().includes(needle))
+      : all;
+    return { ok: true, action: act, source: "local-registry", count: Math.min(filtered.length, maxItems), items: filtered.slice(0, maxItems) };
+  }
+
+  const cleanName = String(name || "").trim();
+  if (!SAFE_CLI_HUB_NAME_RE.test(cleanName)) {
+    throw new Error("A safe alphanumeric harness name (e.g. 'shotcut', 'gimp', 'blender') is required.");
+  }
+
+  if (act === "info") {
+    const harnessDir = path.join(CLI_ANYTHING_ROOT, cleanName, "agent-harness");
+    const hasLocalHarness = fsSync.existsSync(path.join(harnessDir, "setup.py")) || fsSync.existsSync(path.join(harnessDir, "pyproject.toml"));
+    const skillCandidates = [
+      path.join(CLI_ANYTHING_ROOT, "skills", `cli-anything-${cleanName}`, "SKILL.md"),
+      path.join(CLI_ANYTHING_ROOT, cleanName, "SKILL.md")
+    ];
+    const localSkillPath = skillCandidates.find(p => fsSync.existsSync(p)) || "";
+    let cliHubInfo = "";
+    if (fsSync.existsSync(CLI_HUB_EXE)) {
+      const res = await runTypedExe(CLI_HUB_EXE, ["info", cleanName], 15000, CLI_HUB_ENV).catch(() => ({ code: 1, stdout: "" }));
+      if (res.code === 0) cliHubInfo = res.stdout.slice(0, 4000);
+    }
+    return {
+      ok: hasLocalHarness || Boolean(cliHubInfo),
+      action: act,
+      name: cleanName,
+      hasLocalHarness,
+      harnessDir: hasLocalHarness ? harnessDir : "",
+      localSkillPath,
+      cliHubInfo
+    };
+  }
+
+  // install: strictly from verified local cloned harness inside CLI-Anything (never arbitrary URLs or shell pipes)
+  assertKillSwitchInactive("cli-anything harness installation");
+  const harnessDir = path.resolve(CLI_ANYTHING_ROOT, cleanName, "agent-harness");
+  await assertNoSymlinkPath(CLI_ANYTHING_ROOT, harnessDir);
+  if (!fsSync.existsSync(path.join(harnessDir, "setup.py")) && !fsSync.existsSync(path.join(harnessDir, "pyproject.toml"))) {
+    throw new Error(`No local CLI-Anything harness found for '${cleanName}' under ultron-integrations/CLI-Anything.`);
+  }
+  if (!fsSync.existsSync(CLI_HUB_PYTHON)) {
+    throw new Error("ULTRON Python virtualenv executable not found: " + CLI_HUB_PYTHON);
+  }
+  const args = ["-m", "pip", "install", "--no-build-isolation", "-e", harnessDir];
+  if (dryRun) {
+    return { ok: true, dryRun: true, action: act, name: cleanName, harnessDir, python: CLI_HUB_PYTHON, args };
+  }
+  const res = await runTypedExe(CLI_HUB_PYTHON, args, 120000, CLI_HUB_ENV);
+  appendAuditEntry({
+    trustTier: "L2",
+    action: "cli_anything_install",
+    actor: "daily-os-tools",
+    detail: { name: cleanName, harnessDir, exitCode: res.code, ok: res.code === 0 }
+  });
+  await logEvent("system", `CLI-Anything harness install: ${cleanName} (${res.code === 0 ? "ok" : "exit " + res.code})`).catch(() => {});
+  return {
+    ok: res.code === 0,
+    action: act,
+    name: cleanName,
+    harnessDir,
+    exitCode: res.code,
+    output: res.stdout.slice(0, 3000),
+    error: res.code === 0 ? "" : (res.stderr || res.stdout).slice(0, 800)
+  };
+}

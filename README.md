@@ -6,10 +6,12 @@ ULTRON is the product and the project identity. Its dashboard, orchestration cor
 
 ## System modules
 
-- **Control Center** — local browser dashboard for chat, tasks, memory, skills, model settings and owner-approved file proposals.
-- **Core** — orchestration, persistent memory, model routing, bounded Windows desktop control, mission policy and typed tools.
-- **Assistant Runtime** — primary conversational agent, its own memory/skills and MCP client. Its runtime is installed separately and is managed as a ULTRON subsystem.
-- **Engineering Engine** — specialist coding/research CLI connected through a local stdio MCP bridge. Current bridge exposes status and read-only project inspection only.
+- **Control Center (`ultron-apps/`)** — local HTTP dashboard (`:8765`) plus native lightweight Python desktop overlay (`ultron-desktop-ui`) for chat, tasks, memory, skills, model settings and owner-approved file proposals.
+- **Core Orchestrator (`ultron-core/`)** — primary live chat/tool orchestrator (`ultron-orchestrator/agents.mjs` invoked by `POST /api/chat`), Model Router, persistent 5-tier SQLite+FTS5 memory, mission supervisor, bounded Windows desktop control and unified tools.
+- **2D Desktop App Control (`ultron-core/ultron-app-adapters/desktop-control.mjs`)** — universal HWND-targeted, UIA-first control for registered apps and other visible Windows windows; bounded keyboard/mouse fallback and post-action state checks.
+- **Assistant Runtime (`ultron-engines/ultron-assistant-runtime/`)** — separately installed Hermes CLI runtime synchronized with ULTRON memory/skills and MCP; it is a separate companion runtime, not the Control Center's default `POST /api/chat` engine.
+- **Local LLM Engine (`ultron-engines/ultron-local-llm/`)** — local server probe/profile helpers; the Tier 0 → Tier 1 → Tier 2 hybrid streamer (`hybrid-streamer.mjs`) is currently an experimental library helper and is not active in default Control Center chat.
+- **ULTRON Engineering Engine (`ultron-engines/ultron-code-engine/`)** — specialist coding/research runtime behind a ULTRON-owned local stdio MCP bridge (`mcp-server.mjs`). It supports read-only inspection and sandboxed change proposals that are staged for owner approval.
 - **Integrations** — MCP and messaging connector slots. Telegram and WhatsApp are documentation placeholders and are not connected.
 - **Skills** — reusable ULTRON workflows and the engineering delegation policy.
 - **Workspaces** — project folders inspected by the engineering engine or used by the Control Center's staged-change workflow.
@@ -22,7 +24,7 @@ Requirements: Windows 10/11 and Node.js 22 or later.
 Set-Location "$env:USERPROFILE\ULTRON"
 npm run check
 npm run self-test
-.\scripts\start-ultron.ps1
+.\ultron-scripts\start-ultron.ps1
 ```
 
 Open **http://127.0.0.1:8765**. The Control Center listens on loopback only.
@@ -30,29 +32,44 @@ Open **http://127.0.0.1:8765**. The Control Center listens on loopback only.
 To run in the foreground:
 
 ```powershell
-.\scripts\run-ultron.ps1
+.\ultron-scripts\run-ultron.ps1
 ```
 
 To check it:
 
 ```powershell
-.\scripts\check-health.ps1
+.\ultron-scripts\check-health.ps1
 ```
+
+To safely restart ULTRON (the script refuses to restart while a mission or system operation is active):
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ultron-scripts\restart-ultron.ps1
+```
+
+To stop ULTRON and its watchdog with verified process checks:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ultron-scripts\stop-ultron.ps1
+```
+
+These commands use a process-scoped execution-policy override; they do not change the machine-wide PowerShell policy. Keep the Control Center running as the normal user. The separate Privileged OS Broker retains its own protected service boundary.
 
 ## First-time setup
 
 1. Start the Control Center and configure a Cloud or Local OpenAI-compatible model in **Model & Settings**.
 2. Configure the assistant runtime locally with its own setup/login command. Never paste API keys into chat or commit them to this repository.
-3. Register the engineering bridge with the assistant runtime using the steps in [MCP integration](integrations/mcp/README.md).
-4. Install the ULTRON engineering skill using [the skill guide](skills/engineering/SKILL.md).
+3. Register the engineering bridge with the assistant runtime using the steps in [MCP integration](ultron-integrations/ultron-mcp/README.md).
+4. Install the ULTRON engineering skill using [the skill guide](ultron-skills/engineering/SKILL.md).
 5. Keep Telegram and WhatsApp marked disconnected until their credentials and privacy policies are configured.
 
 ## Safe engineering workflow
 
-The Engineering MCP bridge provides:
-- `engineering_status` — checks the installed engineering CLI version.
-- `engineering_inspect` — inspects a disposable copy of a selected workspace.
-- `engineering_propose_changes` — runs a bounded proposal workflow on a disposable copy and stages the resulting diff into Pending Approvals.
+The ULTRON Engineering Engine bridge provides:
+- `engineering_status` — checks whether the local engineering runtime is installed.
+- `engineering_inspect` — inspects a disposable copy of a selected workspace without editing it.
+- `engineering_propose_changes` — runs a bounded proposal workflow on a disposable copy, verifies the result and stages the diff into Pending Approvals.
+- `self_improvement_propose` — runs a ULTRON source-only sandbox proposal, independent review, one bounded repair/re-review cycle and trusted checks before staging. Model-initiated external ChatGPT handoff is disabled; any external review must be manually initiated and submitted by the owner.
 
 The bridge does not directly modify the original project, install software, deploy, or expose a general shell tool. Each proposed source change remains pending until the owner reviews and approves it in the dashboard.
 
@@ -60,20 +77,23 @@ The bridge does not directly modify the original project, install software, depl
 
 ```text
 ULTRON/
-├── apps/control-center/     # Dashboard server and web UI
-├── core/                    # Memory, model router, orchestrator, desktop client and tools
-├── engines/                 # Assistant runtime and engineering engine adapters
-├── integrations/            # MCP and messaging connectors
-├── skills/                  # Reusable ULTRON skills
-├── workspaces/projects/     # User project workspaces
-├── workspaces/scratch/      # Disposable inspection copies
-├── storage/                 # Storage policy; live data stays outside the repo
-├── config/                  # Non-secret configuration guidance
-├── scripts/                 # Windows lifecycle and validation scripts
-├── tests/                   # Self-tests and workflow tests
-├── docs/                    # Architecture, install and security guides
-├── logs/                    # Local diagnostic logs
-├── backups/                 # Local rollback archives (not committed)
+├── ultron-apps/
+│   ├── control-center/      # Dashboard HTTP server (:8765) and web UI
+│   └── desktop-ui/          # Lightweight native Python Tkinter overlay UI
+├── ultron-core/                    # Memory, model router, orchestrator, desktop client and tools
+├── ultron-engines/                 # Native C++20 UIA engine, Antigravity SDK, vision, voice, local-llm
+├── ultron-integrations/            # MCP and messaging connectors
+├── ultron-skills/                  # Reusable ULTRON skills
+├── ultron-workspaces/projects/     # User project workspaces
+├── ultron-workspaces/scratch/      # Disposable inspection copies
+├── ultron-storage/                 # Storage policy; live data stays under %LOCALAPPDATA%\ULTRON
+├── ultron-config/                  # Non-secret configuration templates
+├── ultron-scripts/                 # Windows lifecycle, health and broker scripts
+├── ultron-tests/                   # Automated integration and native tests
+├── ultron-docs/                    # Architecture, install, security, audits and roadmaps
+├── ultron-logs/                    # Active runtime PIDs/logs (+ ultron-logs/archive/ for past diagnostics)
+├── ultron-backups/                 # Local rollback archives (not committed)
+├── ULTRON.bat               # Canonical safe-memory stack launcher
 ├── AGENT_MEMORY.md          # Canonical owner-approved agent goals and operating contract
 ├── MEMORY.md                # Current verified project state and operating goals
 └── CHANGELOG.md             # Why each project change was made
@@ -81,7 +101,7 @@ ULTRON/
 
 ## Data and privacy
 
-The Control Center stores live memory, task history, provider configuration and approvals under `%LOCALAPPDATA%\ULTRON`, not in the source tree. Provider secrets are protected with Windows DPAPI for the current Windows account. Scratch inspection copies are disposable. Review [Security](docs/SECURITY.md) before connecting untrusted workspaces.
+The Control Center stores live memory, task history, provider configuration and approvals under `%LOCALAPPDATA%\ULTRON`, not in the source tree. Provider secrets are protected with Windows DPAPI for the current Windows account. Scratch inspection copies are disposable. Review [Security](ultron-docs/security.md) before connecting untrusted workspaces.
 
 ## Hardware profile
 
@@ -90,7 +110,8 @@ The target PC has a Ryzen 5 5500U, 8 GB RAM and integrated Radeon graphics. Use 
 ## Honest limitations
 
 - The assistant and engineering engine are separate upstream runtimes behind ULTRON-owned names and adapters; ULTRON does not replace their installed executables.
-- The engineering MCP bridge is read-only. It does not currently implement owner-approved patch transfer from that engine.
+- The engineering MCP bridge can stage verified changes for owner approval; it does not directly overwrite source workspaces. Its child runtime runs with the current Windows user's permissions and is not an OS-level security sandbox.
+- A live model-driven ULTRON self-edit cycle still requires an authenticated model/provider in the Engineering Engine runtime; this machine's last attempt stopped before editing because no model was authenticated.
 - The messenger connectors are not configured.
 - 24/7 availability requires a powered-on PC, an active Windows session, a configured model provider and a separately verified gateway/startup setup.
 - This is a local single-user prototype, not a hardened public or multi-user service.
@@ -98,9 +119,9 @@ The target PC has a Ryzen 5 5500U, 8 GB RAM and integrated Radeon graphics. Use 
 ## ULTRON Full Operator architecture
 
 - Read [AGENT_MEMORY.md](AGENT_MEMORY.md) before any agent or engineering work. It is loaded into the assistant's project context.
-- Read [Full Operator Architecture](docs/ULTRON_FULL_OPERATOR_ARCHITECTURE.md) for the complete capability map, Windows layers, permissions, roadmap and Definition of Done.
-- The native Windows client uses one serialized JSON-line process. The current exposed autonomous tools are limited to metrics, window listing, UIA inspection, local screen capture, window focus, bounded text input and safe shortcut input.
-- Arbitrary mouse clicks, generic UIA invoke, clipboard capture, shell access, privileged settings changes and external submissions are not enabled for unattended agent use yet.
+- Read [Full Operator Architecture](ultron-docs/full-operator-architecture.md) and [Documentation Index](ultron-docs/README.md) (বাংলা গাইড: [start-here-bn.md](ultron-docs/start-here-bn.md)) for the complete capability map, Windows layers, permissions, roadmap and Definition of Done.
+- The native Windows client uses one serialized JSON-line process. Exposed tools include metrics/window inventory, UIA inspection and target-bound actions, local screen capture, window management, bounded keyboard/mouse input, and verified app/system adapters.
+- Unbounded mouse/input, clipboard capture, unrestricted shell access, direct machine-wide privileged changes and external submissions are not available to model tool calls. Privileged service actions are typed/allowlisted and require owner confirmation through the Broker. Full-screen capture can still depend on an unlocked interactive Windows session.
 - Read [MEMORY.md](MEMORY.md) for current verified project state. Append the reason, result and validation of every meaningful edit to [CHANGELOG.md](CHANGELOG.md).
 
 ## Project memory and changes

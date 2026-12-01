@@ -14,9 +14,9 @@ KILL_SWITCH
 
 # Live runtime data, SQLite databases and logs
 data/
-storage/local/
-logs/*
-!logs/.gitkeep
+ultron-storage/local/
+ultron-logs/*
+!ultron-logs/.gitkeep
 *.db
 *.db-wal
 *.db-shm
@@ -35,22 +35,23 @@ change-backups/
 *.bin
 
 # Local backups and temporary inspection copies
-backups/*
-!backups/.gitkeep
-workspaces/scratch/*
-!workspaces/scratch/.gitkeep
+ultron-backups/*
+!ultron-backups/.gitkeep
+ultron-workspaces/scratch/*
+!ultron-workspaces/scratch/.gitkeep
 
 # Dependencies and OS noise
 node_modules/
 .venv/
+ultron-integrations/CLI-Anything/
 .pytest_cache/
 __pycache__/
 *.egg-info/
 *.pyc
-engines/windows-native/build/
+ultron-engines/ultron-windows-native/build/
 .DS_Store
 Thumbs.db
 
 # Local desktop screenshots produced for on-device vision
-storage/vision/*
-!storage/vision/.gitkeep
+ultron-storage/vision/*
+!ultron-storage/vision/.gitkeep

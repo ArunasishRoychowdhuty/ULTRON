@@ -6,7 +6,7 @@ All dates use Asia/Kolkata unless noted. Entries record the reason and result, n
 - **Change:** Corrected `self_improvement_propose` so ChatGPT handoff is strictly opt-in (`externalReview === true`); omitted/false values never open ChatGPT. Updated the tool description to say default OFF.
 - **Why:** The previous dispatcher treated an omitted value as consent, contrary to the owner-approval requirement.
 - **Result:** Added strict-boolean helper `isExternalReviewExplicitlyRequested` and regression assertions for omitted, false, and true values. `node --check`, `node tests/self-test.mjs`, `node tests/adaptive-recovery.test.mjs`, and the full `npm run test` suite all passed (exit code 0) after the changes.
-- **Live-cycle blocker:** Prime Agent CLI `0.10.5` is installed, but the attempted sandbox self-edit returned `No authenticated models available`; no model/provider settings were changed and no source proposal was staged.
+- **Live-cycle blocker:** ULTRON Engineering Engine's vendor-managed runtime (`0.10.5`) is installed, but the attempted sandbox self-edit returned `No authenticated models available`; no model/provider settings were changed and no source proposal was staged.
 
 ## 2026-11-30 — Lightweight Optimization, Zero-LLM Macro JIT & Vision/Watchdog Hardening (task-739)
 
@@ -211,7 +211,7 @@ All dates use Asia/Kolkata unless noted. Entries record the reason and result, n
   - Built Google Antigravity SDK Engine (`engines/antigravity-engine/ultron_agy/`) with 8-subagent Multi-Agent Council, 6-tier safety policies + global hardware input lock + kill-switch hook, Adaptive Strategy & Self-Recovery Engine (`AntiLoopBreakerHook`, `RecoveryToolErrorHook`), Self-Improving Skill Factory (sandbox, benchmark, Git versioning, regression rollback), Disk-backed Task DAG Supervisor with crash resume, and Self-Diagnostics monitor.
 - **Why:** Fulfill the ULTRON Master Goal Roadmap Pre-Evolution Remediation (S1–S5, M1–M4, A2) and Phase 1–5 architectural foundations on top of the Google Antigravity SDK.
 - **Result:** All 5 Node.js test suites (`npm test`), 7 Google Antigravity SDK pytest tests, and 6 C++20 native tests passed.
-- **Remaining blocker:** Blocker A1 (external LLM credentials: `GEMINI_API_KEY` / Cloud or Local model settings / Hermes & Prime provider logins) requires owner-supplied credentials before live cloud E2E execution.
+- **Remaining blocker:** Blocker A1 (external LLM credentials: `GEMINI_API_KEY` / Cloud or Local model settings / Hermes & ULTRON Engineering Engine provider logins) requires owner-supplied credentials before live cloud E2E execution.
 
 
 ## 2026-11-30 — Phase 2 Integration: Local LLM, CDP Browser Automation, MuJoCo Renderer & Control Center UI/API
@@ -364,3 +364,56 @@ No provider credentials, model choice, Windows privilege level, kill-switch stat
 - Added a separate read-only review pass for ULTRON self-improvement, one repair/re-review cycle, reviewer mutation detection, and memory gates for code/review execution.
 - Self-improvement remains sandbox-only and stages changes for owner approval. ChatGPT handoff opens a sanitized packet in Notepad and ChatGPT; automatic submission/reply parsing is not implemented.
 - Added docs/ULTRON_ADAPTIVE_RECOVERY_SELF_IMPROVEMENT.md. Full self-edit runtime not exercised because free RAM was below the 1 GB launch threshold.
+
+
+## 2026-11-30 — ULTRON identity, Brain dispatch security, and runtime audit
+
+- Identity: unified the Control Center engine label, Engineering Engine docs, tool descriptions, orchestration prompts, source tags, roadmap and project guidance under ULTRON / ULTRON Engineering Engine. The upstream executable remains in its vendor-managed user-profile path; it was not renamed or moved because that would break the installed runtime.
+- Tool-dispatch security: enforced the current turn/role's offered-tool allowlist for native tool_calls, XML tool_call/function tags, fenced JSON and bare-JSON fallback parsing. Regression assertions prove an unoffered Windows system action is rejected while an offered tool remains callable.
+- External review boundary: removed externalReview from the model-facing self_improvement_propose schema. The helper requires separate owner-consent state, and the model tool dispatcher never supplies that consent. A model cannot authorize sending source code outside ULTRON.
+- Prompt correctness: repaired double-escaped newline sequences in orchestration/review/repair prompts and CR/LF normalization in adaptive recovery.
+- Engineering runtime path: corrected the child-process PATH entry for the Node.js installation directory; added a regression assertion that the actual Node installation directory survives environment sanitization.
+- Verification: npm.cmd test completed with exit code 0 across all 15 configured Node test stages (self-test, memory, DPAPI, approval/rollback, adaptive recovery, agent pipeline, native client, local LLM, browser CDP, mission runtime, System Brain Graph, bridges, privileged operations, macro optimizer and hybrid streamer). After the final PATH correction, node --check passed for the bridge and self-test, and a focused runtime assertion confirmed the Node.js PATH entry.
+- Live runtime: Control Center /api/health returned ok:true; kill-switch is inactive; the complete SQLite audit chain is valid (36 entries at final live check). Earlier bridge snapshot showed the privileged Broker connected/authorized and Desktop Companion running. The Git working tree has 18 modified tracked files; git diff --check was clean at the final check after trailing whitespace cleanup. No commit was created during this audit.
+- Limitations: a fresh large-local-model diagnostic produced no persisted assistant response; Ollama's active-model list was empty at the time. Do not claim fresh model inference is verified. Free RAM fell to roughly 0.15 GB after tests, so no second large-model inference or full benchmark was attempted. The last Engineering Engine self-edit attempt remains blocked by missing provider authentication.
+- Reload: source changes are saved, but the existing Control Center Node process was not restarted. The UI is served from disk, but server-side parser changes require a safe normal-user restart before they are live. No elevated restart or provider change was attempted.
+
+
+## 2026-11-30 — Lifecycle and runtime verification follow-up
+- Safely reloaded the Control Center as the normal user after confirming the expected process identity and an idle operation queue. Broker, Desktop Companion, native agent, audit chain and kill-switch were rechecked after restart.
+- Hardened scripts/stop-ultron.ps1 with same-user/process-identity verification, cooperative watchdog shutdown and explicit exit verification. Added scripts/restart-ultron.ps1 with no-active-work preflight and post-restart health checks.
+- Refreshed the System Brain Graph to 132 files, 30 groups, 66 subsystem dependencies, 185 imports and 56 capabilities. Graph, agent-pipeline, self-test, syntax and PowerShell parser checks passed; the full test suite was not rerun after these final lifecycle changes.
+- Verified direct Ollama generation with the small installed smollm2:135m model only. The configured 24.1 GB model and the complete ULTRON chat path remain unverified on this 7.33 GB RAM machine. Engineering Engine self-improvement still requires owner-selected/authenticated provider credentials. No model/provider settings were changed.
+- Working tree remains intentionally uncommitted; unrelated untracked voice work was not modified.
+
+
+### Restart wrapper end-to-end verification — 2026-11-30
+- Executed scripts/restart-ultron.ps1 successfully. It stopped old PID 11428 and launched PID 21140; watchdog PID 20452 is running.
+- Live verification: runtime healthy, Broker connected/authorized, Desktop Companion running, native agent running, zero reconciliation items, audit valid (47 entries), kill-switch inactive.
+- Live Brain Graph: 132 files, 30 subsystem groups, 66 dependencies, 185 imports, 56 capabilities. Saved model/provider settings were unchanged.
+
+
+### Host memory-pressure finding — 2026-11-30
+- Final runtime health later reported degraded with only ~0.12–0.42 GB free RAM. Read-only inspection identified an idle ULTRON-managed llama-server.exe PID 9892 on 127.0.0.1:8080 (~2.81 GB working set); saved provider uses Ollama 11434 and no clients were connected.
+- Normal same-user Stop-Process returned Access Denied. Process and PID file were preserved; no UAC bypass or forced termination was used. Other live runtime components remained connected/healthy, but overall health must remain reported as degraded until RAM pressure clears.
+
+
+## 2026-12-01 — Universal 2D Desktop App Control
+- **Change:** Added `ultron-core/ultron-app-adapters/desktop-control.mjs` and registered the `desktop_app_control` tool in the unified tool registry. A caller can inspect UIA, read text, capture a target window, invoke/toggle/select/expand/set text, focus/restore/minimize/maximize, type, send allowlisted shortcuts or use bounded mouse input against one verified HWND.
+- **Application coverage:** Extended the shared app profile registry with Chrome, Firefox, Word, Excel, PowerPoint, Paint, Calculator and VLC. Other visible apps can use the same generic controller by supplying a unique `targetHwnd`; ambiguous matches are rejected.
+- **Reliability:** Added strict target/app identity matching, minimized-window rejection, explicit action-purpose validation, common navigation shortcuts, post-action window/foreground sampling and optional text readback. `verified` is true only when a requested text/value postcondition is actually read back; a click is not treated as proof of an effect.
+- **Tests:** Added `ultron-tests/desktop-app-control.test.mjs` and included it in `npm test` and `npm run check`. Full `npm.cmd test` completed with exit code 0, including existing UIA/PrintWindow, Notepad/Explorer/Edge/Settings adapter, HostAgent/Hybrid UIA/Screen/SendInput and all configured Node regression tests.
+- **Live smoke test:** Read-only inspection of `ULTRON - File Explorer` (HWND 592676) succeeded; UIA returned 23 nodes. No live click, typing or mouse action was sent during the smoke test.
+- **Backup:** Pre-edit copies of `adapters.mjs`, `tools.mjs`, `package.json` and `self-test.mjs` are stored under `ultron-backups/before-2d-app-control-20261201/`.
+- **Limitations:** This enables broad 2D GUI control but does not guarantee every app exposes a usable UIA tree. Custom canvas surfaces still require screenshot-based visual fallback or app-specific APIs. 3D perception/game intelligence remains out of scope for this phase.
+
+
+
+## 2026-12-01 — 2D App Control hardening and native capture verification
+- Added universal `desktop_app_control` request validation and run path to the unified tool registry. The live tool registry now reports 14 registered app profiles with generic control enabled; arbitrary visible applications can also be targeted by exact HWND.
+- Added an end-to-end HostAgent test for generic HWND inspection and UIA invoke, in addition to the request-validation test. Updated the WinForms test fixture to call `SetProcessDPIAware()`: its prior `PointToScreen()` values were DPI-virtualized and did not match physical `GetWindowRect`/SendInput coordinates. The corrected isolated test delivered 10 drag moves and reached score 10.
+- Fixed native capture semantics in `dxgi_capture.cpp`: DXGI, GDI and PrintWindow must pass pixel-content validation before returning `ok=true`; blank/flat frames now fail explicitly rather than being sent downstream as valid screenshots. Mirage desktop capture now retries foreground HWND PrintWindow when the desktop frame is unverified.
+- Rebuilt `ultron_win_agent.exe` and `ultron_win_test.exe` from the existing C++20 CMake build. Native build exit 0; native C++ test exit 0. Full `npm.cmd test` exit 0 after the DPI-aware test fixture update. The final full-suite Hybrid HostAgent run safely skipped live drag when foreground could not be established; the isolated interactive test verified actual drag and score.
+- After restart, Control Center health endpoint returned `ok=true`; watchdog was running. Direct registry check found `desktop_app_control` registered; app list returned 14 profiles; live Explorer inspection at HWND 592676 returned 23 UIA nodes.
+- Logs: `ultron-logs/archive/2d-app-control-capture-build.log`, `2d-app-control-native-test-final.log`, `2d-app-control-npm-test-final.log`, `hybrid-hostagent-final.log`.
+- No model/provider configuration was changed. No 3D/game-specific intelligence was added in this phase.

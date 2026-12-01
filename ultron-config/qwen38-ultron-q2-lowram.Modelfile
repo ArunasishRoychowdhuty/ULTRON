@@ -1,0 +1,10 @@
+FROM qwen3.8-ultron-q2:latest
+PARAMETER num_ctx 512
+PARAMETER num_batch 128
+PARAMETER num_gpu 0
+PARAMETER use_mmap true
+PARAMETER num_thread 4
+PARAMETER num_predict 256
+PARAMETER temperature 0.6
+PARAMETER top_k 20
+PARAMETER top_p 0.9
