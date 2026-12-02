@@ -445,9 +445,9 @@ export async function discoverInstalledApps({ query = "", limit = 50, refresh = 
   };
 }
 
-function spawnAppDetached(exe, args = []) {
+function spawnAppDetached(exe, args = [], { windowsHide = true } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(exe, args, { detached: true, stdio: "ignore", windowsHide: true });
+    const child = spawn(exe, args, { detached: true, stdio: "ignore", windowsHide });
     let settled = false;
     child.once("error", err => { if (!settled) { settled = true; reject(err); } });
     child.once("spawn", () => {
@@ -927,6 +927,41 @@ async function inspectMicrosoftStoreWindow() {
   };
 }
 
+async function launchMicrosoftStoreProduct({ id = "", query = "", dryRun = false } = {}) {
+  assertKillSwitchInactive("microsoft store launch");
+  const storeTarget = buildMicrosoftStoreUri({ id, query });
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      action: "open_store",
+      ...storeTarget,
+      message: "Dry-run validated Microsoft Store product handoff."
+    };
+  }
+  const { pid } = await spawnAppDetached("rundll32.exe", ["url.dll,FileProtocolHandler", storeTarget.uri], { windowsHide: false });
+  const inspected = await inspectMicrosoftStoreWindow();
+  appendAuditEntry({
+    trustTier: "L2",
+    action: "winget_open_store",
+    actor: "daily-os-tools",
+    detail: { ...storeTarget, pid, storeHwnd: inspected.storeWindow?.hwnd || 0 }
+  });
+  await logEvent("computer", "ULTRON opened Microsoft Store product page", {
+    uri: storeTarget.uri,
+    hwnd: inspected.storeWindow?.hwnd || 0
+  }).catch(() => {});
+  return {
+    ok: true,
+    action: "open_store",
+    ...storeTarget,
+    pid,
+    storeWindow: inspected.storeWindow,
+    visibleControls: inspected.visibleControls,
+    note: "ULTRON already opened Microsoft Store directly to this product page on the user's desktop. Do NOT tell the user to open Microsoft Store or search for the app, and NEVER ask the user for passwords or credentials in chat; tell them to complete any Microsoft/Adobe sign-in, subscription, or Install/UAC prompt directly in the open Store window."
+  };
+}
+
 export async function manageWingetApps({
   action = "status",
   query = "",
@@ -945,38 +980,7 @@ export async function manageWingetApps({
   }
 
   if (act === "open_store") {
-    assertKillSwitchInactive("microsoft store launch");
-    const storeTarget = buildMicrosoftStoreUri({ id, query });
-    if (dryRun) {
-      return {
-        ok: true,
-        dryRun: true,
-        action: act,
-        ...storeTarget,
-        message: "Dry-run validated Microsoft Store product handoff."
-      };
-    }
-    const { pid } = await spawnAppDetached("explorer.exe", [storeTarget.uri]);
-    const inspected = await inspectMicrosoftStoreWindow();
-    appendAuditEntry({
-      trustTier: "L2",
-      action: "winget_open_store",
-      actor: "daily-os-tools",
-      detail: { ...storeTarget, pid, storeHwnd: inspected.storeWindow?.hwnd || 0 }
-    });
-    await logEvent("computer", "ULTRON opened Microsoft Store product page", {
-      uri: storeTarget.uri,
-      hwnd: inspected.storeWindow?.hwnd || 0
-    }).catch(() => {});
-    return {
-      ok: true,
-      action: act,
-      ...storeTarget,
-      pid,
-      storeWindow: inspected.storeWindow,
-      visibleControls: inspected.visibleControls,
-      note: "Microsoft Store opened directly to this product page on desktop. Complete any Adobe/Microsoft sign-in, subscription/purchase, or UAC approval on screen."
-    };
+    return launchMicrosoftStoreProduct({ id, query, dryRun });
   }
 
   if (act === "status") {
@@ -1007,15 +1011,44 @@ export async function manageWingetApps({
     if (dryRun) {
       return { ok: true, dryRun: true, action: act, args };
     }
-    const res = await runTypedExe("winget.exe", args, 35000);
-    const parsed = parseWingetTable(res.stdout).slice(0, maxItems);
+    let res = await runTypedExe("winget.exe", args, 35000);
+    let parsed = parseWingetTable(res.stdout).slice(0, maxItems);
+    let effectiveQuery = cleanQuery;
+    if (act === "search" && !parsed.length) {
+      const cleaned = cleanQuery
+        .replace(/\b(install|setup|download|update|upgrade|app|apps|software|package|kor|koro|dao|de|plz|please)\b/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      const candidates = [];
+      if (cleaned && cleaned.toLowerCase() !== cleanQuery.toLowerCase() && SAFE_WINGET_QUERY_RE.test(cleaned)) {
+        candidates.push(cleaned);
+      }
+      const firstToken = (cleaned || cleanQuery).split(/\s+/).find(t => t.length >= 2 && SAFE_WINGET_QUERY_RE.test(t));
+      if (firstToken && firstToken.toLowerCase() !== (cleaned || cleanQuery).toLowerCase() && firstToken.toLowerCase() !== cleanQuery.toLowerCase()) {
+        candidates.push(firstToken);
+      }
+      for (const candidate of candidates) {
+        const retryArgs = ["search", candidate, "--count", String(maxItems), "--accept-source-agreements", "--disable-interactivity"];
+        const retryRes = await runTypedExe("winget.exe", retryArgs, 35000);
+        const retryParsed = parseWingetTable(retryRes.stdout).slice(0, maxItems);
+        if (retryParsed.length > 0) {
+          res = retryRes;
+          parsed = retryParsed;
+          effectiveQuery = candidate;
+          break;
+        }
+      }
+    }
+    const codeU32 = Number(res.code) >>> 0;
+    const isEmptySearchExit = act === "search" && codeU32 === 0x8A150014;
     return {
-      ok: res.code === 0 || parsed.length > 0,
+      ok: res.code === 0 || parsed.length > 0 || isEmptySearchExit,
+      found: parsed.length > 0,
       action: act,
-      ...(cleanQuery ? { query: cleanQuery } : {}),
+      ...(effectiveQuery ? { query: effectiveQuery } : {}),
       count: parsed.length,
       items: parsed,
-      ...(act === "search" && !parsed.length ? { hint: "No WinGet match; use a short app keyword like 'Photoshop' or check installed apps with action='list'." } : {}),
+      ...(act === "search" && !parsed.length ? { hint: "0 WinGet packages matched. Try a single short app name, check installed apps with action='list', or search Microsoft Store with action='open_store'." } : {}),
       rawSummary: parsed.length ? undefined : (res.stdout || res.stderr).slice(0, 800)
     };
   }
@@ -1107,6 +1140,18 @@ export async function manageWingetApps({
       if (packageInfo.subscriptionRequired) reasons.push(`Pricing is '${packageInfo.pricing || "Subscription"}' (requires qualifying subscription/account).`);
       const errorMsg = reasons.join(" ");
       const storeEligible = Boolean(/^[A-Za-z0-9]{10,16}$/.test(cleanId) || /aka\.ms\/microsoft-store/i.test(unscopedShow.stdout || ""));
+      let machineScopeApplicable;
+      if (!storeEligible && cleanScope === "user") {
+        const machineShow = await runTypedExe("winget.exe", [
+          "show", "--exact", "--id", cleanId, "--scope", "machine",
+          "--accept-source-agreements", "--disable-interactivity"
+        ], 15000).catch(() => ({ code: 1, stdout: "", stderr: "" }));
+        const machineInfo = parseWingetShowDetails(machineShow.stdout);
+        machineScopeApplicable = Boolean(machineInfo.found && !machineInfo.noApplicableInstaller);
+      }
+      const storeHandoff = (act === "install" && storeEligible && process.env.ULTRON_WINGET_NO_AUTO_STORE !== "1")
+        ? await launchMicrosoftStoreProduct({ id: cleanId }).catch(err => ({ ok: false, error: err.message }))
+        : null;
       const freeRamSnapshotMB = Math.round(os.freemem() / (1024 * 1024));
       appendAuditEntry({
         trustTier: "L3",
@@ -1134,8 +1179,11 @@ export async function manageWingetApps({
         exitCodeHex: "0x8A150010",
         preflightBlocked: true,
         userScopeApplicable: cleanScope === "user" ? false : undefined,
+        ...(machineScopeApplicable !== undefined ? { machineScopeApplicable } : {}),
         storeEligible,
+        storeOpened: Boolean(storeHandoff?.ok),
         ...(storeEligible ? { storeProductId: cleanId, storeUri: buildMicrosoftStoreUri({ id: cleanId }).uri } : {}),
+        ...(storeHandoff?.ok ? { storeWindow: storeHandoff.storeWindow, visibleControls: storeHandoff.visibleControls } : {}),
         packageInfo,
         verification: { checked: false, installed: false, record: null },
         freeRamBeforeMB: freeRamSnapshotMB,
