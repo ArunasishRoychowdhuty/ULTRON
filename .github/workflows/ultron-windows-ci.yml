@@ -120,7 +120,7 @@ jobs:
         shell: pwsh
         run: |
           $files = Get-ChildItem -Path . -Recurse -File -Filter *.ps1 |
-            Where-Object { $_.FullName -notmatch '\\\\(node_modules|\.venv|\.git|build-ci)\\\\' }
+            Where-Object { $_.FullName -notmatch '(\\(node_modules|\.venv|\.git|build-ci)\\)' }
           $failed = @()
           foreach ($file in $files) {
             $tokens = $null
