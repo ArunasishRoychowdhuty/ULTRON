@@ -2,6 +2,7 @@
 #include "input_engine.hpp"
 #include "json_mini.hpp"
 #include <windows.h>
+#include <ole2.h>  // UI Automation interfaces inherit from COM's IUnknown.
 #include <uiautomation.h>
 #include <oleauto.h>
 #include <sstream>
