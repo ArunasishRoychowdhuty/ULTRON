@@ -1,0 +1,146 @@
+name: ULTRON Full Windows CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ultron-windows-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  full-windows-test:
+    name: Full Windows build and test
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      MUJOCO_GL: glfw
+      PYTHONUNBUFFERED: "1"
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Prepare report directory
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+
+      - name: Install Python test dependencies
+        id: python-deps
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install --upgrade pip
+          .\.venv\Scripts\python.exe -m pip install -r requirements.txt "mujoco>=3.3,<4" "numpy>=1.26,<3"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.venv\Scripts\python.exe -m pip check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compile all Python engine modules
+        if: ${{ steps.python-deps.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\python.exe -m compileall -q ultron-engines/ultron-antigravity-engine/ultron_agy ultron-engines/ultron-mujoco-engine
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Configure and build native C++20 targets
+        id: native-build
+        shell: pwsh
+        run: |
+          $nativeRoot = Join-Path $env:GITHUB_WORKSPACE "ultron-engines/ultron-windows-native"
+          $buildDir = Join-Path $nativeRoot "build-ci"
+          $runtimeDir = Join-Path $nativeRoot "build"
+          New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
+
+          cmake -S $nativeRoot -B $buildDir -A x64 `
+            "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE=$runtimeDir" `
+            "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG=$runtimeDir" `
+            "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO=$runtimeDir" `
+            "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL=$runtimeDir"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          cmake --build $buildDir --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $required = @("ultron_win_agent.exe", "ultron_win_test.exe", "ultron_gguf_streamer.exe", "ultron_privileged_broker.exe")
+          foreach ($name in $required) {
+            $binary = Join-Path $runtimeDir $name
+            if (-not (Test-Path $binary)) { throw "Expected native build output missing: $binary" }
+          }
+
+      - name: Run complete JavaScript integration suite
+        id: node-tests
+        shell: pwsh
+        run: |
+          npm test *> artifacts/node-tests.log
+          $testExit = $LASTEXITCODE
+          Get-Content artifacts/node-tests.log
+          if ($testExit -ne 0) { exit $testExit }
+
+      - name: Run Antigravity and MuJoCo Python suites
+        if: ${{ always() && steps.python-deps.outcome == 'success' }}
+        id: python-tests
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\python.exe -m pytest -v ultron-engines/ultron-antigravity-engine/tests ultron-engines/ultron-mujoco-engine/tests --junitxml=artifacts/python-tests.xml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run native Windows C++20 tests
+        if: ${{ always() && steps.native-build.outcome == 'success' }}
+        id: native-tests
+        shell: pwsh
+        run: |
+          $nativeTest = Join-Path $env:GITHUB_WORKSPACE "ultron-engines/ultron-windows-native/build/ultron_win_test.exe"
+          & $nativeTest *> artifacts/native-tests.log
+          $testExit = $LASTEXITCODE
+          Get-Content artifacts/native-tests.log
+          if ($testExit -ne 0) { exit $testExit }
+
+      - name: Parse all PowerShell scripts
+        if: ${{ always() }}
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Path . -Recurse -File -Filter *.ps1 |
+            Where-Object { $_.FullName -notmatch '\\\\(node_modules|\.venv|\.git|build-ci)\\\\' }
+          $failed = @()
+          foreach ($file in $files) {
+            $tokens = $null
+            $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count -gt 0) {
+              $failed += $parseErrors | ForEach-Object { "$($file.FullName): $($_.Message)" }
+            }
+          }
+          if ($failed.Count -gt 0) {
+            $failed | ForEach-Object { Write-Error $_ }
+            exit 1
+          }
+          Write-Host "Parsed $($files.Count) PowerShell scripts successfully."
+
+      - name: Upload test reports and logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ultron-test-reports-${{ github.run_number }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 7
