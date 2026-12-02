@@ -5,17 +5,22 @@ import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { ensureStore, readJson, updateJson, logEvent, APP_ROOT, DATA_ROOT } from "../../../ultron-core/ultron-memory/store.mjs";
 import { bootstrapMemoryDbFromJson, getMemoryStats, listMemories, appendAuditEntry, verifyAuditChain } from "../../../ultron-core/ultron-memory/memory-db.mjs";
+import { backfillMemoryEmbeddings, searchMemoryHybridVector } from "../../../ultron-core/ultron-memory/vector-memory.mjs";
+import { getOwnerProfile, saveOwnerProfile } from "../../../ultron-core/ultron-memory/owner-profile.mjs";
+import { listAutopilotMissions, saveAutopilotMission, deleteAutopilotMission, runAutopilotMissionNow } from "../../../ultron-core/ultron-system/autopilot-scheduler.mjs";
 import { syncWithHermes } from "../../../ultron-core/ultron-memory/hermes-sync.mjs";
 import { runAssistantTurn } from "../../../ultron-core/ultron-orchestrator/agents.mjs";
+import { planGoalWorkflow, runGoalWorkflow } from "../../../ultron-core/ultron-orchestrator/goal-workflow.mjs";
 import { getPublicProviderConfig, getProviderReadiness, saveProviderConfig } from "../../../ultron-core/ultron-model-router/providers.mjs";
 import { executeTool } from "../../../ultron-core/ultron-tools/tools.mjs";
 import { runNativeWindowsPerceive, runAntigravityCli, checkGitAvailability } from "../../../ultron-core/ultron-tools/native-and-agy.mjs";
-import { shutdownNativeAgent } from "../../../ultron-core/ultron-desktop/native-client.mjs";
+import { shutdownNativeAgent, getNativeOsSnapshot } from "../../../ultron-core/ultron-desktop/native-client.mjs";
 import { stopDesktopCompanion } from "../../../ultron-core/ultron-desktop/companion.mjs";
-import { shutdownVoiceDaemon } from "../../../ultron-core/ultron-voice/voice-service.mjs";
+import { shutdownVoiceDaemon, publishVoicePipelineEvent } from "../../../ultron-core/ultron-voice/voice-service.mjs";
 import { startProcessMonitor, stopProcessMonitor, getProcessMonitorStatus, takeProcessMonitorSnapshot } from "../../../ultron-core/ultron-system/process-monitor.mjs";
 import { startProactiveEngine, stopProactiveEngine, getProactiveEngineStatus } from "../../../ultron-core/ultron-system/proactive-engine.mjs";
 import { observeSuccessfulWorkflow, getAutoMacroDetectorStatus } from "../../../ultron-core/ultron-skill-macros/auto-macro-detector.mjs";
+import { resolveBuiltinFastCommand } from "../../../ultron-core/ultron-orchestrator/fast-command-router.mjs";
 import { getMirageStatus } from "../../../ultron-core/ultron-desktop/mirage-client.mjs";
 import { discoverLocalServer, localLlmStatus, get8GBRamProfile, getHybridEngineStatus, runTwoTierHybridTurn } from "../../../ultron-engines/ultron-local-llm/index.mjs";
 import { getEngineeringStatus } from "../../../ultron-engines/ultron-code-engine/bridge.mjs";
@@ -139,13 +144,78 @@ const server = http.createServer(async (req, res) => {
       send(res, 200, { items: (chats.items || []).slice(-60) });
       return;
     }
+    if (req.method === "GET" && url.pathname === "/api/profile") {
+      send(res, 200, { ok: true, profile: await getOwnerProfile() });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/profile") {
+      const input = await bodyJson(req);
+      const profile = await saveOwnerProfile(input, { replace: input.replace === true, source: "owner" });
+      send(res, 200, { ok: true, profile });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/workflows/goal") {
+      if (!(await requireKillSwitchOff(res, "ULTRON emergency kill-switch is active; goal workflows are blocked."))) return;
+      const input = await bodyJson(req);
+      const goal = safeString(input.goal || input.objective, 6000);
+      if (goal.length < 5) return send(res, 400, { error: "Goal must contain at least 5 characters." });
+      if (input.planOnly === true || input.dryRun === true) {
+        const plan = await planGoalWorkflow(goal, { customSteps: Array.isArray(input.steps) ? input.steps : null });
+        send(res, 200, { ok: true, dryRun: true, ...plan });
+        return;
+      }
+      const result = await runGoalWorkflow({
+        goal,
+        visibleBrowser: input.visibleBrowser !== false,
+        persistentProfile: input.persistentProfile !== false,
+        escalateOnFailure: input.escalateOnFailure !== false,
+        customSteps: Array.isArray(input.steps) ? input.steps : null
+      });
+      send(res, 200, result);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/autopilot/missions") {
+      send(res, 200, { ok: true, items: await listAutopilotMissions() });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/autopilot/missions") {
+      const input = await bodyJson(req);
+      const saved = await saveAutopilotMission(input);
+      send(res, 201, { ok: true, item: saved });
+      return;
+    }
+    if (req.method === "DELETE" && url.pathname.startsWith("/api/autopilot/missions/")) {
+      const id = url.pathname.split("/").pop();
+      send(res, 200, await deleteAutopilotMission(id));
+      return;
+    }
+    if (req.method === "POST" && url.pathname.startsWith("/api/autopilot/missions/") && url.pathname.endsWith("/run")) {
+      if (!(await requireKillSwitchOff(res, "ULTRON emergency kill-switch is active; autopilot missions are blocked."))) return;
+      const parts = url.pathname.split("/");
+      const id = parts[4];
+      const input = await bodyJson(req);
+      const resRun = await runAutopilotMissionNow(id, { dryRun: Boolean(input.dryRun) });
+      send(res, 200, resRun);
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/memory/semantic") {
+      const q = safeString(url.searchParams.get("q") || "", 500);
+      const tier = safeString(url.searchParams.get("tier") || "", 30) || null;
+      send(res, 200, await searchMemoryHybridVector(q, { tier, limit: Number(url.searchParams.get("limit")) || 12 }));
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/memory/embed-backfill") {
+      const input = await bodyJson(req);
+      send(res, 200, await backfillMemoryEmbeddings({ limit: Number(input.limit) || 40 }));
+      return;
+    }
     if (req.method === "DELETE" && url.pathname === "/api/chat/history") {
       await updateJson("chats.json", { items: [] }, () => ({ items: [] }));
       await logEvent("chat", "Owner cleared server chat history");
       send(res, 200, { ok: true });
       return;
     }
-    if (req.method === "POST" && url.pathname === "/api/chat") {
+    if (req.method === "POST" && ["/api/chat", "/api/chat/stream"].includes(url.pathname)) {
       if (!(await requireKillSwitchOff(res, "ULTRON emergency kill-switch is active. Disable it in Desktop Control before sending commands."))) return;
       const input = await bodyJson(req), text = safeString(input.text || input.message, 12000);
       if (!text) return send(res, 400, { error: "Message is empty." });
@@ -158,24 +228,95 @@ const server = http.createServer(async (req, res) => {
         : (Array.isArray(input.history) && input.history.length
             ? input.history.filter(x => x && typeof x === "object" && ["user", "assistant"].includes(x.role)).slice(-12).map(x => ({ role: x.role, content: safeString(x.content, 10000) }))
             : fallbackHistory);
+      const requestId = safeString(input.requestId || randomUUID(), 120);
+      const streaming = url.pathname === "/api/chat/stream";
+      const emitSse = (event, payload) => {
+        if (!streaming || res.destroyed || res.writableEnded) return;
+        res.write("event: " + event + "\n");
+        res.write("data: " + JSON.stringify(payload ?? {}) + "\n\n");
+      };
+      if (streaming) {
+        res.writeHead(200, {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache, no-transform",
+          connection: "keep-alive",
+          "x-accel-buffering": "no"
+        });
+        res.flushHeaders?.();
+        emitSse("status", { stage: "received", requestId });
+      }
+      const osSnapshot = await getNativeOsSnapshot({ windowLimit: 5, timeoutMs: 3500 }).catch(() => null);
+      if (streaming) emitSse("status", { stage: "context_ready", snapshotAvailable: Boolean(osSnapshot) });
+      const createFastTokenGate = () => {
+        let pending = "";
+        let escalated = false;
+        const sentinel = "ESCALATE_DEEP";
+        return {
+          push(chunk) {
+            if (escalated || typeof chunk !== "string" || !chunk) return;
+            pending += chunk;
+            if (pending.trimStart().toUpperCase().startsWith(sentinel)) {
+              escalated = true; pending = ""; return;
+            }
+            let keep = 0;
+            for (let n = 1; n <= Math.min(sentinel.length - 1, pending.length); n++) {
+              if (sentinel.startsWith(pending.slice(-n).toUpperCase())) keep = n;
+            }
+            const ready = keep ? pending.slice(0, -keep) : pending;
+            pending = keep ? pending.slice(-keep) : "";
+            if (ready) emitSse("token", { text: ready });
+          },
+          flush() {
+            if (!escalated && pending) emitSse("token", { text: pending });
+            pending = "";
+          }
+        };
+      };
       const nowUser = new Date().toISOString();
       await updateJson("chats.json", { items: [] }, db => {
         db.items.push({ id: randomUUID(), role: "user", content: text, at: nowUser });
         db.items = db.items.slice(-100);
         return db;
       });
+      publishVoicePipelineEvent({ requestId, stage: "received", source: input.requestSource, detail: "Control Center received the command." });
       try {
         const hybrid = await runTwoTierHybridTurn({
           prompt: text,
-          macroExecutor: (toolName, toolArgs) => executeTool(toolName, toolArgs),
+          osSnapshot,
+          fastCommandResolver: (promptText, snapshot) => resolveBuiltinFastCommand(promptText, snapshot),
+          macroExecutor: async (toolName, toolArgs) => {
+            emitSse("tool_start", { tool: toolName, source: "macro" });
+            publishVoicePipelineEvent({ requestId, stage: "tool_start", source: input.requestSource, tool: toolName, detail: "Deterministic macro tool started." });
+            try {
+              const output = await executeTool(toolName, toolArgs);
+              publishVoicePipelineEvent({ requestId, stage: "tool_end", source: input.requestSource, tool: toolName, ok: output?.ok !== false && !output?.error, detail: "Deterministic macro tool returned." });
+              emitSse("tool_end", { tool: toolName, ok: output?.ok !== false && !output?.error });
+              return output;
+            } catch (error) {
+              publishVoicePipelineEvent({ requestId, stage: "tool_end", source: input.requestSource, tool: toolName, ok: false, detail: String(error?.message || error) });
+              throw error;
+            }
+          },
           fastInfer: async (promptText) => {
+            publishVoicePipelineEvent({ requestId, stage: "thinking", source: input.requestSource, detail: "Fast model is generating a plan." });
+            emitSse("status", { stage: "thinking", modelRole: "fast" });
             const observedSteps = [];
+            const tokenGate = createFastTokenGate();
             const result = await runAssistantTurn({
-              text: promptText, history, providerKind: "chat",
+              text: promptText, history, providerKind: "chat", osSnapshot,
+              onToken: streaming ? tokenGate.push : null,
               toolExecutor: async (toolName, toolArgs) => {
                 let output;
-                try { output = await executeTool(toolName, toolArgs); }
+                emitSse("tool_start", { tool: toolName, source: "llm" });
+                publishVoicePipelineEvent({ requestId, stage: "tool_start", source: input.requestSource, tool: toolName, detail: "Tool call started." });
+                try {
+                  output = await executeTool(toolName, toolArgs);
+                  publishVoicePipelineEvent({ requestId, stage: "tool_end", source: input.requestSource, tool: toolName, ok: output?.ok !== false && !output?.error, detail: "Tool call returned." });
+                  emitSse("tool_end", { tool: toolName, ok: output?.ok !== false && !output?.error });
+                }
                 catch (error) {
+                  publishVoicePipelineEvent({ requestId, stage: "tool_end", source: input.requestSource, tool: toolName, ok: false, detail: String(error?.message || error) });
+                  emitSse("tool_end", { tool: toolName, ok: false, error: String(error?.message || error) });
                   output = { error: String(error?.message || error) };
                   observedSteps.push({ tool: toolName, args: toolArgs, output });
                   throw error;
@@ -184,18 +325,30 @@ const server = http.createServer(async (req, res) => {
                 return output;
               }
             });
+            tokenGate.flush();
             const autoMacro = await observeSuccessfulWorkflow({ prompt: text, steps: observedSteps }).catch(() => null);
             if (autoMacro?.compiled) result.autoMacro = autoMacro;
             return result;
           },
           deepInfer: async (promptText) => {
+            publishVoicePipelineEvent({ requestId, stage: "thinking", source: input.requestSource, detail: "Analysis model is reasoning." });
+            emitSse("status", { stage: "thinking", modelRole: "analysis" });
             const observedSteps = [];
             const result = await runAssistantTurn({
-              text: promptText, history, providerKind: "research",
+              text: promptText, history, providerKind: "research", osSnapshot,
+              onToken: streaming ? token => emitSse("token", { text: token }) : null,
               toolExecutor: async (toolName, toolArgs) => {
                 let output;
-                try { output = await executeTool(toolName, toolArgs); }
+                emitSse("tool_start", { tool: toolName, source: "llm" });
+                publishVoicePipelineEvent({ requestId, stage: "tool_start", source: input.requestSource, tool: toolName, detail: "Tool call started." });
+                try {
+                  output = await executeTool(toolName, toolArgs);
+                  publishVoicePipelineEvent({ requestId, stage: "tool_end", source: input.requestSource, tool: toolName, ok: output?.ok !== false && !output?.error, detail: "Tool call returned." });
+                  emitSse("tool_end", { tool: toolName, ok: output?.ok !== false && !output?.error });
+                }
                 catch (error) {
+                  publishVoicePipelineEvent({ requestId, stage: "tool_end", source: input.requestSource, tool: toolName, ok: false, detail: String(error?.message || error) });
+                  emitSse("tool_end", { tool: toolName, ok: false, error: String(error?.message || error) });
                   output = { error: String(error?.message || error) };
                   observedSteps.push({ tool: toolName, args: toolArgs, output });
                   throw error;
@@ -231,6 +384,8 @@ const server = http.createServer(async (req, res) => {
             durationMs: hybrid.durationMs
           };
         }
+        publishVoicePipelineEvent({ requestId, stage: "response_ready", source: input.requestSource, provider: result.provider, model: result.model, detail: "AI response ready. " + (result.transcript?.length || 0) + " tool call(s) recorded." });
+        result.requestId = requestId;
         const roleTag = result.routing?.role && result.routing.role !== "primary" ? ` [${result.routing.role}]` : "";
         const meta = (result.provider || "model").toUpperCase() + " · " + (result.model || "") + roleTag;
         await updateJson("chats.json", { items: [] }, db => {
@@ -269,8 +424,15 @@ const server = http.createServer(async (req, res) => {
             }
           }
         }
-        send(res, 200, result);
+        publishVoicePipelineEvent({ requestId, stage: "complete", source: input.requestSource, provider: result.provider, model: result.model, detail: "Chat request completed." });
+        if (streaming) {
+          emitSse("done", { result });
+          res.end();
+        } else {
+          send(res, 200, result);
+        }
       } catch (err) {
+        publishVoicePipelineEvent({ requestId, stage: "error", source: input.requestSource, ok: false, detail: String(err?.message || err) });
         await updateJson("chats.json", { items: [] }, db => {
           db.items.push({
             id: randomUUID(),
@@ -282,6 +444,11 @@ const server = http.createServer(async (req, res) => {
           db.items = db.items.slice(-100);
           return db;
         });
+        if (streaming) {
+          emitSse("error", { message: String(err?.message || err) });
+          res.end();
+          return;
+        }
         throw err;
       }
       return;
@@ -390,8 +557,8 @@ const server = http.createServer(async (req, res) => {
 });
 
 await ensureStore();
-await startProcessMonitor({ intervalMs: 15_000 }).catch(err => console.error("ULTRON process monitor startup skipped:", err.message));
-await startProactiveEngine({
+void startProcessMonitor({ intervalMs: 15_000 }).catch(err => console.error("ULTRON process monitor startup skipped:", err.message));
+void startProactiveEngine({
   intervalMs: 60_000,
   dailyBriefingAt: process.env.ULTRON_DAILY_BRIEFING_AT || "09:00",
   readPowerStatus: () => executeTool("windows_power_status", {}),
@@ -399,8 +566,8 @@ await startProactiveEngine({
   speak: text => executeTool("windows_system_action", { action: "voice_speak", params: { text: String(text || "").slice(0, 360) } })
 }).catch(err => console.error("ULTRON proactive engine startup skipped:", err.message));
 await bootstrapMemoryDbFromJson().catch(err => console.error("ULTRON SQLite memory bootstrap skipped:", err.message));
-await syncWithHermes().catch(err => console.error("ULTRON Hermes startup sync skipped:", err.message));
-await runStartupLifecycle({ probeNative: false }).catch(err => console.error("ULTRON startup lifecycle check skipped:", err.message));
+void syncWithHermes().catch(err => console.error("ULTRON Hermes startup sync skipped:", err.message));
+void runStartupLifecycle({ probeNative: false }).catch(err => console.error("ULTRON startup lifecycle check skipped:", err.message));
 startRuntimeWatchdog(60_000);
 process.once("SIGINT", async () => {
   stopRuntimeWatchdog();

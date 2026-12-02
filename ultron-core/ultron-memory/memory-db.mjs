@@ -382,7 +382,58 @@ function escapeSqlLike(value) {
   return String(value || "").replace(/[\\%_]/g, "\\$&");
 }
 
-export function searchMemoryFTS(query, { tier = null, limit = 10 } = {}) {
+const BILINGUAL_SYNONYM_GROUPS = [
+  ["job", "jobs", "career", "hiring", "vacancy", "role", "জব", "চাকরি", "চাকরী", "কাজ"],
+  ["profile", "resume", "cv", "bio", "portfolio", "প্রোফাইল", "সিভি", "রেজুমে"],
+  ["skill", "skills", "experience", "tech", "স্কিল", "দক্ষতা", "অভিজ্ঞতা"],
+  ["browser", "web", "website", "chrome", "edge", "ব্রাউজার", "ওয়েব", "ওয়েব", "সাইট"],
+  ["laptop", "pc", "computer", "windows", "system", "ল্যাপটপ", "পিসি", "কম্পিউটার", "উইন্ডোজ"],
+  ["audio", "sound", "volume", "mic", "voice", "সাউন্ড", "ভলিউম", "শব্দ", "ভয়েস", "ভয়েস"],
+  ["file", "folder", "document", "downloads", "desktop", "ফাইল", "ফোল্ডার", "ডকুমেন্ট"],
+  ["memory", "remember", "note", "preference", "মেমরি", "মেমোরি", "মনে", "পছন্দ"]
+];
+
+function expandBilingualTerms(text) {
+  const norm = String(text || "").normalize("NFKC").toLowerCase();
+  const extra = [];
+  for (const group of BILINGUAL_SYNONYM_GROUPS) {
+    if (group.some(term => norm.includes(term))) {
+      extra.push(...group);
+    }
+  }
+  return extra.length ? norm + " " + extra.join(" ") : norm;
+}
+
+function buildSemanticVector(text) {
+  const expanded = expandBilingualTerms(text);
+  const vec = new Map();
+  const tokens = expanded.split(/[^\p{L}\p{M}\p{N}_]+/u).filter(t => t.length >= 2);
+  for (const tok of tokens) {
+    vec.set("w:" + tok, (vec.get("w:" + tok) || 0) + 2.0);
+    if (tok.length >= 3) {
+      for (let i = 0; i <= tok.length - 3; i++) {
+        const g = "g:" + tok.slice(i, i + 3);
+        vec.set(g, (vec.get(g) || 0) + 0.6);
+      }
+    }
+  }
+  return vec;
+}
+
+function cosineSimilarity(vecA, vecB) {
+  if (!vecA.size || !vecB.size) return 0;
+  let dot = 0, normA = 0, normB = 0;
+  for (const [k, v] of vecA.entries()) {
+    normA += v * v;
+    const bv = vecB.get(k);
+    if (bv) dot += v * bv;
+  }
+  for (const v of vecB.values()) normB += v * v;
+  if (!normA || !normB) return 0;
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
+export function searchMemoryFTS(query, { tier = null, limit = 10, semanticFallback = true } = {}) {
   const t0 = performance.now();
   const db = getMemoryDb();
   const safeLimit = Math.max(1, Math.min(Number(limit) || 10, 100));
@@ -441,13 +492,39 @@ export function searchMemoryFTS(query, { tier = null, limit = 10 } = {}) {
     }
   }
 
+  const items = rows.map(r => ({
+    ...rowToMemoryItem(r),
+    score: typeof r.rank === "number" ? +(-r.rank).toFixed(4) : 0
+  }));
+
+  let usedSemantic = false;
+  if (semanticFallback && items.length < safeLimit) {
+    const qVec = buildSemanticVector(cleanQuery);
+    if (qVec.size > 0) {
+      const seenIds = new Set(items.map(x => x.id));
+      const candidates = listMemories({ tier, limit: 250 });
+      const scored = [];
+      for (const c of candidates) {
+        if (seenIds.has(c.id)) continue;
+        const docText = [c.text, c.category, c.rootCause, c.verifiedFix, (c.tags || []).join(" ")].filter(Boolean).join(" ");
+        const sim = cosineSimilarity(qVec, buildSemanticVector(docText));
+        if (sim >= 0.14) {
+          scored.push({ ...c, score: +sim.toFixed(4), matchType: "semantic" });
+        }
+      }
+      scored.sort((a, b) => b.score - a.score);
+      const needed = safeLimit - items.length;
+      if (scored.length) {
+        items.push(...scored.slice(0, needed));
+        usedSemantic = true;
+      }
+    }
+  }
+
   return {
-    items: rows.map(r => ({
-      ...rowToMemoryItem(r),
-      score: typeof r.rank === "number" ? +(-r.rank).toFixed(4) : 0
-    })),
+    items,
     durationMs: +(performance.now() - t0).toFixed(3),
-    mode: usedFts ? "fts5" : "like"
+    mode: usedSemantic ? (usedFts ? "fts5+semantic" : "hybrid_semantic") : (usedFts ? "fts5" : "like")
   };
 }
 

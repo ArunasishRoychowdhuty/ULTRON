@@ -13,7 +13,6 @@ const {
   GGUF_STREAMER_EXE,
   discoverHybridModels,
   streamGgufSequentially,
-  buildHybridLlamaArgs,
   runTwoTierHybridTurn
 } = await import("../ultron-engines/ultron-local-llm/hybrid-streamer.mjs");
 
@@ -27,21 +26,7 @@ try {
   assert.equal(inv.streamerExe, GGUF_STREAMER_EXE);
   assert.equal(inv.streamerBuilt, true, "ultron_gguf_streamer.exe must be built");
 
-  // 2. Build hybrid llama-server args (prefix cache reuse + q4_0 KV + speculative draft flags)
-  const draftArgs = buildHybridLlamaArgs({
-    modelPath: "C:\\models\\qwen27b.gguf",
-    draftModelPath: "C:\\models\\qwen1.5b-draft.gguf",
-    draftMaxTokens: 8,
-    cacheReuseMinTokens: 256,
-    port: 18080
-  });
-  assert.ok(draftArgs.includes("--cache-reuse") && draftArgs.includes("256"));
-  assert.ok(draftArgs.includes("--spec-draft-model") && draftArgs.includes("--spec-draft-n-max"));
-  assert.ok(draftArgs.includes("--n-gpu-layers") && draftArgs.includes("0"));
-  assert.ok(draftArgs.includes("--load-mode") && draftArgs.includes("mmap"));
-  assert.ok(draftArgs.includes("--lazy-mode") && draftArgs.includes("on"));
-
-  // 3. Real C++20 GGUF sequential streaming benchmark on discovered GGUF blob
+  // 2. Real C++20 GGUF sequential streaming benchmark on discovered GGUF blob
   const target = inv.ollamaBlobs.find(b => b.roleHint === "fast_ram_resident") || inv.ollamaBlobs[0];
   if (target) {
     const streamRes = await streamGgufSequentially(target.path, { maxScanMB: 64, chunkMB: 4, minFreeMB: 256 });

@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { readJson, updateJson, logEvent, DATA_ROOT } from "../ultron-memory/store.mjs";
 import { appendAuditEntry } from "../ultron-memory/memory-db.mjs";
+import { tickAutopilotMissions } from "./autopilot-scheduler.mjs";
 
 const execFileAsync = promisify(execFile);
 const STATE_FILE = "proactive-engine-state.json";
@@ -252,6 +253,16 @@ export function createProactiveEngine({
         });
         state.lastDailyBriefingDate = today;
         result.actions.push({ type: "daily_briefing", ...notice });
+      }
+
+      const autopilotTick = await tickAutopilotMissions({
+        now: current,
+        isKillSwitchActive
+      }).catch(error => ({ skipped: false, triggered: [], error: String(error?.message || error) }));
+      if (autopilotTick.triggered?.length) {
+        for (const t of autopilotTick.triggered) {
+          result.actions.push({ type: "autopilot_mission", ...t });
+        }
       }
 
       state.lastCheckAt = current.toISOString();

@@ -9,6 +9,8 @@ import { searchMemoryFTS, recordEpisodicMemory, recordFailureMemory, appendAudit
 import { searchSystemGraph } from "../ultron-knowledge/system-graph.mjs";
 import { createMission, runMissionDag, getMission, buildDefaultMissionNodes, updateMissionStatus } from "../ultron-missions/mission-supervisor.mjs";
 import { normalizeTaskType, routeTask } from "./task-router.mjs";
+import { CORE_TOOL_DEFINITIONS, CORE_TOOL_MAPPINGS, resolveCoreToolCall } from "./core-tools.mjs";
+import { getNativeOsSnapshot } from "../ultron-desktop/native-client.mjs";
 import { getRecoveryStrategyCandidates, recordRecoveryOutcome } from "./adaptive-recovery.mjs";
 
 export const ROLE_PROMPTS = {
@@ -179,7 +181,17 @@ export function parseToolCallsFromMessage(message, offeredTools = []) {
   if (!toolsArray.length) {
     return { toolCalls: [], source: "none", cleanedContent: String(message?.content || "") };
   }
-  const allowedNames = new Set(toolsArray.map(t => t?.function?.name).filter(Boolean));
+  const allowedNames = new Set();
+  for (const t of toolsArray) {
+    const n = t?.function?.name;
+    if (!n) continue;
+    allowedNames.add(n);
+    if (CORE_TOOL_MAPPINGS[n]) {
+      for (const [legacyName] of Object.values(CORE_TOOL_MAPPINGS[n])) {
+        if (legacyName) allowedNames.add(legacyName);
+      }
+    }
+  }
 
   if (Array.isArray(message?.tool_calls) && message.tool_calls.length > 0) {
     const toolCalls = message.tool_calls.map((call, idx) => {
@@ -403,8 +415,9 @@ function expandLocalizedIntent(userText) {
   if (/(নোট\s*প্যাড|নোটপ্যাড|ক্যালকুলেটর|এক্সপ্লোরার|ক্রোম|এজ|ভিএস\s*কোড|সেটিংস)/u.test(q)) {
     aliases.push("notepad calculator explorer chrome edge vscode settings");
   }
-  if (/(ব্যাকগ্রাউন্ড|মনিটর|ইভেন্ট|এরর লগ|ইভেন্ট লগ|সার্চ ইনডেক্স|সব ফাইল|ডাউনলোড|ডকুমেন্ট|ডেস্কটপ|রিনেম|ট্র্যাশ|কপি কর|মুভ কর|সরাও|প্রসেস|উইনগেট|সফটওয়্যার|অ্যাপ ইনস্টল|অ্যাপ আপডেট|background monitor|event log|search index|find file|downloads|documents|desktop|process|winget|installed app)/u.test(q)) {
-    aliases.push("windows_file_search windows_user_files windows_processes windows_winget windows_installed_apps windows_system_inspect os_events search_index companion background monitor event log");
+  if (/(ব্যাকগ্রাউন্ড|মনিটর|ইভেন্ট|এরর লগ|ইভেন্ট লগ|সার্চ ইনডেক্স|সব ফাইল|ডাউনলোড|ডকুমেন্ট|ডেস্কটপ|রিনেম|ট্র্যাশ|কপি কর|মুভ কর|সরাও|প্রসেস|background monitor|event log|search index|find file|downloads|documents|desktop|process)/iu.test(q)) {
+    aliases.push("windows_file_search windows_user_files windows_processes windows_system_inspect os_events search_index companion background monitor event log"); }
+  if (/(উইনগেট|সফটওয়্যার|সফটওয়্যার|অ্যাপ ইনস্টল|অ্যাপ আপডেট|ইনস্টল|ইন্সটল|ফটো\s*শপ|winget|installed app|photoshop)/iu.test(q)) { aliases.push("windows_winget software package");
   }
   if (/(arduino|esp32|esp8266|espressif|serial|com\s*port|microcontroller|gpio|uart|আরডুইনো|আর্ডুইনো|ইএসপি|মাইক্রোকন্ট্রোলার|সিরিয়াল|সিরিয়াল|কম\s*পোর্ট)/iu.test(q)) {
     aliases.push("arduino esp32 serial COM port USB microcontroller GPIO UART hardware drivers");
@@ -432,8 +445,8 @@ export function isWindowsAgentIntent(userText, taskType = "") {
   const q = expandLocalizedIntent(userText);
   if (["system_control", "desktop_automation", "windows_control"].includes(String(taskType || "").toLowerCase())) return true;
   if (q.includes("[active target os window:")) return true;
-  const target = /(windows|desktop|downloads|documents|screen|window|pc|laptop|computer|app|apps|software|package|winget|process|processes|pid|notepad|calculator|explorer|chrome|edge|vscode|settings|audio|sound|volume|power|battery|network|wifi|service|printer|পিসি|কম্পিউটার|ল্যাপটপ|উইন্ডোজ|ডেস্কটপ|ডাউনলোড|ডকুমেন্ট|স্ক্রিন|অ্যাপ|সফটওয়্যার|প্রসেস|উইনগেট|নোটপ্যাড|ক্যালকুলেটর|এক্সপ্লোরার|ক্রোম|ব্রাউজার|সাউন্ড|শব্দ|ভলিউম|নেটওয়ার্ক|নেটওয়ার্ক|ওয়াইফাই|ওয়াইফাই|প্রিন্টার|সার্ভিস)/u.test(q) || /(arduino|esp32|esp8266|espressif|serial|com\s*port|microcontroller|gpio|uart|আরডুইনো|আর্ডুইনো|ইএসপি|মাইক্রোকন্ট্রোলার|সিরিয়াল|সিরিয়াল|কম\s*পোর্ট)/iu.test(q);
-  const action = /(open|launch|start|click|type|focus|minimi[sz]e|maximi[sz]e|restore|move|copy|rename|trash|delete|mkdir|list|find|search|inspect|check|show|read|capture|screenshot|restart|reboot|shutdown|stop|kill|close|install|upgrade|update|turn|set|change|lower|raise|reduce|increase|connect|disconnect|kholo|khulo|chalu|bondho|komao|barao|dekhao|dekho|check koro|খোলো|খুলে দাও|চালু|বন্ধ|ক্লিক|টাইপ|ফোকাস|দেখাও|দেখো|পরীক্ষা|চেক|খুঁজে|কপি|মুভ|সরাও|রিনেম|ডিলিট|রিস্টার্ট|রিবুট|বন্ধ কর|চালু কর|ইনস্টল|আপডেট|আপগ্রেড|কমাও|বাড়াও|বাড়াও|বদলাও|কমান|বাড়ান|বাড়ান)/u.test(q);
+  const target = /(windows|desktop|downloads|documents|screen|window|pc|laptop|computer|app|apps|software|package|winget|photoshop|vlc|gimp|blender|shotcut|process|processes|pid|notepad|calculator|explorer|chrome|edge|vscode|settings|audio|sound|volume|power|battery|network|wifi|service|printer|পিসি|কম্পিউটার|ল্যাপটপ|উইন্ডোজ|ডেস্কটপ|ডাউনলোড|ডকুমেন্ট|স্ক্রিন|অ্যাপ|সফটওয়্যার|সফটওয়্যার|ফটোশপ|প্রসেস|উইনগেট|নোটপ্যাড|ক্যালকুলেটর|এক্সপ্লোরার|ক্রোম|ব্রাউজার|সাউন্ড|শব্দ|ভলিউম|নেটওয়ার্ক|নেটওয়ার্ক|ওয়াইফাই|ওয়াইফাই|প্রিন্টার|সার্ভিস|ফটো(?!\s*শপ)|ছবি|পিকচার|photo(?!shop)|picture|image)/u.test(q) || /(arduino|esp32|esp8266|espressif|serial|com\s*port|microcontroller|gpio|uart|আরডুইনো|আর্ডুইনো|ইএসপি|মাইক্রোকন্ট্রোলার|সিরিয়াল|সিরিয়াল|কম\s*পোর্ট)/iu.test(q);
+  const action = /(open|launch|start|click|type|focus|minimi[sz]e|maximi[sz]e|restore|move|copy|rename|trash|delete|mkdir|list|find|search|inspect|check|show|read|capture|screenshot|restart|reboot|shutdown|stop|kill|close|install|upgrade|update|turn|set|change|lower|raise|reduce|increase|connect|disconnect|kholo|khulo|chalu|bondho|komao|barao|dekhao|dekho|check koro|খোলো|খুলে দাও|চালু|বন্ধ|ক্লিক|টাইপ|ফোকাস|দেখাও|দেখো|পরীক্ষা|চেক|খুঁজে|কপি|মুভ|সরাও|রিনেম|ডিলিট|রিস্টার্ট|রিবুট|বন্ধ কর|চালু কর|ইনস্টল|ইন্সটল|আপডেট|আপগ্রেড|এডিট|edit|কমাও|বাড়াও|বাড়াও|বদলাও|কমান|বাড়ান|বাড়ান)/u.test(q);
   if (target && ["coding", "deep_coding", "debugging", "test_generation"].includes(String(taskType || "").toLowerCase()) &&
       /(source code|codebase|script|module|function|class|workspace|repository|repo|ফাইলের কোড|কোড লিখ|কোডিং)/u.test(q)) return false;
   return target && action;
@@ -566,9 +579,9 @@ export function selectCompactToolsForPrompt(userText, history = []) {
     names.add("windows_serial_ports");
     names.add("windows_hardware_drivers");
   }
-  if (/\b(windows_winget|winget|package|packages|install|upgrade)\b|উইনগেট|ইনস্টল|আপগ্রেড/u.test(q)) {
+  if (/\b(windows_winget|winget|package|packages|install|upgrade|photoshop)\b|উইনগেট|ইনস্টল|ইন্সটল|আপগ্রেড|ফটো\s*শপ/u.test(q)) {
     names.add("windows_winget");
-    names.add("windows_installed_apps");
+    names.add("windows_installed_apps"); } if (/(ফটো(?!\s*শপ)|ছবি|পিকচার|photo(?!shop)|picture|image)/iu.test(q) && /(এডিট|খোঁজ|খুজ|দেখাও|ওপেন|খোলো|edit|open|find|search|crop|resize)/iu.test(q)) { names.add("windows_file_search"); names.add("windows_user_files"); names.add("windows_installed_apps"); names.add("launch_app");
   }
   if (/\b(windows_cli_hub|cli[-_\s]?anything|cli[-_\s]?hub|harness)\b/u.test(q)) {
     names.add("windows_cli_hub");
@@ -598,6 +611,9 @@ export function selectCompactToolsForPrompt(userText, history = []) {
     names.add("windows_release_inputs");
   }
   if (/\b(mission|dag|checkpoint|resume|task)\b/.test(q)) names.add("mission_status");
+  if (/\b(job|jobs|career|profile|resume|cv|workflow|goal|apply|hiring)\b|জব|চাকরি|চাকরী|প্রোফাইল|সিভি|রেজুমে|ওয়ার্কফ্লো|ওয়ার্কফ্লো/u.test(q)) {
+    for (const n of ["get_owner_profile", "save_owner_profile", "run_goal_workflow", "browser_open", "browser_navigate", "browser_snapshot", "escalate_capability_gap"]) names.add(n);
+  }
   if (/\b(engineer|engineering|inspect|patch|diff)\b|ultron\s+engineering\s+engine/i.test(q)) {
     for (const n of ["engineering_status", "engineering_inspect", "engineering_propose_changes"]) names.add(n);
   }
@@ -606,6 +622,108 @@ export function selectCompactToolsForPrompt(userText, history = []) {
   if (/\b(mujoco|render|3d|sim)\b/.test(q)) names.add("mujoco_render");
   if (!names.size) return [];
   return toolDefinitions.filter(t => names.has(t.function?.name)).map(compactToolSchema);
+}
+
+export function requestJsonStream(urlStr, headers, payload, timeoutMs, onToken) {
+  return new Promise((resolve, reject) => {
+    const target = new URL(urlStr);
+    const transport = target.protocol === "https:" ? https : http;
+    const req = transport.request(target, {
+      method: "POST",
+      headers: { ...headers, "content-length": Buffer.byteLength(payload, "utf8"), accept: "text/event-stream, application/json" }
+    });
+    let buffer = "", raw = "", streamSeen = false, settled = false;
+    const message = { role: "assistant", content: "", tool_calls: [] };
+    const finish = (error = null, value = null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) reject(error); else resolve(value);
+    };
+    const consumePayload = data => {
+      if (!data || data === "[DONE]") return data === "[DONE]";
+      let parsed;
+      try { parsed = JSON.parse(data); } catch { return false; }
+      const choice = parsed?.choices?.[0];
+      if (!choice) return false;
+      const delta = choice.delta || choice.message || {};
+      if (typeof delta.content === "string" && delta.content) {
+        message.content += delta.content;
+        try { onToken?.(delta.content); } catch {}
+      }
+      for (const item of (Array.isArray(delta.tool_calls) ? delta.tool_calls : [])) {
+        const index = Math.max(0, Number(item.index) || 0);
+        while (message.tool_calls.length <= index) {
+          message.tool_calls.push({ id: "", type: "function", function: { name: "", arguments: "" } });
+        }
+        const targetCall = message.tool_calls[index];
+        if (item.id) targetCall.id = item.id;
+        if (item.type) targetCall.type = item.type;
+        if (item.function?.name) targetCall.function.name += item.function.name;
+        if (typeof item.function?.arguments === "string") targetCall.function.arguments += item.function.arguments;
+      }
+      if (choice.finish_reason) message.finish_reason = choice.finish_reason;
+      streamSeen = true;
+      return false;
+    };
+    const consumeEvent = eventText => {
+      const data = eventText.split(/\r?\n/)
+        .filter(line => line.startsWith("data:"))
+        .map(line => line.slice(5).trimStart()).join("\n");
+      return consumePayload(data);
+    };
+    const timer = setTimeout(() => {
+      req.destroy(new Error("Model stream timed out after " + timeoutMs + " ms"));
+    }, timeoutMs);
+    req.on("response", res => {
+      res.setEncoding("utf8");
+      res.on("data", chunk => {
+        raw += chunk;
+        buffer += chunk;
+        let split;
+        while ((split = buffer.search(/\r?\n\r?\n/)) >= 0) {
+          const eventText = buffer.slice(0, split);
+          const separator = buffer.slice(split).match(/^\r?\n\r?\n/)[0];
+          buffer = buffer.slice(split + separator.length);
+          if (consumeEvent(eventText)) {
+            res.destroy();
+            finish(null, message);
+            return;
+          }
+        }
+      });
+      res.on("end", () => {
+        if (settled) return;
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          const error = new Error("Model provider returned HTTP " + res.statusCode + ": " + raw.slice(0, 1500));
+          error.status = res.statusCode; error.raw = raw;
+          return finish(error);
+        }
+        if (buffer.trim()) consumeEvent(buffer);
+        if (!streamSeen) {
+          try {
+            const parsed = JSON.parse(raw);
+            const full = parsed?.choices?.[0]?.message;
+            if (full) {
+              Object.assign(message, full);
+              if (typeof full.content === "string" && full.content) {
+                try { onToken?.(full.content); } catch {}
+              }
+              return finish(null, message);
+            }
+          } catch {}
+          const error = new Error("Model provider returned an empty or invalid streaming response.");
+          error.status = res.statusCode; error.raw = raw;
+          return finish(error);
+        }
+        finish(null, message);
+      });
+      res.on("error", error => finish(error));
+    });
+    req.setTimeout(timeoutMs, () => req.destroy(new Error("Model stream timed out after " + timeoutMs + " ms")));
+    req.on("error", error => finish(error));
+    req.end(payload);
+  });
 }
 
 function requestJsonPost(urlStr, headers, payload, timeoutMs) {
@@ -645,62 +763,83 @@ async function fetchCompletion(provider, body) {
   return requestJsonPost(endpoint(provider.apiBase), headers, JSON.stringify(body), timeoutMs);
 }
 
-async function completion(provider, messages, tools = false) {
+async function fetchCompletionStream(provider, body, onToken) {
+  const headers = { "content-type": "application/json" };
+  if (provider.apiKey) headers.authorization = "Bearer " + provider.apiKey;
+  const localTimeoutMs = Math.max(60000, Number(process.env.ULTRON_LOCAL_TIMEOUT_MS) || 900000);
+  const timeoutMs = provider.provider === "local" ? localTimeoutMs : 120000;
+  return requestJsonStream(endpoint(provider.apiBase), headers, JSON.stringify(body), timeoutMs, onToken);
+}
+
+async function completion(provider, messages, tools = false, options = {}) {
   const toolsList = Array.isArray(tools) ? tools : (tools ? toolDefinitions : []);
-  const body = { model: provider.model, messages, temperature: 0.35, stream: false };
+  const streaming = typeof options.onToken === "function";
+  const body = { model: provider.model, messages, temperature: 0.35, stream: streaming };
   if (provider.provider === "local") {
     body.max_tokens = Math.max(128, Number(process.env.ULTRON_LOCAL_MAX_TOKENS) || 896);
     const envEffort = String(process.env.ULTRON_LOCAL_REASONING_EFFORT || "").trim();
     const effort = envEffort
       ? envEffort
       : ((provider.reasoningMode && provider.reasoningMode !== "default") ? provider.reasoningMode : "none");
-    if (effort && effort !== "default") {
-      body.reasoning_effort = effort;
-    }
+    if (effort && effort !== "default") body.reasoning_effort = effort;
   }
   if (toolsList.length) {
     body.tools = toolsList;
     body.tool_choice = "auto";
   }
 
-  let { response, raw } = await fetchCompletion(provider, body);
+  let streamMessage = null;
+  let response = null;
+  let raw = "";
+  const request = async requestBody => {
+    if (streaming && requestBody.stream !== false) {
+      try {
+        streamMessage = await fetchCompletionStream(provider, requestBody, options.onToken);
+        return { response: { ok: true, status: 200 }, raw: "" };
+      } catch (error) {
+        if (streamMessage?.content || (error.status && ![400, 422, 501].includes(error.status))) throw error;
+        const fallback = await fetchCompletion(provider, { ...requestBody, stream: false });
+        streamMessage = null;
+        return fallback;
+      }
+    }
+    return fetchCompletion(provider, requestBody);
+  };
+  ({ response, raw } = await request(body));
 
-  // Retry without `reasoning_effort` if a strict OpenAI-compatible local server rejects the field.
   if (!response.ok && provider.provider === "local" && body.reasoning_effort !== undefined && [400, 422].includes(response.status) && !/tool|context/i.test(raw)) {
     delete body.reasoning_effort;
-    ({ response, raw } = await fetchCompletion(provider, body));
+    ({ response, raw } = await request(body));
   }
 
-  // Small local servers/templates sometimes reject OpenAI `tools` with 400/422/501;
-  // retry without native tools using <tool_call> prompt guidance so fallback parser handles it.
   if (!response.ok && provider.provider === "local" && toolsList.length && [400, 422, 501].includes(response.status)) {
     const fallbackMessages = messages.map((m, idx) =>
       idx === 0 && m.role === "system"
         ? { ...m, content: String(m.content || "") + buildPromptToolFallbackSystem(toolsList) }
         : m
     );
-    ({ response, raw } = await fetchCompletion(provider, {
-      model: provider.model,
-      messages: fallbackMessages,
-      temperature: 0.25,
-      stream: false,
-      ...(body.reasoning_effort ? { reasoning_effort: body.reasoning_effort } : {})
+    ({ response, raw } = await request({
+      model: provider.model, messages: fallbackMessages, temperature: 0.25,
+      stream: streaming, ...(body.reasoning_effort ? { reasoning_effort: body.reasoning_effort } : {})
     }));
     if (!response.ok && body.reasoning_effort !== undefined && [400, 422].includes(response.status)) {
-      ({ response, raw } = await fetchCompletion(provider, {
-        model: provider.model,
-        messages: fallbackMessages,
-        temperature: 0.25,
-        stream: false
+      ({ response, raw } = await request({
+        model: provider.model, messages: fallbackMessages, temperature: 0.25, stream: false
       }));
     }
   }
 
   if (!response.ok) throw new Error("Model provider returned HTTP " + response.status + ": " + raw.slice(0, 1500));
-  let data;
-  try { data = JSON.parse(raw); } catch { throw new Error("Model provider returned invalid JSON."); }
-  const message = data.choices?.[0]?.message;
+  let message = streamMessage;
+  if (!message) {
+    let data;
+    try { data = JSON.parse(raw); } catch { throw new Error("Model provider returned invalid JSON."); }
+    message = data.choices?.[0]?.message;
+  }
   if (!message) throw new Error("No assistant message returned by model provider.");
+  if (streaming && !streamMessage && typeof message.content === "string" && message.content) {
+    try { options.onToken(message.content); } catch {}
+  }
   return message;
 }
 
@@ -789,35 +928,90 @@ export async function handleAssistantToolOutcome({ toolName, result, error = nul
   return { failed: false };
 }
 
-function buildCompactLocalSystemPrompt(role, offeredTools) {
+export function formatLiveOsContext(snapshot) {
+  if (!snapshot?.metrics) return "";
+  const metrics = snapshot.metrics;
+  const windows = Array.isArray(snapshot.windows) ? snapshot.windows.slice(0, 5) : [];
+  const active = windows.find(w => w.foreground === true) || null;
+  const activeTitle = String(active?.title || metrics.foregroundTitle || "Unknown");
+  const activeProcess = String(active?.processPath || "").split(/[\\\\/]/).pop() || "unknown process";
+  const visible = windows.filter(w => w.title || w.processPath).slice(0, 4)
+    .map(w => {
+      const title = String(w.title || "(untitled)").replace(/[\\r\\n|]/g, " ").slice(0, 68);
+      const process = String(w.processPath || "").split(/[\\\\/]/).pop() || "unknown";
+      return title + " [" + process + "]";
+    });
+  const free = Number(metrics.availRamGB);
+  const total = Number(metrics.totalRamGB);
+  const power = metrics.power || {};
+  const battery = power.hasBattery === true && Number.isFinite(Number(power.batteryPercent))
+    ? "battery " + Number(power.batteryPercent) + "%" + (power.acOnline ? " (AC)" : "")
+    : (power.acOnline ? "AC power" : "battery unknown");
+  return [
+    "Active window: " + activeTitle.replace(/[\r\n|]/g, " ").slice(0, 90) + " [" + activeProcess + "]; HWND " + String(active?.hwnd || metrics.foregroundHwnd || 0),
+    "Visible windows: " + (visible.length ? visible.join("; ") : "none reported"),
+    "System RAM: " + (Number.isFinite(free) ? free.toFixed(2) : "?") + "/" + (Number.isFinite(total) ? total.toFixed(2) : "?") + " GB free/total; " + battery
+  ].join("\n");
+}
+
+function buildCompactLocalSystemPrompt(role, offeredTools, userText = "") {
   const responseGuidance = "Response contract: Answer in the same language as the user's latest message unless they request another language. Start with the direct answer; avoid greetings, filler, repeated conclusions and generic praise. Be accurate and useful, not merely brief. Separate verified facts from estimates and assumptions; never invent tool results, sources, capabilities, file changes or successful actions. If information is missing, state exactly what is unknown and ask only one necessary clarification. For calculations, check the arithmetic. For technical explanations, give the cause, practical fix and verification step. For complex tasks, use clear headings or ordered steps; for simple questions, use a short natural answer. If a tool was used, report only its confirmed outcome and any remaining limitation.";
   const rolePrompt = role !== "orchestrator"
     ? (ROLE_PROMPTS[role] || ROLE_PROMPTS.orchestrator)
     : "You are ULTRON, unified personal AI and Windows HostAgent. When offered tools can inspect hardware/OS or run an app workflow, ALWAYS call the tool now rather than answering from memory or printing code. Finish all requested steps (e.g. discover browser AND open URL) before giving your final reply. Prefer run_app_workflow and typed OS APIs before UIA/input. Never invent results.";
   const names = new Set((offeredTools || []).map(t => t?.function?.name).filter(Boolean));
   const parts = [rolePrompt, responseGuidance];
+  if (names.has("win_ui")) {
+    parts.push("You receive a fresh LIVE WINDOWS CONTEXT snapshot in the system message on every turn (foreground window, a few visible windows, RAM and battery). Trust its timestamped facts for the first action; do not spend a tool round calling windows_list or metrics only to discover what is already shown. Use win_ui/win_input/win_app directly for the requested operation, and re-inspect only when the operation may have changed the target.");
+  }
   if (names.has("windows_list")) {
     parts.push("Preserve every windows_list row once with exact title, processPath, className and bounds; never infer apps from shared window class.");
   }
-  if (names.has("mirage_analyze_desktop")) {
+  if (names.has("mirage_analyze_desktop") || (names.has("win_ui") && /\b(mirage|vision|object|detect)\b|মিরাজ/iu.test(userText))) {
     parts.push("Mirage detects objects/boxes only, never OCR or UI text; use UIA for text.");
   }
-  if (names.has("run_app_workflow")) {
+  if (names.has("win_app") && /\b(install|upgrade|winget|package|packages|photoshop|software)\b|উইনগেট|ইনস্টল|ইন্সটল|আপগ্রেড|ফটোশপ|সফটওয়্যার|সফটওয়্যার/iu.test(userText)) { parts.push("For software install, search, or upgrade requests (including third-party apps like Photoshop), ALWAYS call win_app now instead of refusing from memory: first call win_app(action='winget_search', query='<app>') to find exact package IDs, then inspect with win_app(action='winget_show', id='<id>', scope='user') or install with win_app(action='winget_install', id='<id>'). Report the exact verified WinGet result, package ID, and any scope, Administrator/UAC, or subscription requirement honestly. If winget_install returns preflightBlocked with storeEligible=true, NEVER tell the user to open Microsoft Store themselves—call win_app(action='winget_open_store', id='<id>') right now so ULTRON opens that product directly in Microsoft Store and inspects what Store displays; only ask the owner for Adobe/Microsoft sign-in, subscription purchase, or UAC approval."); if (names.has("win_file") && /(ফটো(?!\s*শপ)|ছবি|পিকচার|photo(?!shop)|picture|image|edit|এডিট)/iu.test(userText)) parts.push("For mixed install + photo edit requests in Bengali or Banglish (e.g. 'ফটোশপ ইন্সটল করে এডিট কর আমার ফটো' = install Photoshop and edit my photo; 'install kore edit kor amar photo' = same): (1) search short app name via win_app(action='winget_search', query='Photoshop'), then winget_show/winget_install, (2) check installed photo editors via win_app(action='list'), and (3) search/list user photos via win_file(action='list' or 'search', scope='desktop'/'downloads'/'documents'). Never refuse Banglish phrases or invent screenshots/images; explain the exact verified WinGet result and found files/editors clearly in simple factual prose."); }
+  if (names.has("run_app_workflow") || ((names.has("win_app") || names.has("win_browser")) && /\b(youtube|yt|song|music|video|play|watch|listen)\b|ইউটিউব|গান|ভিডিও|চালা/iu.test(userText))) {
     parts.push("You can search for and open a relevant YouTube song/video using run_app_workflow(app='browser', action='youtube_play', query='<song>'). Opening a search or video page is NOT proof that playback started. Only claim that media is playing when the tool result explicitly has playbackVerified=true. If the page opened but playbackVerified is false, tell the user playback could not be verified and do not repeat the same youtube_play action.");
   }
   return parts.join(" ");
 }
 
-export async function runAssistantTurn({ text, history = [], role = "orchestrator", providerKind = "chat", allowedToolNames = null, toolExecutor = executeTool }) {
+function resolveAssistantCall(call) {
+  const parsedArgs = safeParseToolArguments(call?.function?.arguments);
+  const name = String(call?.function?.name || "");
+  return CORE_TOOL_MAPPINGS[name]
+    ? resolveCoreToolCall(name, parsedArgs)
+    : { toolName: name, args: parsedArgs, coreTool: name, action: String(parsedArgs.action || "") };
+}
+
+function isYoutubeCall(call) {
+  try {
+    const resolved = resolveAssistantCall(call);
+    return resolved.toolName === "run_app_workflow" && String(resolved.args.action || "").toLowerCase() === "youtube_play";
+  } catch { return false; }
+}
+
+export async function runAssistantTurn({ text, history = [], role = "orchestrator", providerKind = "chat", allowedToolNames = null, toolExecutor = executeTool, osSnapshot = null, onToken = null }) {
   const provider = await resolveProvider(providerKind, { text });
   const compact = provider.provider === "local";
-  let offeredTools = compact ? selectCompactToolsForPrompt(text, history) : [...toolDefinitions];
+  const selectedCompact = (compact && !Array.isArray(allowedToolNames)) ? selectCompactToolsForPrompt(text, history) : null;
+  let offeredTools = (compact && !Array.isArray(allowedToolNames) && selectedCompact.length === 0)
+    ? []
+    : (compact ? [...CORE_TOOL_DEFINITIONS] : [...toolDefinitions]);
   if (Array.isArray(allowedToolNames)) {
     const allowed = new Set(allowedToolNames);
-    offeredTools = offeredTools.filter(tool => allowed.has(tool.function?.name));
+    offeredTools = toolDefinitions.filter(tool => allowed.has(tool.function?.name)); if (compact) offeredTools = offeredTools.map(compactToolSchema);
+  }
+  if (!Array.isArray(allowedToolNames) && compact && selectedCompact?.length) {
+    const compactAllowed = new Set(selectedCompact.map(t => t?.function?.name).filter(Boolean));
+    offeredTools = offeredTools.filter(core => Object.values(CORE_TOOL_MAPPINGS[core.function.name] || {}).some(([legacyName]) => compactAllowed.has(legacyName)));
   }
   const context = await buildContext(text, { compact });
-  const system = compact ? buildCompactLocalSystemPrompt(role, offeredTools) : (ROLE_PROMPTS[role] || ROLE_PROMPTS.orchestrator);
+  const snapshot = osSnapshot || (process.platform === "win32" ? await getNativeOsSnapshot().catch(() => null) : null);
+  const liveOsContext = formatLiveOsContext(snapshot);
+  const system = (compact ? buildCompactLocalSystemPrompt(role, offeredTools, text) : (ROLE_PROMPTS[role] || ROLE_PROMPTS.orchestrator)) +
+    (liveOsContext ? "\n\nLIVE WINDOWS CONTEXT (read-only snapshot; use it before asking for another inspection tool):\n" + liveOsContext : "");
   const historySlice = compact
     ? history.slice(-4).map(m => ({ role: m.role, content: String(m.content || "").slice(0, 280) }))
     : history.slice(-16);
@@ -830,7 +1024,7 @@ export async function runAssistantTurn({ text, history = [], role = "orchestrato
   const failedCalls = [];
   let lastSucceededSig = "";
   for (let round = 0; round < 7; round++) {
-    const message = await completion(provider, messages, offeredTools);
+    const message = await completion(provider, messages, offeredTools, { onToken });
     const parsed = parseToolCallsFromMessage(message, offeredTools);
 
     if (!parsed.toolCalls.length) {
@@ -882,12 +1076,17 @@ export async function runAssistantTurn({ text, history = [], role = "orchestrato
       return { answer, provider: provider.provider, model: provider.model, routing, transcript };
     }    const redundantAfterPlayback =
       alreadyPlayed &&
-      parsed.toolCalls.every(c => ["run_app_workflow", "search_memory", "adaptive_recovery_stats"].includes(c.function.name));
+      parsed.toolCalls.every(c => {
+        try {
+          const resolved = resolveAssistantCall(c);
+          return ["run_app_workflow", "search_memory", "adaptive_recovery_stats"].includes(resolved.toolName);
+        } catch { return false; }
+      });
     if (
       redundantAfterPlayback || (
       parsed.toolCalls.length === 1 &&
       lastSucceededSig &&
-      `${parsed.toolCalls[0].function.name}:${JSON.stringify(safeParseToolArguments(parsed.toolCalls[0].function.arguments))}` === lastSucceededSig
+      (() => { try { const resolved = resolveAssistantCall(parsed.toolCalls[0]); return `${resolved.toolName}:${JSON.stringify(resolved.args)}` === lastSucceededSig; } catch { return false; } })()
       )
     ) {
       const summaryMsg = await completion(
@@ -915,30 +1114,30 @@ export async function runAssistantTurn({ text, history = [], role = "orchestrato
       let result;
       let thrownError = null;
       let parsedArgs = {};
+      let resolved = { toolName: String(call.function.name || ""), args: {}, coreTool: String(call.function.name || ""), action: "" };
       try {
-        parsedArgs = safeParseToolArguments(call.function.arguments);
-        result = await toolExecutor(call.function.name, parsedArgs);
+        resolved = resolveAssistantCall(call);
+        parsedArgs = resolved.args;
+        result = await toolExecutor(resolved.toolName, parsedArgs);
       } catch (err) {
         thrownError = err.message;
         result = { error: err.message };
       }
       const outcome = await handleAssistantToolOutcome({
-        toolName: call.function.name,
+        toolName: resolved.toolName,
         result,
         error: thrownError,
         failedCalls
       });
-      if (outcome.failed && !Array.isArray(allowedToolNames)) {
-        offeredTools = unlockRecoveryToolsForTurn(offeredTools, { compact });
-      }
-      const unverifiedYoutubeAction = call.function.name === "run_app_workflow" && String(parsedArgs.action || "").toLowerCase() === "youtube_play" && result?.playbackVerified !== true;
+      const unverifiedYoutubeAction = resolved.toolName === "run_app_workflow" &&
+        String(parsedArgs.action || "").toLowerCase() === "youtube_play" && result?.playbackVerified !== true;
       lastSucceededSig = (!unverifiedYoutubeAction && !outcome.failed && result?.ok !== false)
-        ? `${call.function.name}:${JSON.stringify(parsedArgs)}`
+        ? `${resolved.toolName}:${JSON.stringify(parsedArgs)}`
         : "";
       const toolPayload = outcome.failed && result && typeof result === "object" && !Array.isArray(result)
-        ? { ...result, _recoveryHint: outcome.recoveryHint }
+        ? { ...result, _recoveryHint: result.preflightBlocked ? (result.storeEligible && result.storeProductId ? `WinGet CLI cannot install this Microsoft Store package silently (0x8A150010). Do NOT tell the user to open Microsoft Store themselves—call win_app(action='winget_open_store', id='${result.storeProductId}') now so ULTRON opens it directly in Microsoft Store and inspects the screen!` : "Package installation is blocked by verified system/subscription prerequisites. Do NOT retry with another scope or call browser_open/windows_list; summarize the exact blocker clearly to the user.") : (resolved.toolName === "windows_winget" && result.action === "search" && result.count === 0 ? "Search found 0 WinGet packages for that query. Retry ONLY once with a short app name (e.g. query='Photoshop'), or check installed apps/files instead of repeating the same query." : outcome.recoveryHint) }
         : result;
-      transcript.push({ tool: call.function.name, result: toolPayload });
+      transcript.push({ tool: resolved.toolName, coreTool: resolved.coreTool, action: resolved.action, result: toolPayload });
       messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(toolPayload).slice(0, compact ? 3200 : 20000) });
     }
   }

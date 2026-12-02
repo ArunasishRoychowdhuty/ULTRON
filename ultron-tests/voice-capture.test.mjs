@@ -49,6 +49,9 @@ assert.equal(swBn.switchLanguageTo, "bn-IN");
 const bnOpenTools = new Set(selectCompactToolsForPrompt("ওপেন নোটপ্যাড").map(x => x.function.name));
 assert.ok(bnOpenTools.has("launch_app"), "Bengali transliterated 'ওপেন নোটপ্যাড' should select launch_app");
 assert.equal(isWindowsAgentIntent("নোটপ্যাড খোলো"), true);
+const bnPsNorm = normalizeVoiceTranscript("ফটো শপ ইন স্টল করে এডিট কর আমার ফটো", "auto");
+assert.match(bnPsNorm.commandText, /ফটোশপ/);
+assert.match(bnPsNorm.commandText, /ইনস্টল/);
 
 // 4. Always-On voice state transitions & transcript recording
 await setVoiceControl({ mode: "always_on", language: "auto", whisperModel: "base", autoSend: true, useHardwareDaemon: false });

@@ -192,6 +192,10 @@ function startAgent() {
     stdio: ["pipe", "pipe", "pipe"]
   });
   child = proc;
+  proc.unref?.();
+  proc.stdin?.unref?.();
+  proc.stdout?.unref?.();
+  proc.stderr?.unref?.();
   stdoutBuffer = "";
   stderrTail = "";
 
@@ -305,6 +309,34 @@ export function runNativeAgentCommand(command, args = {}, options = {}) {
   return result;
 }
 
+/** Read a bounded foreground-window + RAM + battery snapshot over the already-running native pipe. */
+export async function getNativeOsSnapshot({ windowLimit = 5, timeoutMs = 3500 } = {}) {
+  const result = await runNativeAgentCommand("context", {
+    windowLimit: Math.max(1, Math.min(8, Math.round(Number(windowLimit) || 5)))
+  }, { timeoutMs });
+  if (!result?.ok || !result.metrics || !Array.isArray(result.windows)) {
+    throw new Error(result?.error || "Native OS context snapshot was incomplete.");
+  }
+  return {
+    ok: true,
+    capturedAt: new Date().toISOString(),
+    metrics: result.metrics,
+    windows: result.windows.slice(0, 8)
+  };
+}
+
+/** List processes using the persistent native process enumerator (RAM-sorted). */
+export async function getNativeProcessSnapshot({ query = "", limit = 25 } = {}) {
+  const result = await runNativeAgentCommand("processes", {
+    query: String(query || "").slice(0, 120),
+    limit: Math.max(1, Math.min(100, Math.round(Number(limit) || 25)))
+  }, { timeoutMs: 5000 });
+  if (!result?.ok || !Array.isArray(result.processes)) {
+    throw new Error(result?.error || "Native process inventory was incomplete.");
+  }
+  return result;
+}
+
 export async function releaseNativeInputs(options = {}) {
   return await runNativeAgentCommand("release_all", {
     trackedOnly: Boolean(options.trackedOnly),
@@ -323,13 +355,13 @@ export async function shutdownNativeAgent() {
       settled = true;
       resolve();
     };
+    proc.ref?.();
     proc.once("close", finish);
     try { proc.stdin.end(); } catch { proc.kill(); }
     const timer = setTimeout(() => {
       if (proc.exitCode === null) proc.kill();
       finish();
     }, 1200);
-    timer.unref?.();
   });
   return { stopped: true, wasRunning: true };
 }

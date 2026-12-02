@@ -6,6 +6,8 @@ import { spawn } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
 import { readJson, updateJson, APP_ROOT, DATA_ROOT, WORKSPACE_ROOT, logEvent, assertNoSymlinkPath, resolveSafeProject as resolveProject, assertSafeProjectPath } from "../ultron-memory/store.mjs";
 import { addMemoryRecord, searchMemoryFTS, appendAuditEntry } from "../ultron-memory/memory-db.mjs";
+import { getOwnerProfile, saveOwnerProfile, formatOwnerProfileContext } from "../ultron-memory/owner-profile.mjs";
+import { runGoalWorkflow } from "../ultron-orchestrator/goal-workflow.mjs";
 import { getSystemGraphStatus, searchSystemGraph, refreshSystemGraphIfChanged } from "../ultron-knowledge/system-graph.mjs";
 import { syncWithHermes, syncHermesMemory } from "../ultron-memory/hermes-sync.mjs";
 import { getEngineeringStatus, runEngineeringInspect, runEngineeringPropose } from "../../ultron-engines/ultron-code-engine/bridge.mjs";
@@ -85,7 +87,7 @@ export const toolDefinitions = [
   { type:"function", function:{ name:"windows_installed_apps", description:"List or search safe installed Windows desktop and Store applications beyond the core presets.", parameters:{type:"object",properties:{query:{type:"string",maxLength:120},limit:{type:"integer",minimum:1,maximum:100},refresh:{type:"boolean"}},additionalProperties:false} } },
   { type:"function", function:{ name:"windows_processes", description:"Monitor running Windows processes (sort by memory/cpu/name/pid) or safely close/stop non-critical user-session processes.", parameters:{type:"object",properties:{action:{type:"string",enum:["list","stop"]},query:{type:"string",maxLength:120},sortBy:{type:"string",enum:["memory","cpu","name","pid"]},limit:{type:"integer",minimum:1,maximum:100},pid:{type:"integer"},name:{type:"string",maxLength:120},purpose:{type:"string",maxLength:300},force:{type:"boolean"},dryRun:{type:"boolean"}},required:["action"],additionalProperties:false} } },
   { type:"function", function:{ name:"windows_process_monitor", description:"Inspect and control ULTRON background duplicate-process watcher for OpenTTD and Adobe apps. It polls every 15 seconds and logs duplicate instances.", parameters:{type:"object",properties:{action:{type:"string",enum:["status","snapshot","start","stop"]},intervalMs:{type:"integer",minimum:15000,maximum:120000}},required:["action"],additionalProperties:false} } },
-  { type:"function", function:{ name:"windows_winget", description:"Check winget status, search/list/inspect packages, view upgrades, or install/upgrade packages by exact ID (user scope default; uninstall is blocked).", parameters:{type:"object",properties:{action:{type:"string",enum:["status","list","search","upgrades","show","install","upgrade"]},query:{type:"string",maxLength:100},id:{type:"string",maxLength:120},scope:{type:"string",enum:["user","machine"]},limit:{type:"integer",minimum:1,maximum:50},dryRun:{type:"boolean"}},required:["action"],additionalProperties:false} } },
+  { type:"function", function:{ name:"windows_winget", description:"Check winget status, search/list/inspect packages, view upgrades, or install/upgrade packages by exact ID (user scope default; uninstall is blocked).", parameters:{type:"object",properties:{action:{type:"string",enum:["status","list","search","upgrades","show","install","upgrade","open_store"]},query:{type:"string",maxLength:100},id:{type:"string",maxLength:120},scope:{type:"string",enum:["user","machine"]},limit:{type:"integer",minimum:1,maximum:50},dryRun:{type:"boolean"}},required:["action"],additionalProperties:false} } },
   { type:"function", function:{ name:"windows_cli_hub", description:"Browse local/registry CLI-Anything software harnesses (GIMP, Blender, Shotcut, Audacity, etc.) and safely install verified local harnesses into ULTRON's Python venv.", parameters:{type:"object",properties:{action:{type:"string",enum:["status","local_harnesses","list","search","info","install"]},query:{type:"string",maxLength:100},name:{type:"string",maxLength:64},limit:{type:"integer",minimum:1,maximum:100},dryRun:{type:"boolean"}},required:["action"],additionalProperties:false} } },
   { type:"function", function:{ name:"windows_system_action", description:"Execute a typed, allowlisted Windows user-session system or voice operation (audio_volume, set_power_scheme, restore_power_scheme, network_dns_probe, storage_temp_preview, open_settings_page, voice_speak, voice_listen_once, launch_voice_access).", parameters:{type:"object",properties:{action:{type:"string",enum:["audio_volume","set_power_scheme","restore_power_scheme","network_dns_probe","storage_temp_preview","open_settings_page","voice_speak","voice_listen_once","launch_voice_access"]},params:{type:"object"}},required:["action"],additionalProperties:false} } },
   { type:"function", function:{ name:"mission_status", description:"Inspect persistent Task DAG missions, checkpoints, and crash-recovery reconciliation status.", parameters:{type:"object",properties:{missionId:{type:"string"}},additionalProperties:false} } },
@@ -95,7 +97,10 @@ export const toolDefinitions = [
   { type:"function", function:{ name:"open_in_editor", description:"Open an allowlisted ULTRON configuration, skill, rule, or workspace file in the lightweight editor (Notepad++ preferred) for owner inspection/editing.", parameters:{type:"object",properties:{file:{type:"string",minLength:1,maxLength:260}},required:["file"],additionalProperties:false} } },
   { type:"function", function:{ name:"open_url", description:"Open a user-requested HTTP or HTTPS webpage in the default browser.", parameters:{type:"object",properties:{url:{type:"string"}},required:["url"],additionalProperties:false} } },
   { type:"function", function:{ name:"list_skills", description:"List enabled ULTRON skills and their descriptions.", parameters:{type:"object",properties:{},additionalProperties:false} } },
-  { type:"function", function:{ name:"browser_open", description:"Open a headless CDP browser session (Edge/Chrome) with strict HTTP/HTTPS URL validation.", parameters:{type:"object",properties:{url:{type:"string"},timeoutMs:{type:"integer",minimum:1000,maximum:60000}},additionalProperties:false} } },
+  { type:"function", function:{ name:"browser_open", description:"Open a CDP browser session (Edge/Chrome) in headless or visible persistent-profile mode with strict HTTP/HTTPS URL validation.", parameters:{type:"object",properties:{url:{type:"string"},visible:{type:"boolean"},persistentProfile:{type:"boolean"},profileName:{type:"string",maxLength:48},timeoutMs:{type:"integer",minimum:1000,maximum:60000}},additionalProperties:false} } },
+  { type:"function", function:{ name:"get_owner_profile", description:"Read the owner's structured profile (skills, experience, target roles, location, work mode, resume highlights) for job search and personalized workflows.", parameters:{type:"object",properties:{},additionalProperties:false} } },
+  { type:"function", function:{ name:"save_owner_profile", description:"Create or update the owner's structured profile (name, headline, location, summary, experienceYears, skills, targetRoles, preferredLocations, workMode, languages, education, projects, resumeHighlights).", parameters:{type:"object",properties:{name:{type:"string"},headline:{type:"string"},location:{type:"string"},summary:{type:"string"},experienceYears:{type:"number"},skills:{type:"array",items:{type:"string"}},targetRoles:{type:"array",items:{type:"string"}},preferredLocations:{type:"array",items:{type:"string"}},workMode:{type:"string",enum:["remote","hybrid","onsite","any"]},languages:{type:"array",items:{type:"string"}},education:{type:"string"},projects:{type:"array",items:{type:"string"}},resumeHighlights:{type:"array",items:{type:"string"}},replace:{type:"boolean"}},additionalProperties:false} } },
+  { type:"function", function:{ name:"run_goal_workflow", description:"Decompose a high-level goal (e.g. find best jobs, build tailored profile, research & compare) into small checkpointed DAG steps, execute them sequentially with visible browser support, and automatically escalate via escalate_capability_gap if blocked.", parameters:{type:"object",properties:{goal:{type:"string",minLength:5,maxLength:6000},visibleBrowser:{type:"boolean"},persistentProfile:{type:"boolean"},escalateOnFailure:{type:"boolean"},dryRun:{type:"boolean"}},required:["goal"],additionalProperties:false} } },
   { type:"function", function:{ name:"browser_navigate", description:"Navigate the active headless browser session to an HTTP/HTTPS URL.", parameters:{type:"object",properties:{url:{type:"string"},timeoutMs:{type:"integer",minimum:1000,maximum:60000}},required:["url"],additionalProperties:false} } },
   { type:"function", function:{ name:"browser_snapshot", description:"Extract a structured snapshot of text, links, and form fields from the active browser page.", parameters:{type:"object",properties:{maxTextLength:{type:"integer",minimum:10,maximum:100000},maxLinks:{type:"integer",minimum:1,maximum:500},maxFields:{type:"integer",minimum:1,maximum:200}},additionalProperties:false} } },
   { type:"function", function:{ name:"browser_click", description:"Click an element in the active browser page by CSS selector, visible text, or coordinates.", parameters:{type:"object",properties:{selector:{type:"string"},text:{type:"string"},x:{type:"number"},y:{type:"number"}},additionalProperties:false} } },
@@ -792,6 +797,25 @@ export async function executeTool(name,args={}) {
   }
   if(name==="run_skill_macro"){
     return runCompiledMacro(args.macro,{dryRun:Boolean(args.dryRun),executor:(t,a)=>executeTool(t,a)});
+  }
+  if(name==="get_owner_profile"){
+    const profile=await getOwnerProfile();
+    return {ok:true,profile,summary:formatOwnerProfileContext(profile)};
+  }
+  if(name==="save_owner_profile"){
+    const {replace,...patch}=args||{};
+    const profile=await saveOwnerProfile(patch,{replace:replace===true,source:"assistant"});
+    return {ok:true,profile,summary:formatOwnerProfileContext(profile)};
+  }
+  if(name==="run_goal_workflow"){
+    assertKillSwitchInactive("goal workflow");
+    return runGoalWorkflow({
+      goal:args.goal,
+      visibleBrowser:args.visibleBrowser!==false,
+      persistentProfile:args.persistentProfile!==false,
+      escalateOnFailure:args.escalateOnFailure!==false,
+      dryRun:Boolean(args.dryRun)
+    });
   }
   throw new Error("Unknown tool: "+name);
 }

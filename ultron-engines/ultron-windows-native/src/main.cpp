@@ -7,6 +7,10 @@
 #include "hardware_engine.hpp"
 #include <iostream>
 #include <string>
+#include <vector>
+#include <algorithm>
+#include <tlhelp32.h>
+#include <psapi.h>
 
 namespace {
 
@@ -19,7 +23,62 @@ std::string handle_stdio_command(const std::string& line) {
     return ultron::power_status_to_json(ultron::get_power_status());
   }
   if (cmd == "windows") {
-    return "{\"ok\":true,\"windows\":" + ultron::windows_to_json(ultron::list_windows()) + "}";
+    int maxWindows = static_cast<int>(ultron::extract_json_int(line, "limit", 80));
+    maxWindows = (std::max)(1, (std::min)(12, maxWindows));
+    return "{\"ok\":true,\"windows\":" + ultron::windows_to_json(ultron::list_windows(static_cast<size_t>(maxWindows))) + "}";
+  }
+  if (cmd == "context") {
+    int maxWindows = static_cast<int>(ultron::extract_json_int(line, "windowLimit", 5));
+    maxWindows = (std::max)(1, (std::min)(8, maxWindows));
+    const auto metrics = ultron::get_system_metrics();
+    const auto windows = ultron::list_windows(static_cast<size_t>(maxWindows));
+    return "{\"ok\":true,\"metrics\":" + ultron::metrics_to_json(metrics) +
+      ",\"windows\":" + ultron::windows_to_json(windows) + "}";
+  }
+  if (cmd == "processes") {
+    const std::string query = ultron::extract_json_string(line, "query", "");
+    int limit = static_cast<int>(ultron::extract_json_int(line, "limit", 20));
+    limit = (std::max)(1, (std::min)(100, limit));
+    DWORD currentSession = 0; ProcessIdToSessionId(GetCurrentProcessId(), &currentSession);
+    const std::wstring queryWide = ultron::utf8_to_wide(query);
+    std::wstring queryLower = queryWide;
+    std::transform(queryLower.begin(), queryLower.end(), queryLower.begin(), ::towlower);
+    struct ProcRow { DWORD pid; DWORD session; SIZE_T memory; std::wstring name; };
+    std::vector<ProcRow> rows;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot != INVALID_HANDLE_VALUE) {
+      PROCESSENTRY32W entry{}; entry.dwSize = sizeof(entry);
+      if (Process32FirstW(snapshot, &entry)) {
+        do {
+          std::wstring name(entry.szExeFile);
+          std::wstring lower = name;
+          std::transform(lower.begin(), lower.end(), lower.begin(), ::towlower);
+          if (!queryLower.empty() && lower.find(queryLower) == std::wstring::npos) continue;
+          HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, entry.th32ProcessID);
+          SIZE_T workingSet = 0;
+          if (process) {
+            PROCESS_MEMORY_COUNTERS_EX counters{};
+            if (GetProcessMemoryInfo(process, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters))) workingSet = counters.WorkingSetSize;
+            CloseHandle(process);
+          }
+          DWORD session = 0; ProcessIdToSessionId(entry.th32ProcessID, &session);
+          rows.push_back({entry.th32ProcessID, session, workingSet, std::move(name)});
+        } while (Process32NextW(snapshot, &entry));
+      }
+      CloseHandle(snapshot);
+    }
+    std::sort(rows.begin(), rows.end(), [](const ProcRow& a, const ProcRow& b) { return a.memory > b.memory; });
+    if (rows.size() > static_cast<size_t>(limit)) rows.resize(static_cast<size_t>(limit));
+    std::ostringstream out; out << "{\"ok\":true,\"action\":\"list\",\"count\":" << rows.size() << ",\"processes\":[";
+    for (size_t i = 0; i < rows.size(); ++i) {
+      if (i) out << ",";
+      const auto& p = rows[i];
+      out << "{\"pid\":" << p.pid << ",\"name\":" << ultron::json_escape(ultron::wide_to_utf8(p.name))
+          << ",\"ramMB\":" << std::fixed << std::setprecision(1) << (static_cast<double>(p.memory) / (1024.0 * 1024.0))
+          << ",\"cpuSeconds\":0,\"sessionId\":" << p.session
+          << ",\"sameSession\":" << (p.session == currentSession ? "true" : "false") << "}";
+    }
+    out << "]}"; return out.str();
   }
   if (cmd == "focus") {
     bool dryRun = ultron::extract_json_bool(line, "dryRun", false);

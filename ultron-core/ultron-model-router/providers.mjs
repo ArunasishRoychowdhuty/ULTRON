@@ -487,7 +487,7 @@ export async function resolveProvider(kind = "chat", options = {}) {
   }
 
   if (localErrors.length) {
-    throw new Error(localErrors.join(" ") + " Start Ollama/LM Studio/llama-server or switch provider mode.");
+    throw new Error(localErrors.join(" ") + " Start Ollama (11434) or switch provider mode.");
   }
   throw new Error("No model configured. Open Settings and add a Cloud model or a Local OpenAI-compatible model.");
 }

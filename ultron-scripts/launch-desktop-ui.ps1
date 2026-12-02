@@ -3,7 +3,8 @@ param(
   [int]$Port = 8765,
   [switch]$Smoke,
   [switch]$Full,
-  [switch]$Hidden
+  [switch]$Hidden,
+  [switch]$Show
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -44,7 +45,7 @@ if ($activePid -gt 0) {
   exit 0
 }
 $arguments = @($script, "--url", "http://127.0.0.1:$Port")
-if ($Hidden -and -not $Full) { $arguments += "--hidden" }
+if (-not $Full -and ($Hidden -or -not $Show)) { $arguments += "--hidden" }
 $proc = Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory $root -PassThru
 $recordedPid = $proc.Id
 for ($i = 0; $i -lt 10; $i++) {
@@ -56,5 +57,5 @@ for ($i = 0; $i -lt 10; $i++) {
   }
 }
 Set-Content $pidFile $recordedPid -Encoding ASCII
-$uiName = if ($Full) { "ULTRON legacy full dashboard" } else { "ULTRON minimal voice/text console" }
+$uiName = if ($Full) { "ULTRON legacy full dashboard" } elseif ($Hidden -or -not $Show) { "ULTRON floating orb (hidden, Ctrl+U to show)" } else { "ULTRON floating orb (visible)" }
 Write-Host "$uiName launched (PID=$($proc.Id))." -ForegroundColor Green

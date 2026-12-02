@@ -16,7 +16,7 @@ $envMap = @{
   OLLAMA_MAX_LOADED_MODELS = "1"
   OLLAMA_NUM_PARALLEL      = "1"
   OLLAMA_LOAD_TIMEOUT      = "15m"
-  OLLAMA_KEEP_ALIVE        = "5m"
+  OLLAMA_KEEP_ALIVE        = "30m"
 }
 
 foreach ($staleKey in @("HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES")) {

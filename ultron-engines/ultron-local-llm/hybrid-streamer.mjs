@@ -11,9 +11,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { findLlamaServerExe, findLocalGgufModels } from "./probe.mjs";
+import { findLocalGgufModels } from "./probe.mjs";
 import { get8GBRamProfile } from "./server-helper.mjs";
-import { matchSkillMacro, runCompiledMacro } from "../../ultron-core/ultron-skill-macros/macro-compiler.mjs";
+import { matchSkillMacro, runCompiledMacro, compileSkillMacro } from "../../ultron-core/ultron-skill-macros/macro-compiler.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
 export const GGUF_STREAMER_EXE = path.join(REPO_ROOT, "ultron-engines", "ultron-windows-native", "build", "ultron_gguf_streamer.exe");
@@ -69,7 +69,6 @@ export async function discoverHybridModels() {
   }
   ollamaBlobs.sort((a, b) => a.sizeMB - b.sizeMB);
   return {
-    llamaServerExe: findLlamaServerExe(),
     streamerExe: GGUF_STREAMER_EXE,
     streamerBuilt: fs.existsSync(GGUF_STREAMER_EXE),
     standaloneGgufs: standalone,
@@ -106,76 +105,11 @@ export function streamGgufSequentially(modelPath, { maxScanMB = 128, chunkMB = 8
   });
 }
 
-export function sanitizeLlamaEnv(baseEnv = process.env) {
-  const env = { ...baseEnv };
-  // ggml-vulkan in llama-server >= b12843 parses "-1" as uint64 max and aborts; pass --device none instead.
-  delete env.GGML_VK_VISIBLE_DEVICES;
-  delete env.HIP_VISIBLE_DEVICES;
-  delete env.ROCR_VISIBLE_DEVICES;
-  delete env.CUDA_VISIBLE_DEVICES;
-  return env;
-}
-
-/**
- * Build `llama-server.exe` arguments tuned for Sequential mmap + KV Prefix Cache Reuse + optional Speculative Draft.
- */
-export function buildHybridLlamaArgs({
-  modelPath,
-  draftModelPath = "",
-  draftMaxTokens = 8,
-  cacheReuseMinTokens = 256,
-  host = "127.0.0.1",
-  port = 8080,
-  contextSize = 2048,
-  threads = 6
-} = {}) {
-  if (!modelPath) throw new Error("modelPath is required.");
-  const profile = get8GBRamProfile({ host, port, contextSize, threads });
-  const h = String(profile.host || "").trim().toLowerCase();
-  if (!["127.0.0.1", "localhost", "::1"].includes(h)) {
-    throw new Error("Refusing to bind hybrid llama-server to non-loopback host: " + profile.host);
-  }
-  const p = Number(profile.port);
-  if (!Number.isInteger(p) || p < 1 || p > 65535) {
-    throw new Error("Invalid port for hybrid llama-server: " + profile.port);
-  }
-  const args = [
-    "--model", modelPath,
-    "--device", "none",
-    "--host", profile.host,
-    "--port", String(profile.port),
-    "--ctx-size", String(profile.contextSize),
-    "--threads", String(profile.threads),
-    "--threads-batch", String(profile.threadsBatch),
-    "--batch-size", String(profile.batchSize),
-    "--ubatch-size", String(profile.ubatchSize),
-    "--n-gpu-layers", "0",
-    "--load-mode", "mmap",
-    "--lazy-mode", "on",
-    "--flash-attn", "auto",
-    "--cache-type-k", "q4_0",
-    "--cache-type-v", "q4_0",
-    "--cache-reuse", String(Math.max(0, Number(cacheReuseMinTokens) || 0)),
-    "--cont-batching",
-    "--jinja"
-  ];
-  if (draftModelPath) {
-    args.push(
-      "--spec-draft-model", draftModelPath,
-      "--spec-draft-n-max", String(Math.max(2, Math.min(16, Number(draftMaxTokens) || 8))),
-      "--cache-type-k-draft", "q4_0",
-      "--cache-type-v-draft", "q4_0"
-    );
-  }
-  return args;
-}
-
 export function getHybridEngineStatus() {
   return {
     experimental: false,
     activeInDefaultChat: true,
     runtime: "single_ollama_server_11434",
-    directLlamaServerEnabledByDefault: false,
     defaultChatRoute: "POST /api/chat -> runTwoTierHybridTurn() -> Tier 0 (Skill Macro JIT) / Tier 1 (fast model role) / Tier 2 (analysis model role on the same Ollama server)",
     ggufStreamerBuilt: fs.existsSync(GGUF_STREAMER_EXE),
     note: "Tier 0 deterministic macros run with 0 LLM calls; Tier 1/2 route through runAssistantTurn()."
@@ -192,7 +126,9 @@ export async function runTwoTierHybridTurn({
   prompt,
   macroExecutor = null,
   fastInfer = null,
-  deepInfer = null
+  deepInfer = null,
+  fastCommandResolver = null,
+  osSnapshot = null
 } = {}) {
   const t0 = Date.now();
   const matched = await matchSkillMacro(prompt).catch(() => null);
@@ -205,6 +141,21 @@ export async function runTwoTierHybridTurn({
       durationMs: Date.now() - t0,
       result: res
     };
+  }
+
+  if (typeof fastCommandResolver === "function" && typeof macroExecutor === "function") {
+    const spec = await Promise.resolve(fastCommandResolver(prompt, osSnapshot)).catch(() => null);
+    if (spec?.steps?.length) {
+      const compiled = await compileSkillMacro(spec);
+      const res = await runCompiledMacro(compiled.id, { executor: macroExecutor });
+      return {
+        ok: true,
+        tierUsed: "tier0_zero_llm_macro",
+        macroId: compiled.id,
+        durationMs: Date.now() - t0,
+        result: res
+      };
+    }
   }
 
   const complexHint = /\b(architect|refactor|security audit|debug deep|multi-file|analyze full|deep reasoning)\b|বিশ্লেষণ|বিস্তারিত|আর্কিটেকচার|গভীর/iu.test(String(prompt || ""));

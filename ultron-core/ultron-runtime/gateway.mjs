@@ -128,6 +128,18 @@ export async function getAssistantRuntimeStatus({ checkProcess = false } = {}) {
   };
 }
 
+export function assessMemoryPressure({ freeMemGB = 0, rssMB = 0 } = {}) {
+  const free = Number(freeMemGB) || 0;
+  const rss = Number(rssMB) || 0;
+  // Node RSS alone is not system pressure when Windows still has healthy free RAM.
+  // Escalate on low physical headroom; RSS is a secondary signal only below 0.9 GB.
+  const memoryPressure = free < 0.6 || (free < 0.9 && rss > 900);
+  return {
+    memoryPressure,
+    reason: free < 0.6 ? "low_free_physical_memory" : memoryPressure ? "high_node_rss_with_low_headroom" : ""
+  };
+}
+
 export async function captureRuntimeHealthSnapshot({ probeNative = false, probeProviders = false } = {}) {
   const mem = process.memoryUsage();
   const rssMB = +(mem.rss / (1024 * 1024)).toFixed(2);
@@ -152,7 +164,8 @@ export async function captureRuntimeHealthSnapshot({ probeNative = false, probeP
   const totalOps = Number(statRow?.ok || 0) + Number(statRow?.fail || 0);
   const failureRate = totalOps > 0 ? +(Number(statRow.fail) / totalOps).toFixed(3) : 0;
 
-  const memoryPressure = freeMemGB < 0.6 || rssMB > 250;
+  const memoryAssessment = assessMemoryPressure({ freeMemGB, rssMB });
+  const memoryPressure = memoryAssessment.memoryPressure;
   const diskLow = freeDiskGB > 0 && freeDiskGB < 2.0;
   const resourceStatus = killSwitch
     ? "halted_by_kill_switch"

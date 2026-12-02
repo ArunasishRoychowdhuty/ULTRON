@@ -49,6 +49,8 @@ __pycache__/
 *.egg-info/
 *.pyc
 ultron-engines/ultron-windows-native/build/
+ultron-engines/ultron-windows-native/build-*/
+ultron-storage/models/
 .DS_Store
 Thumbs.db
 

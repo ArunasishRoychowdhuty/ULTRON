@@ -2,6 +2,29 @@
 param([int]$Port = 8765)
 
 $ErrorActionPreference = "Stop"
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) {
+  $restartTask = Get-ScheduledTask -TaskName "ULTRON-AI-Restart" -ErrorAction SilentlyContinue
+  if ($restartTask -and $Port -eq 8765) {
+    Start-ScheduledTask -TaskName "ULTRON-AI-Restart"
+    Write-Host "Triggered elevated ULTRON-AI-Restart task (Admin / Highest). Waiting for health..." -ForegroundColor Cyan
+    for ($i = 0; $i -lt 30; $i++) {
+      Start-Sleep -Seconds 1
+      try {
+        $h = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 2
+        if ($h -and $h.ok -eq $true -and $h.uptimeSeconds -lt 25) {
+          Write-Host "ULTRON restarted with Admin privileges (uptime=$($h.uptimeSeconds)s)." -ForegroundColor Green
+          exit 0
+        }
+      } catch {}
+    }
+    exit 0
+  }
+  Write-Host "Elevating restart-ultron.ps1 to Administrator so ULTRON keeps High integrity..." -ForegroundColor Yellow
+  Start-Process -FilePath "powershell.exe" -Verb RunAs -Wait -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath, "-Port", "$Port")
+  exit $LASTEXITCODE
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 $logs = Join-Path $root "ultron-logs"
 $stopScript = Join-Path $PSScriptRoot "stop-ultron.ps1"

@@ -25,7 +25,11 @@ const voiceState = {
   hwDevices: [],
   sse: null,
   lastFinalKey: "",
-  lastFinalAt: 0
+  lastFinalAt: 0,
+  pendingUtterances: [],
+  pipelineStage: "idle",
+  daemonReady: false,
+  activeRequestId: ""
 };
 function esc(v = "") { return String(v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 function toast(m) { const e = $("#toast"); e.textContent = m; e.classList.add("show"); setTimeout(() => e.classList.remove("show"), 2600); }
@@ -66,10 +70,15 @@ function getVoiceProfile() {
   try { return localStorage.getItem(VOICE_PROFILE_KEY) || "ultron-deep"; } catch { return "ultron-deep"; }
 }
 
-function pickVoiceForProfile(voices, profile) {
+function pickVoiceForProfile(voices, profile, text = "") {
   if (!Array.isArray(voices) || !voices.length) return null;
+  const isBengali = /[\u0980-\u09FF]/.test(String(text || ""));
+  if (isBengali) {
+    const bnVoice = voices.find(v => /^bn(?:-|$)/i.test(v.lang || "") || /bengali/i.test(v.name || ""));
+    if (bnVoice) return bnVoice;
+  }
   if (profile === "mark") return voices.find(v => /mark/i.test(v.name)) || voices.find(v => /david/i.test(v.name)) || voices[0];
-  if (profile === "david") return voices.find(v => /david/i.test(v.name)) || voices[0];
+  if (profile === "david" || profile === "windows-native") return voices.find(v => /david/i.test(v.name)) || voices[0];
   if (profile === "ultron-deep") {
     return voices.find(v => /mark/i.test(v.name))
       || voices.find(v => /david/i.test(v.name))
@@ -79,48 +88,101 @@ function pickVoiceForProfile(voices, profile) {
   return voices[0];
 }
 
-function speakText(text, { force = false } = {}) {
+async function speakText(text, { force = false } = {}) {
   const toggle = $("#speak-replies");
-  if (!force && !toggle?.checked) return;
-  const clean = String(text || "").replace(/[#*`_~]/g, " ").replace(/\s+/g, " ").trim();
-  if (!clean) return;
+  if (!force && !toggle?.checked) return { ok: false, skipped: true };
+  const clean = String(text || "")
+    .replace(/https?:\/\/\S+/gi, " a web link ")
+    .replace(/[\x60*_#>[\]|~]+/g, " ")
+    .replace(/[\u2600-\u27BF\u{1F300}-\u{1FAFF}â€¢Â·]+/gu, " ")
+    .replace(/\s+/g, " ").trim().slice(0, 380);
+  if (!clean) return { ok: false, skipped: true };
   const profile = getVoiceProfile();
-  voiceState.ttsCooldownUntil = Date.now() + Math.min(8000, Math.max(1800, clean.length * 45));
-  if (profile === "windows-native") {
-    api("/api/system/action", {
-      method: "POST",
-      body: JSON.stringify({
-        action: "voice_speak",
-        params: { text: clean.slice(0, 350), voice: "Microsoft David Desktop", rate: -1, pitch: "-22%" }
-      })
-    }).finally(() => {
-      voiceState.ttsCooldownUntil = Date.now() + 600;
-    }).catch(() => {});
-    return;
-  }
-  if (!("speechSynthesis" in window)) return;
+  voiceState.ttsCooldownUntil = Date.now() + Math.min(12000, Math.max(1800, clean.length * 45));
+
   try {
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(clean.slice(0, 1500));
-    const voices = window.speechSynthesis.getVoices();
-    const chosen = pickVoiceForProfile(voices, profile);
-    if (chosen) utter.voice = chosen;
-    if (profile === "ultron-deep") {
-      utter.pitch = 0.72;
-      utter.rate = 0.92;
-    } else if (profile === "david" || profile === "mark") {
-      utter.pitch = 0.85;
-      utter.rate = 0.96;
-    } else {
-      utter.pitch = 1.0;
-      utter.rate = 1.0;
+    const native = await api("/api/voice/speak", {
+      method: "POST",
+      body: JSON.stringify({ text: clean, rate: profile === "ultron-deep" ? -1 : 0, volume: 100 })
+    });
+    if (native?.ok === true) {
+      voiceState.ttsCooldownUntil = Date.now() + 650;
+      return { ...native, clientFallback: false };
     }
-    utter.onend = () => { voiceState.ttsCooldownUntil = Date.now() + 500; };
-    utter.onerror = () => { voiceState.ttsCooldownUntil = Date.now() + 300; };
-    window.speechSynthesis.speak(utter);
   } catch {}
+
+  if (!("speechSynthesis" in window)) {
+    voiceState.ttsCooldownUntil = Date.now() + 500;
+    return { ok: false, error: "Windows and browser speech output are unavailable." };
+  }
+  return await new Promise(resolve => {
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(clean);
+      const voices = window.speechSynthesis.getVoices();
+      const chosen = pickVoiceForProfile(voices, profile, clean);
+      if (chosen) utter.voice = chosen;
+      utter.pitch = profile === "ultron-deep" ? 0.78 : 0.96;
+      utter.rate = profile === "ultron-deep" ? 0.91 : 0.98;
+      utter.volume = 1;
+      let settled = false;
+      const finish = result => {
+        if (settled) return;
+        settled = true;
+        voiceState.ttsCooldownUntil = Date.now() + 500;
+        resolve(result);
+      };
+      utter.onend = () => finish({ ok: true, backend: "browser-speechSynthesis", voice: chosen?.name || "system-default" });
+      utter.onerror = event => finish({ ok: false, error: event.error || "Browser speech synthesis failed." });
+      window.speechSynthesis.speak(utter);
+      setTimeout(() => {
+        if (!settled && !window.speechSynthesis.speaking && !window.speechSynthesis.pending) {
+          finish({ ok: false, error: "Browser speech synthesis did not start." });
+        }
+      }, 1600);
+    } catch (error) {
+      voiceState.ttsCooldownUntil = Date.now() + 500;
+      resolve({ ok: false, error: String(error?.message || error) });
+    }
+  });
 }
 
+function setVoicePipeline(stage, detail = "") {
+  const allowed = new Set(["idle", "starting", "listening", "captured", "handoff", "thinking", "tools", "speaking", "ready", "muted", "error", "reconnecting"]);
+  const next = allowed.has(stage) ? stage : "idle";
+  voiceState.pipelineStage = next;
+  const root = $("#ultron-console");
+  if (root) root.dataset.pipeline = next;
+  const labels = {
+    idle: "SYSTEM STANDBY", starting: "STARTING LOCAL VOICE", listening: "LISTENING",
+    captured: "VOICE CAPTURED", handoff: "SENDING TO ULTRON BRAIN", thinking: "THINKING",
+    tools: "EXECUTING TOOLS", speaking: "VOICE RESPONSE", ready: "READY",
+    muted: "MICROPHONE MUTED", error: "PIPELINE ERROR", reconnecting: "RECONNECTING VOICE"
+  };
+  const label = $("#voice-pipeline-label");
+  const description = $("#voice-pipeline-detail");
+  const confidence = $("#voice-conf-label");
+  if (label) label.textContent = labels[next] || "SYSTEM";
+  if (description) description.textContent = String(detail || "");
+  if (confidence) confidence.textContent = next.toUpperCase();
+  const badge = $("#chat-ready-badge");
+  if (badge) badge.textContent = next === "error" ? "CHECK PIPELINE" : next === "ready" || next === "idle" ? "CORE READY" : labels[next];
+}
+
+function renderToolSummary(transcript = []) {
+  const box = $("#voice-tool-summary");
+  if (!box) return;
+  box.replaceChildren();
+  if (!Array.isArray(transcript) || !transcript.length) return;
+  for (const step of transcript.slice(0, 6)) {
+    const result = step?.result;
+    const failed = Boolean(result?.error || result?.ok === false || step?.error);
+    const pill = document.createElement("span");
+    pill.className = "voice-tool-pill " + (failed ? "fail" : "ok");
+    pill.textContent = (failed ? "[FAIL] " : "[OK] ") + String(step?.tool || "tool").replace(/_/g, " ");
+    box.append(pill);
+  }
+}
 function page(name) {
   $$(".page").forEach(x => x.classList.toggle("active", x.id === "page-" + name));
   $$(".nav-item").forEach(x => x.classList.toggle("active", x.dataset.page === name));
@@ -318,7 +380,7 @@ async function refreshEngineStatus() {
     const llmModels = disc.models?.length || e.localLlm?.ggufModels?.length || 0;
     const llmText = disc.found
       ? "READY (" + (disc.serverType || "local") + ", " + llmModels + " models)"
-      : (e.localLlm?.llamaServerInstall?.installed ? "STANDBY (llama-server)" : "OFFLINE");
+      : "OFFLINE";
     const mujocoText = e.mujoco?.ok
       ? "READY (MuJoCo " + (e.mujoco.mujocoVersion || "") + " / " + (e.mujoco.backend || "glfw") + ")"
       : "NOT READY";
@@ -592,6 +654,7 @@ function addMessage(role, content, meta = "") {
   const wrap = document.createElement("div"); wrap.className = role === "user" ? "user-message" : "assistant-message";
   wrap.innerHTML = '<div class="bubble-avatar">' + (role === "user" ? "A" : "U") + '</div><div class="bubble"><div class="bubble-meta">' + (role === "user" ? "YOU" : "ULTRON") + '<span>' + esc(meta || "JUST NOW") + '</span></div><p>' + esc(content) + '</p></div>';
   $("#chat-messages").appendChild(wrap); $("#chat-messages").scrollTop = $("#chat-messages").scrollHeight;
+  return wrap;
 }
 
 function restoreChat() {
@@ -744,36 +807,196 @@ if (probeLocalBtn) {
   });
 }
 
-async function sendChat(overrideText = null) {
-  if (state.busy) return;
+async function sendChat(overrideText = null, options = {}) {
+  const viaVoice = options.viaVoice === true;
+  if (state.busy) {
+    if (viaVoice) {
+      if (voiceState.pendingUtterances.length < 3) {
+        voiceState.pendingUtterances.push(String(overrideText || "").trim());
+        setVoicePipeline("handoff", "Queued. ULTRON will process this after the current response.");
+      } else {
+        setVoicePipeline("error", "Voice queue is full. Wait for the current task to finish.");
+      }
+    }
+    return;
+  }
   const input = $("#chat-input");
   const text = (overrideText !== null ? String(overrideText) : input.value).trim();
   if (!text) return;
-  state.busy = true; $("#send-btn").disabled = true; $("#send-btn").textContent = "Thinking…";
+  state.busy = true;
+  const sendButton = $("#send-btn");
+  if (sendButton) { sendButton.disabled = true; sendButton.textContent = "..."; }
+  setVoicePipeline(viaVoice ? "handoff" : "thinking", viaVoice ? "Recognized speech delivered to the ULTRON Control Center." : "Sending your command to the active AI model.");
   const nowLabel = new Date().toLocaleTimeString();
   addMessage("user", text, nowLabel);
   const history = state.history.slice(-12).map(x => ({ role: x.role, content: x.content }));
   state.history.push({ role: "user", content: text, meta: nowLabel });
   saveChatHistory();
-  if (overrideText === null) input.value = "";
+  if (overrideText === null && input) input.value = "";
+
+  const requestId = (window.crypto && typeof window.crypto.randomUUID === "function") ? window.crypto.randomUUID() : ("ultron-" + Date.now() + "-" + Math.floor(Math.random() * 100000));
+  voiceState.activeRequestId = requestId;
+  const controller = new AbortController();
+  const requestTimer = setTimeout(() => controller.abort(new Error("ULTRON request timed out after 180 seconds.")), 180000);
+  let assistantWrap = null;
+  let assistantParagraph = null;
+  let streamedText = "";
+  let speechBuffer = "";
+  let speechQueue = Promise.resolve();
+  let speechError = "";
+  let finalResult = null;
+
+  const ensureAssistantBubble = () => {
+    if (assistantWrap) return;
+    assistantWrap = addMessage("assistant", "", "STREAMING");
+    assistantParagraph = assistantWrap.querySelector(".bubble p");
+  };
+  const appendToken = token => {
+    const chunk = String(token || "");
+    if (!chunk) return;
+    ensureAssistantBubble();
+    streamedText += chunk;
+    assistantParagraph.textContent += chunk;
+    $("#chat-messages").scrollTop = $("#chat-messages").scrollHeight;
+    speechBuffer += chunk;
+    let match;
+    while ((match = speechBuffer.match(/^([\s\S]*?[.!?।])(?=\s|$)/u))) {
+      const sentence = match[1].trim();
+      speechBuffer = speechBuffer.slice(match[1].length).trimStart();
+      if (sentence.length >= 8) {
+        speechQueue = speechQueue.then(async () => {
+          setVoicePipeline("speaking", "ULTRON is speaking the first completed sentence.");
+          const spoken = await speakText(sentence, { force: true });
+          if (!spoken?.ok && !spoken?.skipped) speechError = spoken?.error || "Sentence voice playback failed.";
+        }).catch(error => { speechError = String(error?.message || error); });
+      }
+    }
+  };
+  const updateAssistantMeta = meta => {
+    if (!assistantWrap) return;
+    const target = assistantWrap.querySelector(".bubble-meta span");
+    if (target) target.textContent = meta || "JUST NOW";
+  };
+
   try {
-    const r = await api("/api/chat", { method: "POST", body: JSON.stringify({ text, history }) });
-    const meta = (r.provider || "model").toUpperCase() + " · " + (r.model || "");
-    addMessage("assistant", r.answer, meta);
-    state.history.push({ role: "assistant", content: r.answer, meta });
+    const response = await fetch("/api/chat/stream", {
+      method: "POST",
+      signal: controller.signal,
+      headers: { "content-type": "application/json", "accept": "text/event-stream" },
+      body: JSON.stringify({
+        text, history, voiceReply: false, clientSpeaks: true,
+        requestSource: viaVoice ? "voice" : "text", requestId
+      })
+    });
+    if (!response.ok) {
+      const problem = await response.json().catch(() => ({}));
+      throw new Error(problem.error || "Streaming chat request failed (" + response.status + ").");
+    }
+    if (!response.body?.getReader) throw new Error("This browser does not support streamed chat responses.");
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const handleFrame = frame => {
+      let eventName = "message";
+      const dataLines = [];
+      for (const line of frame.split("\n")) {
+        if (line.startsWith("event:")) eventName = line.slice(6).trim();
+        else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+      }
+      if (!dataLines.length) return;
+      let payload = {};
+      try { payload = JSON.parse(dataLines.join("\n")); } catch { return; }
+      if (eventName === "token") appendToken(payload.text);
+      else if (eventName === "status") {
+        if (payload.stage === "thinking") setVoicePipeline("thinking", payload.modelRole === "analysis" ? "Analysis model is reasoning." : "Fast model is generating.");
+      } else if (eventName === "tool_start") {
+        setVoicePipeline("tools", "Running " + String(payload.tool || "ULTRON tool") + " through the local execution bridge.");
+      } else if (eventName === "tool_end") {
+        setVoicePipeline("tools", String(payload.tool || "Tool") + (payload.ok ? " completed." : " failed."));
+      } else if (eventName === "done") {
+        finalResult = payload.result || null;
+      } else if (eventName === "error") {
+        throw new Error(payload.message || "ULTRON streaming request failed.");
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      let boundary;
+      while ((boundary = buffer.indexOf("\n\n")) >= 0) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        handleFrame(frame);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) handleFrame(buffer);
+    if (!finalResult) throw new Error("The streamed response ended without a completion event.");
+
+    const answer = String(finalResult.answer || "");
+    ensureAssistantBubble();
+    if (!streamedText) {
+      assistantParagraph.textContent = answer;
+    } else if (answer.startsWith(streamedText)) {
+      appendToken(answer.slice(streamedText.length));
+    } else if (answer && answer !== streamedText) {
+      assistantParagraph.textContent = answer;
+    }
+    const transcript = Array.isArray(finalResult.transcript) ? finalResult.transcript : [];
+    if (transcript.length) {
+      const failures = transcript.filter(t => t?.result?.ok === false || t?.result?.error || t?.error).length;
+      setVoicePipeline("tools", transcript.length + " tool call(s) returned" + (failures ? " | " + failures + " failed" : " | results received") + ".");
+      renderToolSummary(transcript);
+    } else renderToolSummary([]);
+
+    if (speechBuffer.trim()) {
+      const remainder = speechBuffer.trim();
+      speechBuffer = "";
+      speechQueue = speechQueue.then(async () => {
+        setVoicePipeline("speaking", "ULTRON is speaking the remaining response.");
+        const spoken = await speakText(remainder, { force: true });
+        if (!spoken?.ok && !spoken?.skipped) speechError = spoken?.error || "Final voice playback failed.";
+      }).catch(error => { speechError = String(error?.message || error); });
+    }
+    await speechQueue;
+
+    const meta = (finalResult.provider || "model").toUpperCase() + " | " + (finalResult.model || "");
+    updateAssistantMeta(meta);
+    state.history.push({ role: "assistant", content: answer, meta });
     saveChatHistory();
-    speakText(r.answer);
-    if (r.transcript?.length) toast("ULTRON used " + r.transcript.length + " tool(s).");
+
+    if (speechError) setVoicePipeline("error", speechError);
+    else setVoicePipeline("ready", "Streamed response delivered" + (streamedText ? " as tokens arrived" : "") + " with sentence-level Windows voice output.");
+    if (transcript.length) toast("ULTRON completed " + transcript.length + " tool call(s).");
     await refresh();
   } catch (e) {
-    addMessage("assistant", "I couldn't complete that request: " + e.message, "ERROR");
-    toast(e.message);
+    const message = controller.signal.aborted
+      ? "The AI request timed out. Check the model status and RAM availability."
+      : String(e?.message || e);
+    ensureAssistantBubble();
+    assistantParagraph.textContent = "I couldn't complete that request: " + message;
+    updateAssistantMeta("ERROR");
+    setVoicePipeline("error", message);
+    toast(message);
+    if (viaVoice) await speakText(message, { force: true }).catch(() => {});
   } finally {
-    state.busy = false; $("#send-btn").disabled = false; $("#send-btn").innerHTML = 'Send <span>↑</span>';
+    clearTimeout(requestTimer);
+    voiceState.activeRequestId = "";
+    state.busy = false;
+    if (sendButton) { sendButton.disabled = false; sendButton.innerHTML = "<span>&gt;</span>"; }
+    if (voiceState.pendingUtterances.length) {
+      const queued = voiceState.pendingUtterances.shift();
+      setTimeout(() => sendChat(queued, { viaVoice: true }), 180);
+    }
   }
 }
-$("#send-btn").addEventListener("click", () => sendChat()); $("#chat-input").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); } });
-
+$("#send-btn").addEventListener("click", () => sendChat());
+$("#chat-input").addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); }
+});
 $("#create-task-btn").addEventListener("click", async () => {
   const objective = $("#task-objective").value.trim(); if (objective.length < 10) return toast("Write a more specific task objective.");
   const b = $("#create-task-btn"); b.disabled = true; b.textContent = "Starting…";
@@ -887,8 +1110,27 @@ $$("[data-app]").forEach(b => b.addEventListener("click", async () => { const r 
 function initWaveformBars() {
   const left = $("#voice-wave-left");
   const right = $("#voice-wave-right");
-  if (left && !left.children.length) left.innerHTML = Array.from({ length: 14 }, () => "<i></i>").join("");
-  if (right && !right.children.length) right.innerHTML = Array.from({ length: 14 }, () => "<i></i>").join("");
+  if (left && !left.children.length) {
+    left.innerHTML = Array.from({ length: 20 }, (_, i) => '<i style="--wave-delay:' + (-((i * 3) % 11) * 0.07) + 's"></i>').join("");
+  }
+  if (right && !right.children.length) {
+    right.innerHTML = Array.from({ length: 20 }, (_, i) => '<i style="--wave-delay:' + (-((i * 5) % 13) * 0.06) + 's"></i>').join("");
+  }
+
+  const spikes = $("#voice-energy-spikes");
+  if (spikes && !spikes.children.length) {
+    const fragment = document.createDocumentFragment();
+    for (let i = 0; i < 40; i++) {
+      const spike = document.createElement("i");
+      spike.className = "voice-energy-spike";
+      spike.style.setProperty("--spike-angle", (i * 9) + "deg");
+      spike.style.setProperty("--spike-height", (12 + ((i * 13) % 22)) + "px");
+      spike.style.setProperty("--spike-speed", (0.24 + ((i * 7) % 8) * 0.045) + "s");
+      spike.style.setProperty("--spike-delay", (-((i * 5) % 13) * 0.055) + "s");
+      fragment.appendChild(spike);
+    }
+    spikes.appendChild(fragment);
+  }
 }
 
 function updateWaveformVisual(bands, dbfs = -96) {
@@ -1117,44 +1359,55 @@ async function applyVoiceEntry(entry) {
   if (!entry) return;
   const liveEl = $("#voice-live-text");
   const confEl = $("#voice-conf-label");
-
   if (entry.switchLanguageTo) {
     await setVoiceLanguage(entry.switchLanguageTo);
+    setVoicePipeline("listening", "Voice language changed to " + entry.switchLanguageTo + ".");
     toast("Voice language switched to " + entry.switchLanguageTo);
     return;
   }
 
-  let textToRun = entry.cleanText;
+  let textToRun = entry.commandText || entry.cleanText || "";
   if (voiceState.mode === "standby") {
     if (entry.wakeOnly) {
       voiceState.awakeUntil = Date.now() + 12000;
-      if (liveEl) liveEl.textContent = "ULTRON awake — speak your command in বাংলা or English…";
-      toast("ULTRON awake and listening.");
+      if (liveEl) liveEl.textContent = "ULTRON awake. Speak your command.";
+      setVoicePipeline("listening", "Wake word detected. Listening for your command.");
       return;
     }
     if (entry.wakeWordDetected) {
-      textToRun = entry.commandText || entry.cleanText;
+      textToRun = entry.commandText || "";
       voiceState.awakeUntil = 0;
     } else if (Date.now() < voiceState.awakeUntil) {
       voiceState.awakeUntil = 0;
     } else {
       if (confEl) confEl.textContent = "STANDBY";
+      setVoicePipeline("listening", "Say ULTRON before your command.");
       return;
     }
-  } else if (entry.wakeWordDetected && entry.commandText) {
-    textToRun = entry.commandText;
   }
-
   if (!textToRun) return;
-  const input = $("#chat-input");
-  if (voiceState.autoSend && !state.busy) {
-    await sendChat(textToRun);
-  } else if (input) {
-    input.value = textToRun;
-    input.focus();
+  if (liveEl) liveEl.textContent = textToRun;
+  setVoicePipeline("captured", "Transcript received from " + String(entry.source || "microphone") + ".");
+  if (voiceState.autoSend) {
+    if (state.busy) {
+      if (voiceState.pendingUtterances.length < 3) {
+        voiceState.pendingUtterances.push(textToRun);
+        setVoicePipeline("handoff", "Voice command queued until the current AI task completes.");
+      } else {
+        setVoicePipeline("error", "Voice queue full. Please wait before speaking another command.");
+      }
+      return;
+    }
+    await sendChat(textToRun, { viaVoice: true });
+  } else {
+    const input = $("#chat-input");
+    if (input) {
+      input.value = textToRun;
+      input.focus();
+    }
+    setVoicePipeline("captured", "Transcript ready in the command bar. Press send when ready.");
   }
 }
-
 async function handleVoiceUtterance(rawText, confidence = 0.9) {
   const clean = formatVoiceTextClient(rawText);
   if (!clean) return;
@@ -1270,33 +1523,108 @@ function connectVoiceSse() {
   if (voiceState.sse || typeof EventSource === "undefined") return;
   const es = new EventSource("/api/voice/stream");
   voiceState.sse = es;
+  es.onopen = () => {
+    voiceState.sseConnected = true;
+    if (voiceState.mode === "always_on" || voiceState.mode === "standby") {
+      setVoicePipeline(voiceState.daemonReady ? "listening" : "starting", voiceState.daemonReady ? "Local voice stream connected." : "Voice stream connected. Loading speech model...");
+    }
+  };
   es.addEventListener("level", e => {
-    if (voiceState.micStream) return; // prefer local 60fps AnalyserNode when browser mic stream is open
     try {
       const d = JSON.parse(e.data);
       updateWaveformVisual(d.bands, d.dbfs);
+    } catch {}
+  });
+  es.addEventListener("status", e => {
+    try {
+      const d = JSON.parse(e.data);
+      voiceState.daemonReady = d.modelStatus === "ready";
+      if (d.activeDevice?.name) {
+        const badge = $("#voice-hw-badge");
+        if (badge) badge.textContent = "Mic | " + d.activeDevice.name;
+      }
+      if (voiceState.mode === "always_on" || voiceState.mode === "standby") {
+        setVoicePipeline(voiceState.daemonReady ? "listening" : "starting", voiceState.daemonReady ? "Local microphone connected and ready." : "Waiting for local speech model.");
+      }
+    } catch {}
+  });
+  es.addEventListener("model_status", e => {
+    try {
+      const d = JSON.parse(e.data);
+      if (d.status === "ready") {
+        voiceState.daemonReady = true;
+        setVoicePipeline("listening", "Local Whisper " + (d.model || "base") + " is ready. Speak in Bengali or English.");
+      } else if (d.status === "loading") {
+        voiceState.daemonReady = false;
+        setVoicePipeline("starting", "Loading local speech model " + (d.model || "") + "...");
+      } else if (d.status === "error") {
+        voiceState.daemonReady = false;
+        setVoicePipeline("error", d.error || "Local speech model failed to load.");
+      }
+    } catch {}
+  });
+  es.addEventListener("vad", e => {
+    try {
+      const d = JSON.parse(e.data);
+      if (voiceState.mode === "always_on" || voiceState.mode === "standby") {
+        setVoicePipeline("listening", d.note || "Microphone active. Waiting for clear speech.");
+      }
     } catch {}
   });
   es.addEventListener("transcript", e => {
     try {
       const entry = JSON.parse(e.data);
       if (entry.source === "browser-builtin-mic") return;
+      if (voiceState.mode === "off" || voiceState.mode === "muted") return;
       const liveEl = $("#voice-live-text");
       const tagEl = $("#voice-detected-tag");
-      const confEl = $("#voice-conf-label");
       if (liveEl) { liveEl.classList.remove("interim"); liveEl.textContent = entry.cleanText || ""; }
       if (tagEl && entry.cleanText) tagEl.textContent = detectVoiceScript(entry.cleanText);
-      if (confEl && typeof entry.confidence === "number") confEl.textContent = Math.round(entry.confidence * 100) + "%";
-      if (voiceState.mode === "off" || voiceState.mode === "muted") return;
       const key = String(entry.cleanText || "").toLowerCase();
       if (!key || (key === voiceState.lastFinalKey && (Date.now() - voiceState.lastFinalAt) < 1600)) return;
       voiceState.lastFinalKey = key;
       voiceState.lastFinalAt = Date.now();
-      applyVoiceEntry(entry).catch(() => {});
+      setVoicePipeline("captured", "Speech recognized by local Whisper. Delivering to the AI brain...");
+      applyVoiceEntry(entry).catch(error => setVoicePipeline("error", String(error?.message || error)));
+    } catch (error) {
+      setVoicePipeline("error", String(error?.message || error));
+    }
+  });
+  es.addEventListener("pipeline", e => {
+    try {
+      const d = JSON.parse(e.data);
+      if (d.requestId && voiceState.activeRequestId && d.requestId !== voiceState.activeRequestId) return;
+      if (d.stage === "received") {
+        setVoicePipeline("handoff", "Control Center received the command. Passing it to the AI brain...");
+      } else if (d.stage === "thinking") {
+        setVoicePipeline("thinking", d.detail || "The active model is reasoning.");
+      } else if (d.stage === "tool_start") {
+        setVoicePipeline("tools", "Calling " + String(d.tool || "tool").replace(/_/g, " ") + "...");
+        const box = $("#voice-tool-summary");
+        if (box) box.textContent = "RUNNING: " + String(d.tool || "tool").replace(/_/g, " ");
+      } else if (d.stage === "tool_end") {
+        setVoicePipeline("tools", String(d.tool || "Tool") + (d.ok ? " returned successfully." : " returned an error."));
+      } else if (d.stage === "response_ready") {
+        setVoicePipeline("speaking", "AI response ready. Starting voice output...");
+      } else if (d.stage === "complete") {
+        setVoicePipeline("ready", d.detail || "AI request complete.");
+      } else if (d.stage === "error") {
+        setVoicePipeline("error", d.detail || "AI request failed.");
+      }
     } catch {}
+  });  es.addEventListener("error", e => {
+    if (e?.data) {
+      try {
+        const d = JSON.parse(e.data);
+        setVoicePipeline("error", d.error || "Voice daemon reported an error.");
+      } catch {
+        setVoicePipeline("error", "Voice daemon reported an error.");
+      }
+    } else if (voiceState.mode === "always_on" || voiceState.mode === "standby") {
+      setVoicePipeline("reconnecting", "Voice stream interrupted. Reconnecting...");
+    }
   });
 }
-
 async function setVoiceMode(mode, { persist = true } = {}) {
   const next = ["off", "standby", "always_on", "muted"].includes(mode) ? mode : "off";
   voiceState.mode = next;
@@ -1304,65 +1632,45 @@ async function setVoiceMode(mode, { persist = true } = {}) {
     try { localStorage.setItem(VOICE_MODE_KEY, next); } catch {}
   }
   renderVoiceHudState();
+  stopSpeechRecognizer();
+  if (next === "off" || next === "muted") stopBrowserAudioStream();
 
-  const liveEl = $("#voice-live-text");
-  const hasBrowserSR = Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
-  const useHwDaemon = !hasBrowserSR && (next === "always_on" || next === "standby");
+  if (next === "off") {
+    setVoicePipeline("idle", "Microphone off. Tap the ULTRON core to start.");
+  } else if (next === "muted") {
+    setVoicePipeline("muted", "Microphone is disabled. Tap the core to resume.");
+  } else {
+    setVoicePipeline("starting", "Starting Windows microphone and local Whisper...");
+  }
 
   try {
-    await api("/api/voice/control", {
+    const status = await api("/api/voice/control", {
       method: "POST",
       body: JSON.stringify({
         mode: next,
         language: voiceState.language,
+        whisperModel: "base",
         autoSend: voiceState.autoSend,
-        useHardwareDaemon: useHwDaemon
+        useHardwareDaemon: next === "always_on" || next === "standby"
       })
     });
-  } catch (e) {
-    if (next !== "off") toast(e.message);
+    voiceState.daemonReady = status.modelStatus === "ready";
+    if (next === "always_on" || next === "standby") {
+      connectVoiceSse();
+      await refreshWindowsMicInfo();
+      setVoicePipeline(voiceState.daemonReady ? "listening" : "starting",
+        voiceState.daemonReady ? "Local Whisper ready. Speak in Bengali, English or mixed language." : "Microphone started. Waiting for speech model to load...");
+    }
+  } catch (error) {
     voiceState.mode = "off";
+    voiceState.daemonReady = false;
     renderVoiceHudState();
     stopSpeechRecognizer();
     stopBrowserAudioStream();
-    return;
-  }
-
-  if (next === "off") {
-    stopSpeechRecognizer();
-    stopBrowserAudioStream();
-    if (liveEl) {
-      liveEl.classList.remove("interim");
-      liveEl.innerHTML = 'Click <strong>ON · ALWAYS</strong> or press the orb to start bilingual voice capture (বাংলা / English).';
-    }
-    return;
-  }
-
-  if (next === "muted") {
-    stopSpeechRecognizer();
-    if (voiceState.micStream) {
-      voiceState.micStream.getAudioTracks().forEach(t => { t.enabled = false; });
-    }
-    updateWaveformVisual(new Array(14).fill(0), -96);
-    if (liveEl) { liveEl.classList.remove("interim"); liveEl.textContent = "Microphone muted. Click ON · ALWAYS to resume listening."; }
-    return;
-  }
-
-  connectVoiceSse();
-  try {
-    await startBrowserAudioMeter();
-  } catch (err) {
-    if (liveEl) liveEl.textContent = "Mic stream notice: " + err.message;
-  }
-  startSpeechRecognizer();
-  if (liveEl) {
-    liveEl.classList.remove("interim");
-    liveEl.textContent = next === "always_on"
-      ? "Listening continuously via Windows built-in mic (বাংলা & English)…"
-      : "Standby mode active — say \"ULTRON\" or \"আল্ট্রন\" followed by your command…";
+    setVoicePipeline("error", String(error?.message || error));
+    toast("Voice startup failed: " + String(error?.message || error));
   }
 }
-
 async function setVoiceLanguage(lang) {
   voiceState.language = lang || "auto";
   try { localStorage.setItem(VOICE_LANG_KEY, voiceState.language); } catch {}
@@ -1374,7 +1682,7 @@ async function setVoiceLanguage(lang) {
     body: JSON.stringify({ language: voiceState.language })
   }).catch(() => {});
   if (voiceState.mode === "always_on" || voiceState.mode === "standby") {
-    startSpeechRecognizer();
+    setVoicePipeline("starting", "Updating local speech language...");
   }
 }
 
@@ -1515,6 +1823,136 @@ $("#test-win-mic-btn")?.addEventListener("click", async () => {
   } catch (e) { if (out) out.textContent = e.message; toast(e.message); }
 });
 
+async function loadProfileAndAutopilot() {
+  try {
+    const pRes = await api("/api/profile");
+    const p = pRes.profile || {};
+    if ($("#prof-name")) $("#prof-name").value = p.name || "";
+    if ($("#prof-headline")) $("#prof-headline").value = p.headline || "";
+    if ($("#prof-location")) $("#prof-location").value = p.location || "";
+    if ($("#prof-workmode")) $("#prof-workmode").value = p.workMode || "any";
+    if ($("#prof-roles")) $("#prof-roles").value = (p.targetRoles || []).join(", ");
+    if ($("#prof-skills")) $("#prof-skills").value = (p.skills || []).join(", ");
+    if ($("#prof-summary")) $("#prof-summary").value = p.summary || "";
+    if ($("#profile-state")) $("#profile-state").textContent = (p.skills?.length || p.targetRoles?.length) ? "READY" : "INCOMPLETE";
+  } catch {}
+  try {
+    const aRes = await api("/api/autopilot/missions");
+    const rows = aRes.items || [];
+    const el = $("#autopilot-list");
+    if (el) {
+      el.innerHTML = rows.length ? rows.map(m =>
+        '<div class="activity-row"><i class="activity-mark"></i><div class="activity-copy"><strong>' + esc(m.name) + ' · ' + esc(m.scheduleTime) + '</strong><span>' + esc(m.goal.slice(0, 120)) + (m.lastStatus ? ' · Last: ' + esc(m.lastStatus) : '') + '</span></div><div style="display:flex;gap:6px;"><button class="soft-btn" data-ap-run="' + esc(m.id) + '" type="button">Run</button><button class="soft-btn" data-ap-del="' + esc(m.id) + '" type="button">✕</button></div></div>'
+      ).join("") : '<div class="empty-state">No scheduled autopilot missions yet.</div>';
+      $$("[data-ap-run]").forEach(b => b.addEventListener("click", async () => {
+        b.disabled = true; b.textContent = "…";
+        try {
+          const r = await api("/api/autopilot/missions/" + b.dataset.apRun + "/run", { method: "POST", body: JSON.stringify({ dryRun: false }) });
+          renderGoalTimeline(r.result?.steps || [], r.result?.escalations || []);
+          await loadProfileAndAutopilot();
+          toast("Autopilot mission executed.");
+        } catch (e) { toast(e.message); } finally { b.disabled = false; b.textContent = "Run"; }
+      }));
+      $$("[data-ap-del]").forEach(b => b.addEventListener("click", async () => {
+        try { await api("/api/autopilot/missions/" + b.dataset.apDel, { method: "DELETE" }); await loadProfileAndAutopilot(); toast("Autopilot mission removed."); }
+        catch (e) { toast(e.message); }
+      }));
+    }
+  } catch {}
+}
+
+function renderGoalTimeline(steps = [], escalations = []) {
+  const el = $("#goal-timeline");
+  if (!el) return;
+  if (!steps.length) {
+    el.innerHTML = '<div class="empty-state">No steps returned.</div>';
+    return;
+  }
+  el.innerHTML = steps.map((s, idx) =>
+    '<div class="activity-row"><i class="activity-mark"></i><div class="activity-copy"><strong>' + (idx + 1) + '. ' + esc(s.title || s.nodeId) + ' · ' + esc((s.status || s.kind || "planned").toUpperCase()) + (s.escalated ? ' · ESCALATED' : '') + '</strong><span>' + esc((s.output || s.instruction || "").slice(0, 260)) + '</span></div></div>'
+  ).join("") + (escalations.length ? '<div class="warning-note" style="margin-top:8px;">Auto-escalated ' + escalations.length + ' blocked step(s) to stronger-AI / ChatGPT advisor.</div>' : "");
+}
+
+$("#save-profile-btn")?.addEventListener("click", async () => {
+  const splitCsv = v => String(v || "").split(",").map(s => s.trim()).filter(Boolean);
+  try {
+    await api("/api/profile", {
+      method: "POST",
+      body: JSON.stringify({
+        replace: true,
+        name: $("#prof-name")?.value || "",
+        headline: $("#prof-headline")?.value || "",
+        location: $("#prof-location")?.value || "",
+        workMode: $("#prof-workmode")?.value || "any",
+        targetRoles: splitCsv($("#prof-roles")?.value),
+        skills: splitCsv($("#prof-skills")?.value),
+        summary: $("#prof-summary")?.value || ""
+      })
+    });
+    if ($("#profile-save-status")) $("#profile-save-status").textContent = "Profile saved (" + new Date().toLocaleTimeString() + ").";
+    await loadProfileAndAutopilot();
+    toast("Owner profile saved.");
+  } catch (e) { toast(e.message); }
+});
+
+$("#preview-goal-btn")?.addEventListener("click", async () => {
+  const goal = ($("#goal-input")?.value || "").trim();
+  if (goal.length < 5) return toast("Enter a goal first.");
+  try {
+    const r = await api("/api/workflows/goal", { method: "POST", body: JSON.stringify({ goal, dryRun: true }) });
+    renderGoalTimeline(r.steps || [], []);
+    toast("Planned " + (r.steps?.length || 0) + " workflow steps.");
+  } catch (e) { toast(e.message); }
+});
+
+$("#run-goal-btn")?.addEventListener("click", async () => {
+  const goal = ($("#goal-input")?.value || "").trim();
+  if (goal.length < 5) return toast("Enter a goal first.");
+  const btn = $("#run-goal-btn");
+  if (btn) { btn.disabled = true; btn.textContent = "Running…"; }
+  try {
+    const r = await api("/api/workflows/goal", {
+      method: "POST",
+      body: JSON.stringify({
+        goal,
+        visibleBrowser: Boolean($("#goal-visible-browser")?.checked),
+        persistentProfile: true,
+        escalateOnFailure: Boolean($("#goal-auto-escalate")?.checked)
+      })
+    });
+    renderGoalTimeline(r.steps || [], r.escalations || []);
+    toast(r.ok ? "Goal workflow completed." : "Goal workflow finished with status: " + (r.status || "partial"));
+  } catch (e) { toast(e.message); } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = 'Run goal workflow <span>→</span>'; }
+  }
+});
+
+$("#add-autopilot-btn")?.addEventListener("click", async () => {
+  const name = ($("#ap-name")?.value || "").trim();
+  const goal = ($("#ap-goal")?.value || "").trim();
+  const scheduleTime = ($("#ap-time")?.value || "09:30").trim();
+  if (name.length < 2 || goal.length < 5) return toast("Enter mission name and goal.");
+  try {
+    await api("/api/autopilot/missions", { method: "POST", body: JSON.stringify({ name, goal, scheduleTime }) });
+    if ($("#ap-name")) $("#ap-name").value = "";
+    if ($("#ap-goal")) $("#ap-goal").value = "";
+    await loadProfileAndAutopilot();
+    toast("Autopilot mission scheduled for " + scheduleTime + ".");
+  } catch (e) { toast(e.message); }
+});
+
+$("#embed-backfill-btn")?.addEventListener("click", async () => {
+  const btn = $("#embed-backfill-btn");
+  if (btn) { btn.disabled = true; btn.textContent = "Indexing…"; }
+  try {
+    const r = await api("/api/memory/embed-backfill", { method: "POST", body: JSON.stringify({ limit: 50 }) });
+    toast("Vector memory indexed: " + (r.totalEmbedded || 0) + " records (" + (r.model || "all-minilm") + ").");
+  } catch (e) { toast(e.message); } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "Index Vector Memory (all-minilm)"; }
+  }
+});
+
 restoreChat();
+loadProfileAndAutopilot();
 refresh({ includeEngineStatus: true }).catch(e => { toast("Cannot connect to ULTRON: " + e.message); $("#system-status").textContent = "OFFLINE"; });
 setInterval(() => refresh().catch(() => {}), 15000);

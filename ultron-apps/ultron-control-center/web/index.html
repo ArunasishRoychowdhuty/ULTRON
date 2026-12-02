@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#0a0e16">
   <title>ULTRON — Unified Intelligence</title>
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/style.css?v=ultron-floating-orb-v2">
 </head>
 <body>
   <div class="app-shell">
@@ -19,6 +19,7 @@
         <button class="nav-item active" data-page="overview"><span class="nav-icon">◈</span> Overview</button>
         <button class="nav-item" data-page="chat"><span class="nav-icon">◌</span> Command Center</button>
         <button class="nav-item" data-page="tasks"><span class="nav-icon">⌘</span> Agent Tasks</button>
+        <button class="nav-item" data-page="workflows"><span class="nav-icon">⚡</span> Profile & Goals</button>
         <button class="nav-item" data-page="memory"><span class="nav-icon">▤</span> Memory Core</button>
         <button class="nav-item" data-page="skills"><span class="nav-icon">✳</span> Skill Engine</button>
         <button class="nav-item" data-page="computer"><span class="nav-icon">▣</span> Desktop Control</button>
@@ -102,26 +103,36 @@
             <div class="console-brand"><span class="console-brand-mark">U</span><span><strong>ULTRON</strong><small>VOICE-FIRST INTELLIGENCE</small></span></div>
             <span class="console-state" id="chat-ready-badge">CORE READY</span>
           </div>
-
           <div class="console-center">
             <div class="voice-hud" id="voice-hud" data-mode="off">
               <div class="voice-hud-stage">
-                <div class="orb-stage">
+                <div class="orb-stage ultron-orb-stage">
+                  <div class="voice-wave ultron-side-wave left" id="voice-wave-left" aria-hidden="true"></div>
+                  <div class="voice-energy-spikes" id="voice-energy-spikes" aria-hidden="true"></div>
                   <button id="voice-orb-btn" class="voice-orb" type="button" title="Start or stop ULTRON voice" aria-label="Start ULTRON voice">
                     <span class="voice-orb-ring"></span>
                     <span class="voice-orb-ring voice-orb-ring-inner"></span>
-                    <span class="voice-orb-icon" aria-hidden="true">U</span>
-                    <span class="voice-orb-copy"><strong>ULTRON</strong><small id="voice-orb-sub">TAP TO ACTIVATE</small></span>
+                    <span class="voice-orb-gloss" aria-hidden="true"></span>
+                    <span class="voice-orb-icon" aria-hidden="true">
+                      <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path class="core-line" d="M32 4 53 16.2V40.8L32 53 11 40.8V16.2L32 4Z"/>
+                        <path class="core-red" d="M32 12 43.5 23.5 32 32 20.5 23.5 32 12Z"/>
+                        <path class="core-line" d="M20.5 39.5 32 31 43.5 39.5 32 50 20.5 39.5Z"/>
+                        <path class="core-red" d="M32 16V27M32 37V47M15 28H25M39 28H49"/>
+                        <circle cx="32" cy="32" r="3.5" fill="#FFF4F5"/>
+                      </svg>
+                    </span>
                   </button>
+                  <div class="voice-wave ultron-side-wave right" id="voice-wave-right" aria-hidden="true"></div>
                 </div>
               </div>
               <div class="console-identity">
                 <div class="console-name">ULTRON</div>
-                <div class="console-subtitle" id="voice-orb-sub-label">PERSONAL AI OPERATING INTERFACE</div>
+                <div class="console-subtitle" id="voice-orb-sub">TAP TO ACTIVATE</div>
               </div>
               <div class="voice-live-box" id="voice-live-box">
-                <span class="voice-lang-tag" id="voice-detected-tag">AUTO Â· BN + EN</span>
-                <span class="voice-live-text" id="voice-live-text">Tap the core to start listening. Speak naturally in à¦¬à¦¾à¦‚à¦²à¦¾ or English.</span>
+                <span class="voice-lang-tag" id="voice-detected-tag">AUTO - BN + EN</span>
+                <span class="voice-live-text" id="voice-live-text">Tap the core to start listening. Speak naturally in Bengali or English.</span>
                 <span class="voice-conf" id="voice-conf-label">READY</span>
               </div>
               <div class="voice-pipeline-status" id="voice-pipeline-status" aria-live="polite">
@@ -132,19 +143,15 @@
               <div class="voice-tool-summary" id="voice-tool-summary" aria-live="polite"></div>
             </div>
           </div>
-
           <div class="console-compose">
             <div class="compose-shell">
-              <span class="compose-prompt" aria-hidden="true">â€º</span>
-              <textarea id="chat-input" rows="1" placeholder="Type a command for ULTRONâ€¦ (Enter to send)" aria-label="Message ULTRON"></textarea>
-              <button id="send-btn" class="send-btn" type="button" title="Send command" aria-label="Send command"><span>â†‘</span></button>
+              <span class="compose-prompt" aria-hidden="true">&gt;</span>
+              <textarea id="chat-input" rows="1" placeholder="Type a command for ULTRON (Enter to send)" aria-label="Message ULTRON"></textarea>
+              <button id="send-btn" class="send-btn" type="button" title="Send command" aria-label="Send command"><span>&gt;</span></button>
             </div>
-            <div class="console-compose-hint"><span>VOICE + TEXT</span><span>ENTER TO SEND Â· SHIFT + ENTER FOR NEW LINE</span></div>
+            <div class="console-compose-hint"><span>VOICE + TEXT</span><span>ENTER TO SEND | SHIFT + ENTER FOR NEW LINE</span></div>
           </div>
-
           <div class="voice-compat-controls" aria-hidden="true">
-            <div class="voice-wave" id="voice-wave-left"></div>
-            <div class="voice-wave" id="voice-wave-right"></div>
             <div class="voice-mode-group">
               <button class="v-mode-btn" data-voice-mode="always_on" type="button">ON</button>
               <button class="v-mode-btn" data-voice-mode="standby" type="button">STANDBY</button>
@@ -159,15 +166,12 @@
             <button id="voice-btn" type="button"></button><button id="test-voice-btn" type="button"></button><span id="voice-status"></span>
             <label><input type="checkbox" id="speak-replies"></label>
           </div>
-
           <div class="chat-layout compatibility-chat" aria-hidden="true">
             <div class="chat-panel panel">
               <div class="chat-head"><button id="clear-chat-btn" type="button">Clear</button></div>
               <div class="chat-messages" id="chat-messages"></div>
             </div>
-            <aside class="chat-side">
-              <div id="chat-model-name"></div><div id="chat-model-desc"></div>
-            </aside>
+            <aside class="chat-side"><div id="chat-model-name"></div><div id="chat-model-desc"></div></aside>
           </div>
         </div>
       </section>
@@ -271,9 +275,55 @@
         <div class="settings-save"><span id="settings-result" class="muted small">API keys are stored encrypted with Windows DPAPI.</span><button class="primary-btn" id="save-settings-btn">Save model settings</button></div>
       </section>
 
+      <section class="page" id="page-workflows">
+        <div class="page-title"><div><div class="eyebrow">PERSONALIZED AUTONOMY</div><h1>Profile, Goal Workflows & Autopilot</h1><p>Keep your skills & job preferences ready, break big goals into live checkpointed steps, and schedule recurring autonomous missions.</p></div></div>
+        <div class="settings-grid">
+          <div class="panel settings-panel">
+            <div class="panel-heading"><div><div class="eyebrow">OWNER PROFILE</div><h3>Skills & Career Requirements</h3></div><span class="config-state" id="profile-state">SYNCED</span></div>
+            <label>Full name</label><input id="prof-name" placeholder="Your name">
+            <label>Headline</label><input id="prof-headline" placeholder="e.g. AI Systems & Full-Stack Builder">
+            <label>Location</label><input id="prof-location" placeholder="e.g. Kolkata, West Bengal, India">
+            <label>Work mode</label>
+            <select id="prof-workmode"><option value="any">Any</option><option value="remote">Remote</option><option value="hybrid">Hybrid</option><option value="onsite">On-site</option></select>
+            <label>Target roles <small>(comma separated)</small></label><input id="prof-roles" placeholder="AI Engineer, Full-Stack Developer, Automation Engineer">
+            <label>Skills <small>(comma separated)</small></label><input id="prof-skills" placeholder="Node.js, Python, C++20, Windows Automation, LLMs">
+            <label>Summary</label><textarea id="prof-summary" rows="3" placeholder="Short bio, experience, and requirements…"></textarea>
+            <div class="task-create-bottom" style="margin-top:10px;"><span id="profile-save-status" class="muted small">Saved locally in owner-profile.json</span><button class="primary-btn" id="save-profile-btn" type="button">Save profile</button></div>
+          </div>
+
+          <div class="panel settings-panel">
+            <div class="panel-heading"><div><div class="eyebrow">GOAL-TO-DAG ENGINE</div><h3>Run Goal Workflow</h3></div><span class="mini-live">LIVE TIMELINE</span></div>
+            <label for="goal-input">What big goal should ULTRON break down & execute?</label>
+            <textarea id="goal-input" rows="3" placeholder="Example: হে আলট্রন, আমার জন্য একটা বেস্ট জব খোঁজো এবং আমার প্রোফাইল অনুযায়ী শর্টলিস্ট বানাও…"></textarea>
+            <div class="form-row" style="margin-top:8px;gap:14px;flex-wrap:wrap;">
+              <label class="speak-toggle"><input type="checkbox" id="goal-visible-browser" checked> Visible browser (persistent profile)</label>
+              <label class="speak-toggle"><input type="checkbox" id="goal-auto-escalate" checked> Auto-escalate if stuck</label>
+            </div>
+            <div class="task-create-bottom" style="margin-top:10px;">
+              <button class="soft-btn" id="preview-goal-btn" type="button">Preview steps</button>
+              <button class="primary-btn" id="run-goal-btn" type="button">Run goal workflow <span>→</span></button>
+            </div>
+            <div class="eyebrow" style="margin-top:14px;">LIVE ACTION TIMELINE</div>
+            <div id="goal-timeline" class="activity-list" style="margin-top:6px;"><div class="empty-state">Preview or run a goal to see step-by-step execution.</div></div>
+          </div>
+
+          <div class="panel settings-panel">
+            <div class="panel-heading"><div><div class="eyebrow">SCHEDULED AUTOPILOT</div><h3>Recurring Autonomous Missions</h3></div><span class="config-state">PROACTIVE</span></div>
+            <label>Mission name</label><input id="ap-name" placeholder="e.g. Daily Job Shortlist">
+            <label>Goal instruction</label><textarea id="ap-goal" rows="2" placeholder="Search remote AI engineer jobs matching my profile and summarize top 5."></textarea>
+            <label>Daily run time (24h HH:MM)</label><input id="ap-time" value="09:30" placeholder="09:30">
+            <div class="task-create-bottom" style="margin-top:10px;">
+              <button class="soft-btn" id="embed-backfill-btn" type="button">Index Vector Memory (all-minilm)</button>
+              <button class="primary-btn" id="add-autopilot-btn" type="button">Add autopilot</button>
+            </div>
+            <div id="autopilot-list" class="activity-list" style="margin-top:12px;"><div class="empty-state">No scheduled autopilot missions yet.</div></div>
+          </div>
+        </div>
+      </section>
+
       <div class="toast" id="toast"></div>
     </main>
   </div>
-  <script src="/app.js"></script>
+  <script src="/app.js?v=ultron-floating-orb-v2"></script>
 </body>
 </html>

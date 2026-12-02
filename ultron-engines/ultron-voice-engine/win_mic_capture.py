@@ -259,7 +259,7 @@ def _try_transcribe_faster_whisper(samples: np.ndarray, language: str, model_siz
         return None
     is_auto = language in ("auto", "bilingual", "")
     lang_code = None if is_auto else language.split("-")[0].lower()
-    prompt = "বাংলা এবং English কথা। ULTRON, নোটপ্যাড খোলো, open notepad, system status." if (is_auto or lang_code == "bn") else None
+    prompt = "বাংলা এবং English কথা। ULTRON, নোটপ্যাড খোলো, ফটোশপ ইনস্টল করো, ইন্সটল কর, ছবি এডিট করো, আমার ফটো, open notepad, install Photoshop, edit photo, winget, search, check, system status." if (is_auto or lang_code == "bn") else None
 
     try:
         segments, info = model.transcribe(
@@ -348,6 +348,10 @@ def transcribe_pcm_in_memory(pcm_bytes: bytes, language: str = "auto", model_siz
     if not pcm_bytes:
         return {"ok": False, "text": "", "language": language, "confidence": 0.0, "backend": "none"}
     samples = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+    peak = float(np.max(np.abs(samples))) if samples.size else 0.0
+    if 0.0008 < peak < 0.30:
+        gain = min(12.0, 0.55 / peak)
+        samples = np.clip(samples * gain, -1.0, 1.0)
     fw = _try_transcribe_faster_whisper(samples, language, model_size=model_size)
     if fw is not None:
         return fw
@@ -455,7 +459,7 @@ class AlwaysOnVoiceDaemon:
         utt_chunks: list[bytes] = []
         speaking = False
         silence_chunks = 0
-        noise_floor = 0.008
+        noise_floor = 0.002
         last_level_emit = 0.0
 
         try:
@@ -508,7 +512,7 @@ class AlwaysOnVoiceDaemon:
 
                     if not speaking:
                         noise_floor = 0.92 * noise_floor + 0.08 * min(rms, 0.04)
-                    threshold = max(0.012, noise_floor * 2.6)
+                    threshold = max(0.003, noise_floor * 2.4)
                     is_voice = rms >= threshold
 
                     now = time.monotonic()
@@ -594,7 +598,7 @@ def listen_once_mic(
     utt_chunks: list[bytes] = []
     speaking = False
     silence_chunks = 0
-    noise_floor = 0.008
+    noise_floor = 0.002
     try:
         stream.open()
         deadline = time.monotonic() + max_sec
@@ -610,7 +614,7 @@ def listen_once_mic(
                 rms = metrics["rms"]
                 if not speaking:
                     noise_floor = 0.92 * noise_floor + 0.08 * min(rms, 0.04)
-                threshold = max(0.012, noise_floor * 2.6)
+                threshold = max(0.003, noise_floor * 2.4)
                 if rms >= threshold:
                     if not speaking:
                         speaking = True

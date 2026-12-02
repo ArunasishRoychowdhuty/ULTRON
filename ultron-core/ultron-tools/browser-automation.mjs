@@ -143,6 +143,8 @@ export class BrowserSession {
     this.ws = null;
     this.wsUrl = null;
     this.tempDir = null;
+    this.isPersistentProfile = false;
+    this.visible = options.visible === true || options.headless === false;
     this.reqId = 1;
     this.pending = new Map();
     this.eventListeners = new Set();
@@ -158,14 +160,26 @@ export class BrowserSession {
     try {
       const exe = this.options.executablePath || findBrowserExecutable();
       this.executablePath = exe;
-      this.tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), "ultron-browser-"));
+
+      if (this.options.persistentProfile) {
+        const rawProfile = String(this.options.profileName || "default")
+          .replace(/[^a-zA-Z0-9_-]/g, "_")
+          .slice(0, 48) || "default";
+        const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+        this.tempDir = path.join(localApp, "ULTRON", "browser-profiles", rawProfile);
+        await fsp.mkdir(this.tempDir, { recursive: true });
+        this.isPersistentProfile = true;
+      } else {
+        this.tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), "ultron-browser-"));
+        this.isPersistentProfile = false;
+      }
 
       const isHeadlessShell = path.basename(exe).toLowerCase().includes("headless-shell");
+      const useHeadless = !this.visible || isHeadlessShell;
       const headlessFlag = isHeadlessShell ? "--headless" : "--headless=new";
 
       const flags = [
-        headlessFlag,
-        "--disable-gpu",
+        ...(useHeadless ? [headlessFlag, "--disable-gpu"] : []),
         "--no-first-run",
         "--no-default-browser-check",
         "--remote-debugging-port=0",
@@ -177,16 +191,16 @@ export class BrowserSession {
         "--disable-client-side-phishing-detection",
         "--disable-default-apps",
         "--disable-dev-shm-usage",
-        "--disable-extensions",
+        ...(this.isPersistentProfile ? [] : ["--disable-extensions"]),
         "--disable-sync",
         "--metrics-recording-only",
-        "--mute-audio",
+        ...(useHeadless ? ["--mute-audio"] : []),
         "about:blank"
       ];
 
       this.child = spawn(exe, flags, {
         stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true
+        windowsHide: useHeadless
       });
 
       let stderrBuffer = "";
@@ -947,8 +961,8 @@ export class BrowserSession {
       }
     }
 
-    // Clean up temporary user-data directory
-    if (this.tempDir) {
+    // Clean up temporary user-data directory (never delete persistent user profiles)
+    if (this.tempDir && !this.isPersistentProfile) {
       const targetDir = this.tempDir;
       this.tempDir = null;
       for (let attempt = 0; attempt < 5; attempt++) {
@@ -979,7 +993,7 @@ export class BrowserSession {
         }
       } catch {}
     }
-    if (this.tempDir) {
+    if (this.tempDir && !this.isPersistentProfile) {
       try {
         fs.rmSync(this.tempDir, { recursive: true, force: true });
       } catch {}
@@ -1021,6 +1035,9 @@ export async function browser_open(options = {}) {
       executablePath: session.executablePath,
       url: session.currentUrl,
       title: session.currentTitle,
+      visible: Boolean(session.visible),
+      persistentProfile: Boolean(session.isPersistentProfile),
+      profileDir: session.isPersistentProfile ? session.tempDir : undefined,
       sessionId: session.sessionId,
       targetId: session.targetId,
       pid: session.child?.pid

@@ -15,6 +15,9 @@ export const SAFE_MACRO_TOOLS = Object.freeze(new Set([
   "windows_power_status",
   "windows_list",
   "windows_focus",
+  "windows_manage_window",
+  "launch_app",
+  "windows_system_action",
   "windows_uia_tree",
   "windows_uia_read_text",
   "windows_uia_action",
@@ -26,7 +29,7 @@ export const SAFE_MACRO_TOOLS = Object.freeze(new Set([
   "system_graph_status"
 ]));
 
-const MUTATING_MACRO_TOOLS = new Set(["windows_uia_action", "windows_focus", "run_app_workflow"]);
+const MUTATING_MACRO_TOOLS = new Set(["windows_uia_action", "windows_focus", "windows_manage_window", "launch_app", "windows_system_action", "run_app_workflow"]);
 
 function normalizeText(value) {
   return String(value || "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
@@ -42,6 +45,25 @@ function validateMacroSteps(steps) {
       throw new Error(`Step ${index + 1} tool '${tool}' is not in the deterministic safe macro allowlist.`);
     }
     const args = step?.args && typeof step.args === "object" && !Array.isArray(step.args) ? step.args : {};
+    if (tool === "launch_app") {
+      const app = String(args.app || "").trim().toLowerCase();
+      if (!new Set(["notepad", "notepad++", "calculator", "explorer", "edge", "chrome", "paint", "vscode"]).has(app)) {
+        throw new Error("Macro app launch is limited to safe built-in application presets.");
+      }
+    }
+    if (tool === "windows_manage_window") {
+      if (!["minimize", "maximize", "restore"].includes(String(args.action || "").toLowerCase()) ||
+          !Number.isSafeInteger(Number(args.hwnd)) || Number(args.hwnd) <= 0) {
+        throw new Error("Macro window control is limited to minimize/maximize/restore on a verified HWND.");
+      }
+    }
+    if (tool === "windows_system_action") {
+      const params = args.params && typeof args.params === "object" ? args.params : {};
+      if (String(args.action || "").toLowerCase() !== "audio_volume" ||
+          !["get", "mute", "unmute", "toggle_mute", "volume_up", "volume_down"].includes(String(params.key || "").toLowerCase())) {
+        throw new Error("Macro system actions are limited to allowlisted audio volume commands.");
+      }
+    }
     return { tool, args };
   });
 }

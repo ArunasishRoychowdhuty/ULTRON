@@ -1,25 +1,19 @@
 /**
  * ultron-engines/ultron-local-llm/probe.mjs
  * Zero-dependency probe and auto-discovery for OpenAI-compatible local LLM servers
- * (Ollama on 11434, LM Studio on 1234, llama.cpp / llama-server on 8080).
- *
- * Also locates user-space llama-server.exe installed via WinGet (ggml.llamacpp)
- * and scans safe user directories for GGUF model files sized for 8 GB RAM laptops.
+ * (Ollama on 11434, LM Studio on 1234) and local GGUF model files.
  */
 
-import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
 
 /** Well-known local inference ports in priority order. */
-export const DISCOVERY_PORTS = [11434, 1234, 8080];
+export const DISCOVERY_PORTS = [11434, 1234];
 
 export const PORT_PROVIDER_HINTS = {
   11434: "ollama",
-  1234: "lmstudio",
-  8080: "llama.cpp"
+  1234: "lmstudio"
 };
 
 const DEFAULT_PROBE_TIMEOUT_MS = 2500;
@@ -106,7 +100,19 @@ export async function assessLocalModelFit(apiBase, expectedModel = "", options =
       }
     } catch {}
   }
-  const requiredMemoryMB = alreadyLoaded ? loadedReserveMB : (modelSizeMB !== null ? modelSizeMB + reserveMemoryMB : null);
+  const isLiveHostCheck = options.availableMemoryMB === undefined;
+  const mmapWorkingSetEligible = isLiveHostCheck
+    && process.platform === "win32"
+    && fitsHardwareBudget === true
+    && modelSizeMB !== null
+    && modelSizeMB <= 2000;
+  const requiredMemoryMB = alreadyLoaded
+    ? loadedReserveMB
+    : (modelSizeMB !== null
+      ? (mmapWorkingSetEligible
+        ? Math.round(modelSizeMB * 0.78) + Math.min(reserveMemoryMB, 384)
+        : modelSizeMB + reserveMemoryMB)
+      : null);
   const fitsAvailableRam = requiredMemoryMB !== null
     ? availableMemoryMB >= requiredMemoryMB
     : null;
@@ -137,38 +143,6 @@ export async function assessLocalModelFit(apiBase, expectedModel = "", options =
   };
 }
 
-/**
- * Resolve the WinGet user-scope package directory for ggml.llamacpp.
- * Scans `%LOCALAPPDATA%\Microsoft\WinGet\Packages` dynamically if needed.
- * @returns {string}
- */
-export function resolveWingetLlamaDir() {
-  if (process.env.ULTRON_LLAMA_DIR) {
-    return path.resolve(process.env.ULTRON_LLAMA_DIR);
-  }
-  const packagesRoot = path.join(
-    process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"),
-    "Microsoft",
-    "WinGet",
-    "Packages"
-  );
-  const exact = path.join(packagesRoot, "ggml.llamacpp_Microsoft.Winget.Source_8wekyb3d8bbwe");
-  if (fs.existsSync(exact)) return exact;
-  try {
-    const entries = fs.readdirSync(packagesRoot, { withFileTypes: true });
-    const match = entries.find(e => e.isDirectory() && e.name.startsWith("ggml.llamacpp"));
-    if (match) return path.join(packagesRoot, match.name);
-  } catch { /* ignore when WinGet dir does not exist */ }
-  return exact;
-}
-
-/**
- * Normalize an OpenAI-compatible local base URL to end with `/v1`.
- * Accepts `http://127.0.0.1:11434`, `http://127.0.0.1:11434/v1`, or
- * `http://127.0.0.1:8080/v1/chat/completions`.
- * @param {string} base
- * @returns {string}
- */
 export function normalizeOpenAIBase(base) {
   const raw = String(base || "").trim();
   if (!raw) throw new Error("Local API base URL is empty.");
@@ -286,10 +260,10 @@ export async function probeOpenAIBase(base, options = {}) {
       };
     }
 
-    // Fallback probes on root origin (llama-server /health, Ollama /api/tags)
+    // Fallback probe on Ollama /api/tags
     const origin = new URL(apiBase).origin;
     if (res.status === 404 || res.status === 405) {
-      for (const [suffix, serverType] of [["/health", "llama.cpp"], ["/api/tags", "ollama"]]) {
+      for (const [suffix, serverType] of [["/api/tags", "ollama"]]) {
         try {
           const alt = await fetch(origin + suffix, {
             method: "GET",
@@ -397,93 +371,6 @@ export async function discoverLocalServer(portsOrOptions = DISCOVERY_PORTS) {
   };
 }
 
-/**
- * Locate llama-server.exe in WinGet user-scope packages, WinGet Links, or PATH.
- * Runs purely in user space without UAC elevation.
- * @returns {string | null}
- */
-export function findLlamaServerExe() {
-  if (process.env.ULTRON_LLAMA_SERVER_EXE) {
-    const envExe = path.resolve(process.env.ULTRON_LLAMA_SERVER_EXE);
-    if (fs.existsSync(envExe)) return envExe;
-  }
-
-  const wingetDir = resolveWingetLlamaDir();
-  const candidates = [
-    path.join(wingetDir, "llama-server.exe"),
-    path.join(
-      process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"),
-      "Microsoft",
-      "WinGet",
-      "Links",
-      "llama-server.exe"
-    )
-  ];
-  for (const c of candidates) {
-    if (c && fs.existsSync(c)) return c;
-  }
-
-  const pathDirs = (process.env.PATH || process.env.Path || "").split(path.delimiter);
-  for (const dir of pathDirs) {
-    if (!dir) continue;
-    const candidate = path.join(dir, "llama-server.exe");
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
-}
-
-/**
- * Verify llama-server.exe runs cleanly in user space (no UAC) and capture its version.
- * @returns {Promise<{installed: boolean, userSpaceOnly: boolean, exe?: string, version?: string, error?: string}>}
- */
-export async function checkLlamaServerInstall() {
-  const exe = findLlamaServerExe();
-  if (!exe) {
-    return {
-      installed: false,
-      userSpaceOnly: true,
-      error: "llama-server.exe not found. Install via: winget install --id ggml.llamacpp --scope user --accept-source-agreements"
-    };
-  }
-  return new Promise(resolve => {
-    const child = spawn(exe, ["--version"], {
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"]
-    });
-    let out = "";
-    let settled = false;
-    const finish = payload => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(payload);
-    };
-    const timer = setTimeout(() => {
-      try { child.kill(); } catch { /* ignore */ }
-      finish({ installed: true, userSpaceOnly: true, exe, version: "unknown (timeout)" });
-    }, 5000);
-    timer.unref?.();
-    child.stdout.on("data", d => { out += d.toString(); });
-    child.stderr.on("data", d => { out += d.toString(); });
-    child.on("close", code => {
-      const line = out.trim().split(/\r?\n/).find(Boolean) || "";
-      if (code === 0 || line) {
-        finish({ installed: true, userSpaceOnly: true, exe, version: line || "installed" });
-      } else {
-        finish({ installed: false, userSpaceOnly: true, exe, error: "llama-server exited with code " + code });
-      }
-    });
-    child.on("error", err => {
-      finish({ installed: false, userSpaceOnly: true, exe, error: err.message });
-    });
-  });
-}
-
-/**
- * Scan standard user-space model directories for local `.gguf` files.
- * @param {string[]} [extraDirs]
- * @returns {Promise<Array<{path: string, name: string, sizeMB: number, fits8GBRam: boolean}>>}
- */
 export async function findLocalGgufModels(extraDirs = []) {
   const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
   const dirs = [
@@ -533,12 +420,11 @@ export async function findLocalGgufModels(extraDirs = []) {
 }
 
 /**
- * Full local-LLM readiness snapshot: llama-server install, port auto-discovery,
+ * Full local-LLM readiness snapshot: port auto-discovery (Ollama / LM Studio),
  * discovered GGUF weights, and actionable recommendation.
  */
 export async function localLlmStatus() {
-  const [llamaServerInstall, serverDiscovery, ggufModels] = await Promise.all([
-    checkLlamaServerInstall(),
+  const [serverDiscovery, ggufModels] = await Promise.all([
     discoverLocalServer(),
     findLocalGgufModels()
   ]);
@@ -548,22 +434,16 @@ export async function localLlmStatus() {
     recommendation = serverDiscovery.models.length
       ? `Local server active on port ${serverDiscovery.port} (${serverDiscovery.serverType}) with ${serverDiscovery.models.length} model(s): ${serverDiscovery.models.slice(0, 3).join(", ")}`
       : `Local server active on port ${serverDiscovery.port} (${serverDiscovery.serverType}).`;
-  } else if (!llamaServerInstall.installed) {
-    recommendation = "Install portable llama.cpp without UAC: winget install --id ggml.llamacpp --scope user --accept-source-agreements";
-  } else if (ggufModels.length > 0) {
-    const best = ggufModels.find(m => m.fits8GBRam) || ggufModels[0];
-    recommendation = `llama-server.exe ready (${llamaServerInstall.version}). Launch with ${best.name} (${best.sizeMB} MB).`;
   } else {
-    recommendation = `llama-server.exe ready (${llamaServerInstall.version}), no running server on 11434/1234/8080 and no .gguf models found in user model dirs.`;
+    recommendation = "Start Ollama on http://127.0.0.1:11434 to run ULTRON local models.";
   }
 
   return {
-    llamaServerInstall,
     serverDiscovery,
     ggufModels,
     hybridEngine: {
-      experimental: true,
-      activeInDefaultChat: false,
+      experimental: false,
+      activeInDefaultChat: true,
       defaultChatRoute: "ultron-core/ultron-orchestrator/agents.mjs -> runAssistantTurn()"
     },
     recommendation

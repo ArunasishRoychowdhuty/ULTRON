@@ -12,6 +12,7 @@ const { ensureStore } = await import("../ultron-core/ultron-memory/store.mjs");
 const { closeMemoryDb } = await import("../ultron-core/ultron-memory/memory-db.mjs");
 const { toolDefinitions, executeTool } = await import("../ultron-core/ultron-tools/tools.mjs");
 const { WINDOWS_AGENT_TOOL_NAMES, selectCompactToolsForPrompt, isWindowsAgentIntent } = await import("../ultron-core/ultron-orchestrator/agents.mjs");
+const { resolveCoreToolCall } = await import("../ultron-core/ultron-orchestrator/core-tools.mjs");
 const {
   getUserFolderRoots,
   manageUserFiles,
@@ -19,6 +20,7 @@ const {
   launchInstalledApp,
   manageWindowsProcesses,
   parseWingetTable,
+  parseWingetShowDetails,
   describeWingetExitCode,
   manageWingetApps
 } = await import("../ultron-core/ultron-system/daily-os-tools.mjs");
@@ -151,6 +153,44 @@ try {
   assert.equal(parsedTable.length, 2);
   assert.equal(parsedTable[0].id, "OpenJS.NodeJS.LTS");
 
+  const cjkTable = [
+    "Name                        Id                             Version    Match          Source",
+    "--------------------------------------------------------------------------------------------",
+    "蓝湖                        JinweiZhiguang.Lanhu.Photoshop 2.417.0    Tag: photoshop winget",
+    "Adobe Photoshop             XPFD4T9N395QN6                 Unknown                   msstore"
+  ].join("\n");
+  const parsedCjk = parseWingetTable(cjkTable);
+  assert.equal(parsedCjk.length, 2);
+  assert.equal(parsedCjk[0].name, "蓝湖");
+  assert.equal(parsedCjk[0].id, "JinweiZhiguang.Lanhu.Photoshop");
+  assert.equal(parsedCjk[0].source, "winget");
+  assert.equal(parsedCjk[1].id, "XPFD4T9N395QN6");
+
+  const showSample = [
+    "Found Adobe Photoshop [XPFD4T9N395QN6]",
+    "Version: 6.10.0.252.3",
+    "Publisher: ADOBE INC.",
+    "  Successful installation requires Administrator access.",
+    "  Pricing: Subscription",
+    "Installer:",
+    "  No applicable installer found; see logs for more details."
+  ].join("\n");
+  const parsedShow = parseWingetShowDetails(showSample);
+  assert.equal(parsedShow.id, "XPFD4T9N395QN6");
+  assert.equal(parsedShow.requiresAdmin, true);
+  assert.equal(parsedShow.subscriptionRequired, true);
+  assert.equal(parsedShow.noApplicableInstaller, true);
+
+  const mappedWgSearch = resolveCoreToolCall("win_app", { action: "winget_search", query: "Photoshop" });
+  assert.equal(mappedWgSearch.toolName, "windows_winget");
+  assert.equal(mappedWgSearch.args.action, "search");
+  assert.equal(mappedWgSearch.args.query, "Photoshop");
+  const mappedWgInstall = resolveCoreToolCall("win_app", { action: "winget_install", id: "XPFD4T9N395QN6" });
+  assert.equal(mappedWgInstall.toolName, "windows_winget");
+  assert.equal(mappedWgInstall.args.action, "install");
+  assert.equal(mappedWgInstall.args.id, "XPFD4T9N395QN6");
+  assert.equal(mappedWgInstall.args.scope, "user");
+
   const wgStatus = await executeTool("windows_winget", { action: "status" });
   assert.equal(typeof wgStatus.installed, "boolean");
   if (wgStatus.installed) {
@@ -160,6 +200,13 @@ try {
   const wgInstallDry = await executeTool("windows_winget", { action: "install", id: "VideoLAN.VLC", dryRun: true });
   assert.equal(wgInstallDry.ok, true);
   assert.equal(wgInstallDry.scope, "user");
+  const mappedOpenStore = resolveCoreToolCall("win_app", { action: "winget_open_store", id: "XPFD4T9N395QN6" });
+  assert.equal(mappedOpenStore.toolName, "windows_winget");
+  assert.equal(mappedOpenStore.args.action, "open_store");
+  assert.equal(mappedOpenStore.args.id, "XPFD4T9N395QN6");
+  const openStoreDry = await executeTool("windows_winget", { action: "open_store", id: "XPFD4T9N395QN6", dryRun: true });
+  assert.equal(openStoreDry.ok, true);
+  assert.equal(openStoreDry.uri, "ms-windows-store://pdp/?productid=XPFD4T9N395QN6");
   await assert.rejects(() => manageWingetApps({ action: "uninstall", id: "VideoLAN.VLC" }), /blocked|L5/i);
   await assert.rejects(() => manageWingetApps({ action: "install", id: "foo && calc" }), /package id/i);
 

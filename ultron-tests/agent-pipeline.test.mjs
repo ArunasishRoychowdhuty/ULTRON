@@ -166,6 +166,15 @@ try{
   const bengaliServiceTools=new Set(selectCompactToolsForPrompt("সার্ভিসের অবস্থা দেখাও").map(x=>x.function.name));
   assert.ok(bengaliServiceTools.has("privileged_service_query"),"Bengali service-status requests must expose the Broker's read-only typed query tool.");
   assert.equal(isWindowsAgentIntent("নোটপ্যাড খোলো"),true);
+  assert.equal(isWindowsAgentIntent("ultron Install Photoshop"),true);
+  assert.equal(isWindowsAgentIntent("photoshop install kor"),true);
+  const psTools=new Set(selectCompactToolsForPrompt("ultron Install Photoshop").map(x=>x.function.name));
+  assert.ok(psTools.has("windows_winget"),"Install Photoshop must expose windows_winget locally.");
+  assert.equal(psTools.has("windows_processes"),false,"Install Photoshop must not drag windows_processes into compact tools.");
+  assert.equal(isWindowsAgentIntent("ফটোশপ ইন্সটল করে এডিট কর আমার ফটো"),true);
+  const bnPsPhotoTools=new Set(selectCompactToolsForPrompt("ফটোশপ ইন্সটল করে এডিট কর আমার ফটো").map(x=>x.function.name));
+  assert.ok(bnPsPhotoTools.has("windows_winget")&&bnPsPhotoTools.has("windows_user_files"),"Bengali Photoshop+photo edit prompt must expose winget and user-file tools.");
+  assert.equal(bnPsPhotoTools.has("windows_processes"),false,"Bengali Photoshop+photo edit prompt must not drag windows_processes.");
   assert.equal(isWindowsAgentIntent("পিসির সাউন্ড কমাও"),true);
   assert.equal(isWindowsAgentIntent("Implement a README code change","coding"),false);
 

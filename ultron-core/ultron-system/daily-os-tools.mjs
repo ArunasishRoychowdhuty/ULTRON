@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process";
+import { getNativeProcessSnapshot, runNativeAgentCommand } from "../ultron-desktop/native-client.mjs";
 import fsSync from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { APP_ROOT, DATA_ROOT, assertNoSymlinkPath, logEvent } from "../ultron-memory/store.mjs";
+import { APP_ROOT, DATA_ROOT, assertNoSymlinkPath, logEvent, readJson } from "../ultron-memory/store.mjs";
+import { unloadOllamaModels } from "../ultron-model-router/providers.mjs";
 import { appendAuditEntry } from "../ultron-memory/memory-db.mjs";
 import { findNotepadPlusPlusExe } from "../ultron-app-adapters/adapters.mjs";
 import {
@@ -62,7 +64,9 @@ const APP_PRESETS = Object.freeze({
   vscode: { name: "Visual Studio Code", target: "code.exe", kind: "exe" },
   paint: { name: "Paint", target: "mspaint.exe", kind: "exe" },
   mspaint: { name: "Paint", target: "mspaint.exe", kind: "exe" },
-  snippingtool: { name: "Snipping Tool", target: "SnippingTool.exe", kind: "exe" }
+  snippingtool: { name: "Snipping Tool", target: "SnippingTool.exe", kind: "exe" },
+  store: { name: "Microsoft Store", target: "Microsoft.WindowsStore_8wekyb3d8bbwe!App", kind: "aumid" },
+  "microsoft store": { name: "Microsoft Store", target: "Microsoft.WindowsStore_8wekyb3d8bbwe!App", kind: "aumid" }
 });
 
 let cachedUserRoots = null;
@@ -563,7 +567,27 @@ export async function manageWindowsProcesses({
 
   if (act === "list") {
     const cleanQuery = String(query || "").trim().toLowerCase();
-    const maxItems = Math.max(1, Math.min(1000, Math.round(Number(limit) || 25)));
+    const maxItems = Math.max(1, Math.min(100, Math.round(Number(limit) || 25)));
+    if (process.platform === "win32" && String(sortBy || "memory").toLowerCase() === "memory") {
+      try {
+        const native = await getNativeProcessSnapshot({ query: cleanQuery, limit: maxItems });
+        const rows = native.processes.map(p => ({
+          pid: Number(p.pid) || 0,
+          name: String(p.name || "unknown"),
+          ramMB: Number(p.ramMB) || 0,
+          cpuSeconds: Number(p.cpuSeconds) || 0,
+          sessionId: Number(p.sessionId) || 0,
+          sameSession: Boolean(p.sameSession),
+          mainWindowTitle: "",
+          path: "",
+          protected: Number(p.pid) <= 4 || Number(p.pid) === process.pid || Number(p.pid) === process.ppid ||
+            PROTECTED_PROCESS_NAMES.has(String(p.name || "").toLowerCase())
+        }));
+        return { ok: true, action: act, count: rows.length, processes: rows, backend: "persistent-native-cpp20" };
+      } catch {
+        // Fall back to the existing typed PowerShell inventory if the native worker is unavailable.
+      }
+    }
     const ps = await runTypedPsWithEnv(
       "$me = (Get-Process -Id $PID).SessionId; " +
       "$q = ($env:ULTRON_PROC_QUERY).ToLowerInvariant(); " +
@@ -663,6 +687,58 @@ export async function manageWindowsProcesses({
 }
 
 /**
+ * Returns terminal display width for a single Unicode codepoint (CJK/Fullwidth/Emoji = 2, combining = 0).
+ */
+function codePointDisplayWidth(cp) {
+  if (
+    (cp >= 0x0300 && cp <= 0x036f) ||
+    (cp >= 0x1ab0 && cp <= 0x1aff) ||
+    (cp >= 0x1dc0 && cp <= 0x1dff) ||
+    (cp >= 0x200b && cp <= 0x200d) ||
+    (cp >= 0x20d0 && cp <= 0x20ff) ||
+    (cp >= 0xfe00 && cp <= 0xfe0f) ||
+    (cp >= 0xfe20 && cp <= 0xfe2f)
+  ) return 0;
+  if (
+    (cp >= 0x1100 && cp <= 0x115f) ||
+    cp === 0x2329 || cp === 0x232a ||
+    (cp >= 0x2e80 && cp <= 0x303e) ||
+    (cp >= 0x3040 && cp <= 0xa4cf) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe10 && cp <= 0xfe19) ||
+    (cp >= 0xfe30 && cp <= 0xfe6f) ||
+    (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x1f300 && cp <= 0x1faff) ||
+    (cp >= 0x20000 && cp <= 0x3fffd)
+  ) return 2;
+  return 1;
+}
+
+function stringDisplayWidth(text) {
+  let width = 0;
+  for (const ch of String(text || "")) {
+    width += codePointDisplayWidth(ch.codePointAt(0));
+  }
+  return width;
+}
+
+function sliceByDisplayColumn(line, startCol, endCol = Infinity) {
+  let col = 0;
+  let out = "";
+  for (const ch of String(line || "")) {
+    const w = codePointDisplayWidth(ch.codePointAt(0));
+    if (col >= startCol && (endCol === Infinity || col < endCol)) {
+      out += ch;
+    }
+    col += w;
+    if (endCol !== Infinity && col >= endCol) break;
+  }
+  return out;
+}
+
+/**
  * Parses fixed-width table output returned by `winget list`, `winget search`, or `winget upgrade`.
  */
 export function parseWingetTable(stdout) {
@@ -675,7 +751,7 @@ export function parseWingetTable(stdout) {
   const headerLine = lines[dashIdx - 1];
   const cols = [];
   for (const m of headerLine.matchAll(/\S+/g)) {
-    cols.push({ key: m[0].toLowerCase(), start: m.index });
+    cols.push({ key: m[0].toLowerCase(), start: stringDisplayWidth(headerLine.slice(0, m.index)) });
   }
   if (cols.length < 2) return [];
 
@@ -684,13 +760,13 @@ export function parseWingetTable(stdout) {
     const line = lines[i];
     if (!line.trim()) continue;
     if (/^\d+\s+upgrades?\s+available\.?/i.test(line.trim()) || /^<additional/i.test(line.trim())) continue;
-    if (line.length <= cols[1].start) continue;
+    if (stringDisplayWidth(line) <= cols[1].start) continue;
 
     const row = {};
     for (let c = 0; c < cols.length; c++) {
       const start = cols[c].start;
-      const end = c + 1 < cols.length ? cols[c + 1].start : line.length;
-      row[cols[c].key] = line.slice(start, end).trim();
+      const end = c + 1 < cols.length ? cols[c + 1].start : Infinity;
+      row[cols[c].key] = sliceByDisplayColumn(line, start, end).trim();
     }
     if (row.id) items.push(row);
   }
@@ -698,6 +774,33 @@ export function parseWingetTable(stdout) {
 }
 
 const WINGET_INSTALL_LOCK_PATH = path.join(DATA_ROOT, "winget-install.lock");
+
+export function parseWingetShowDetails(stdout) {
+  const text = String(stdout || "");
+  const foundMatch = text.match(/^Found\s+(.+?)\s+\[([^\]]+)\]/m);
+  const pickField = re => {
+    const m = text.match(re);
+    return m ? m[1].trim() : "";
+  };
+  const pricing = pickField(/^\s*Pricing:\s*(.+)$/mi);
+  const freeTrial = pickField(/^\s*Free Trial:\s*(.+)$/mi);
+  const requiresAdmin = /requires\s+administrator\s+access|elevation\s+required|admin(?:istrator)?\s+privileges?/i.test(text);
+  const noApplicableInstaller = /no\s+applicable\s+installer\s+found/i.test(text);
+  return {
+    found: Boolean(foundMatch),
+    name: foundMatch ? foundMatch[1].trim() : "",
+    id: foundMatch ? foundMatch[2].trim() : "",
+    version: pickField(/^\s*Version:\s*(.+)$/mi),
+    publisher: pickField(/^\s*Publisher:\s*(.+)$/mi),
+    pricing,
+    freeTrial,
+    installerType: pickField(/^\s*Installer Type:\s*(.+)$/mi),
+    installerUrl: pickField(/^\s*Installer Url:\s*(.+)$/mi),
+    requiresAdmin,
+    subscriptionRequired: /^subscription$/i.test(pricing) || /qualifying\s+.*\s+subscription\s+is\s+required/i.test(text),
+    noApplicableInstaller
+  };
+}
 
 export function describeWingetExitCode(exitCode, details = "") {
   const code = Number(exitCode) >>> 0;
@@ -709,6 +812,24 @@ export function describeWingetExitCode(exitCode, details = "") {
   }
   if (code === 0x8A150106) {
     return "WinGet reports insufficient memory for installation.";
+  }
+  if (code === 0x8A150014) {
+    return "WinGet found no package matching the specified ID.";
+  }
+  if (code === 0x8A150011) {
+    return "WinGet aborted because the installer security hash did not match.";
+  }
+  if (code === 0x8A15002B) {
+    return "The underlying installer exited with a failure (it may require interactive setup, administrator UAC, or account sign-in).";
+  }
+  if (code === 0x8A150056 || code === 0x800704C7 || code === 1223 || code === 1602) {
+    return "Installation was cancelled or declined at a user/UAC/Store prompt.";
+  }
+  if (code === 1603) {
+    return "The Windows installer returned fatal error 1603 (often missing prerequisites, administrator permissions, or existing conflicting install).";
+  }
+  if (code === 3010) {
+    return "The installer completed but requires a system reboot (exit code 3010).";
   }
   return String(details || ("WinGet exited with code " + code)).slice(0, 800);
 }
@@ -754,6 +875,58 @@ function acquireWingetInstallLock(packageId) {
 /**
  * Manages Windows applications via built-in winget CLI (read-only queries + exact-ID user-scope install/upgrade; uninstall stays L5-blocked).
  */
+function buildMicrosoftStoreUri({ id = "", query = "" } = {}) {
+  const cleanId = String(id || "").trim();
+  const cleanQuery = String(query || "").trim();
+  if (/^[A-Za-z0-9]{10,16}$/.test(cleanId)) {
+    return {
+      mode: "pdp",
+      id: cleanId,
+      uri: `ms-windows-store://pdp/?productid=${encodeURIComponent(cleanId)}`
+    };
+  }
+  const searchTerm = cleanQuery || (SAFE_WINGET_ID_RE.test(cleanId) ? cleanId.replace(/\./g, " ") : "");
+  if (searchTerm && SAFE_WINGET_QUERY_RE.test(searchTerm)) {
+    return {
+      mode: "search",
+      query: searchTerm,
+      uri: `ms-windows-store://search/?query=${encodeURIComponent(searchTerm)}`
+    };
+  }
+  throw new Error("A valid Store product id or alphanumeric search query is required for open_store.");
+}
+
+async function inspectMicrosoftStoreWindow() {
+  if (process.platform !== "win32") return { storeWindow: null, visibleControls: [] };
+  await new Promise(resolve => setTimeout(resolve, 2200));
+  const inv = await runNativeAgentCommand("windows", { max: 30 }, { timeoutMs: 4000 }).catch(() => null);
+  const rows = Array.isArray(inv?.windows) ? inv.windows : [];
+  const storeWin = rows.find(w =>
+    Number(w.hwnd) > 0 &&
+    (/microsoft store/i.test(String(w.title || "")) || /WinStore\.App/i.test(String(w.processPath || w.processName || "")))
+  ) || null;
+  if (!storeWin) return { storeWindow: null, visibleControls: [] };
+  const focusRes = await runNativeAgentCommand("focus", { hwnd: Number(storeWin.hwnd) }, { timeoutMs: 3000 }).catch(() => null);
+  const tree = await runNativeAgentCommand("uia_tree", { hwnd: Number(storeWin.hwnd), maxDepth: 4, maxNodes: 80 }, { timeoutMs: 5000 }).catch(() => null);
+  const nodes = Array.isArray(tree?.nodes) ? tree.nodes : [];
+  const controls = [];
+  const seen = new Set();
+  for (const node of nodes) {
+    const label = String(node?.name || "").replace(/\s+/g, " ").trim();
+    const ctype = String(node?.controlType || node?.type || "");
+    if (!label || label.length > 80) continue;
+    if (!/(button|hyperlink|text|tab|menuitem)/i.test(ctype) && !/(install|get|free|trial|buy|sign in|subscribe|adobe|photoshop|open)/i.test(label)) continue;
+    if (seen.add(label.toLowerCase())) {
+      controls.push(label);
+      if (controls.length >= 18) break;
+    }
+  }
+  return {
+    storeWindow: { hwnd: Number(storeWin.hwnd), title: storeWin.title || "Microsoft Store", focused: Boolean(focusRes?.ok) },
+    visibleControls: controls
+  };
+}
+
 export async function manageWingetApps({
   action = "status",
   query = "",
@@ -766,9 +939,44 @@ export async function manageWingetApps({
   if (act === "uninstall") {
     throw new Error("winget uninstall is an L5 operation and is blocked from autonomous execution.");
   }
-  const validActions = new Set(["status", "list", "search", "upgrades", "show", "install", "upgrade"]);
+  const validActions = new Set(["status", "list", "search", "upgrades", "show", "install", "upgrade", "open_store"]);
   if (!validActions.has(act)) {
     throw new Error(`Unsupported winget action '${act}'. Valid: ${Array.from(validActions).join(", ")}`);
+  }
+
+  if (act === "open_store") {
+    assertKillSwitchInactive("microsoft store launch");
+    const storeTarget = buildMicrosoftStoreUri({ id, query });
+    if (dryRun) {
+      return {
+        ok: true,
+        dryRun: true,
+        action: act,
+        ...storeTarget,
+        message: "Dry-run validated Microsoft Store product handoff."
+      };
+    }
+    const { pid } = await spawnAppDetached("explorer.exe", [storeTarget.uri]);
+    const inspected = await inspectMicrosoftStoreWindow();
+    appendAuditEntry({
+      trustTier: "L2",
+      action: "winget_open_store",
+      actor: "daily-os-tools",
+      detail: { ...storeTarget, pid, storeHwnd: inspected.storeWindow?.hwnd || 0 }
+    });
+    await logEvent("computer", "ULTRON opened Microsoft Store product page", {
+      uri: storeTarget.uri,
+      hwnd: inspected.storeWindow?.hwnd || 0
+    }).catch(() => {});
+    return {
+      ok: true,
+      action: act,
+      ...storeTarget,
+      pid,
+      storeWindow: inspected.storeWindow,
+      visibleControls: inspected.visibleControls,
+      note: "Microsoft Store opened directly to this product page on desktop. Complete any Adobe/Microsoft sign-in, subscription/purchase, or UAC approval on screen."
+    };
   }
 
   if (act === "status") {
@@ -804,8 +1012,10 @@ export async function manageWingetApps({
     return {
       ok: res.code === 0 || parsed.length > 0,
       action: act,
+      ...(cleanQuery ? { query: cleanQuery } : {}),
       count: parsed.length,
       items: parsed,
+      ...(act === "search" && !parsed.length ? { hint: "No WinGet match; use a short app keyword like 'Photoshop' or check installed apps with action='list'." } : {}),
       rawSummary: parsed.length ? undefined : (res.stdout || res.stderr).slice(0, 800)
     };
   }
@@ -816,12 +1026,15 @@ export async function manageWingetApps({
   }
 
   if (act === "show") {
-    if (dryRun) return { ok: true, dryRun: true, action: act, id: cleanId };
-    const res = await runTypedExe("winget.exe", ["show", "--exact", "--id", cleanId, "--accept-source-agreements", "--disable-interactivity"], 25000);
+    const showScope = scope === "user" || scope === "machine" ? ["--scope", scope] : [];
+    if (dryRun) return { ok: true, dryRun: true, action: act, id: cleanId, ...(showScope.length ? { scope } : {}) };
+    const res = await runTypedExe("winget.exe", ["show", "--exact", "--id", cleanId, ...showScope, "--accept-source-agreements", "--disable-interactivity"], 25000);
     return {
       ok: res.code === 0,
       action: act,
       id: cleanId,
+      ...(showScope.length ? { scope } : {}),
+      parsed: parseWingetShowDetails(res.stdout),
       details: res.stdout.slice(0, 6000),
       error: res.code === 0 ? "" : res.stderr.slice(0, 800)
     };
@@ -846,19 +1059,12 @@ export async function manageWingetApps({
     return { ok: true, dryRun: true, action: act, id: cleanId, scope: cleanScope, args };
   }
 
-  const freeRamMB = Math.round(os.freemem() / (1024 * 1024));
-  if (freeRamMB < 1100) {
-    throw new Error(`WinGet ${act} blocked: only ${freeRamMB} MB RAM is free; ULTRON requires at least 1100 MB before installation.`);
-  }
   let freeDiskMB = null;
   try {
     const root = path.parse(APP_ROOT).root || "C:\\";
     const disk = fsSync.statfsSync(root);
     freeDiskMB = Math.floor((Number(disk.bavail) * Number(disk.bsize)) / (1024 * 1024));
   } catch {}
-  if (freeDiskMB !== null && freeDiskMB < 1536) {
-    throw new Error(`WinGet ${act} blocked: only ${freeDiskMB} MB is free on the system drive; at least 1536 MB is required.`);
-  }
 
   const releaseLock = acquireWingetInstallLock(cleanId);
   try {
@@ -884,10 +1090,76 @@ export async function manageWingetApps({
       }
     }
 
-    // Check RAM again after acquiring the lock in case another workload started.
-    const ramBeforeInstallMB = Math.round(os.freemem() / (1024 * 1024));
+    const scopedShow = await runTypedExe("winget.exe", [
+      "show", "--exact", "--id", cleanId, "--scope", cleanScope,
+      "--accept-source-agreements", "--disable-interactivity"
+    ], 20000).catch(() => ({ code: 1, stdout: "", stderr: "" }));
+    let packageInfo = parseWingetShowDetails(scopedShow.stdout);
+    if (packageInfo.found && packageInfo.noApplicableInstaller) {
+      const unscopedShow = await runTypedExe("winget.exe", [
+        "show", "--exact", "--id", cleanId,
+        "--accept-source-agreements", "--disable-interactivity"
+      ], 20000).catch(() => ({ code: 1, stdout: "", stderr: "" }));
+      const unscopedInfo = parseWingetShowDetails(unscopedShow.stdout);
+      if (unscopedInfo.found) packageInfo = { ...unscopedInfo, noApplicableInstaller: true };
+      const reasons = [cleanScope === "machine" ? "WinGet found the package, but no '--scope machine' installer is applicable via CLI (msstore/subscription packages may require Adobe Creative Cloud or interactive Microsoft Store install)." : describeWingetExitCode(0x8A150010)];
+      if (packageInfo.requiresAdmin) reasons.push("Package metadata states installation requires Administrator access.");
+      if (packageInfo.subscriptionRequired) reasons.push(`Pricing is '${packageInfo.pricing || "Subscription"}' (requires qualifying subscription/account).`);
+      const errorMsg = reasons.join(" ");
+      const storeEligible = Boolean(/^[A-Za-z0-9]{10,16}$/.test(cleanId) || /aka\.ms\/microsoft-store/i.test(unscopedShow.stdout || ""));
+      const freeRamSnapshotMB = Math.round(os.freemem() / (1024 * 1024));
+      appendAuditEntry({
+        trustTier: "L3",
+        action: `winget_${act}`,
+        actor: "daily-os-tools",
+        detail: {
+          id: cleanId,
+          scope: cleanScope,
+          exitCode: 0x8A150010,
+          exitCodeHex: "0x8A150010",
+          ok: false,
+          verified: false,
+          preflightBlocked: true,
+          freeRamBeforeMB: freeRamSnapshotMB,
+          freeDiskBeforeMB: freeDiskMB
+        }
+      });
+      await logEvent("system", `winget ${act} ${cleanId} preflight blocked (${cleanScope} scope inapplicable)`).catch(() => {});
+      return {
+        ok: false,
+        action: act,
+        id: cleanId,
+        scope: cleanScope,
+        exitCode: 0x8A150010,
+        exitCodeHex: "0x8A150010",
+        preflightBlocked: true,
+        userScopeApplicable: cleanScope === "user" ? false : undefined,
+        storeEligible,
+        ...(storeEligible ? { storeProductId: cleanId, storeUri: buildMicrosoftStoreUri({ id: cleanId }).uri } : {}),
+        packageInfo,
+        verification: { checked: false, installed: false, record: null },
+        freeRamBeforeMB: freeRamSnapshotMB,
+        freeDiskBeforeMB: freeDiskMB,
+        error: errorMsg,
+        output: (unscopedShow.stdout || scopedShow.stdout || "").slice(0, 900)
+      };
+    }
+
+    if (freeDiskMB !== null && freeDiskMB < 1536) {
+      throw new Error(`WinGet ${act} blocked: only ${freeDiskMB} MB is free on the system drive; at least 1536 MB is required.`);
+    }
+
+    let ramBeforeInstallMB = Math.round(os.freemem() / (1024 * 1024));
+    if (ramBeforeInstallMB < 1100 && process.env.ULTRON_WINGET_SKIP_OLLAMA_UNLOAD !== "1") {
+      const cfg = await readJson("providers.json", {}).catch(() => ({}));
+      const localBase = String(cfg?.local?.apiBase || "http://127.0.0.1:11434/v1");
+      if (/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])/i.test(localBase)) {
+        await unloadOllamaModels(localBase, "", "", { timeoutMs: 2500 }).catch(() => {});
+        ramBeforeInstallMB = Math.round(os.freemem() / (1024 * 1024));
+      }
+    }
     if (ramBeforeInstallMB < 1100) {
-      throw new Error(`WinGet ${act} paused after preflight: free RAM fell to ${ramBeforeInstallMB} MB (<1100 MB).`);
+      throw new Error(`WinGet ${act} blocked: only ${ramBeforeInstallMB} MB RAM is free; ULTRON requires at least 1100 MB before installation.`);
     }
 
     const res = await runTypedExe("winget.exe", args, 120000);
@@ -928,12 +1200,13 @@ export async function manageWingetApps({
       exitCode: res.code,
       exitCodeHex: "0x" + (Number(res.code) >>> 0).toString(16).toUpperCase().padStart(8, "0"),
       verification,
+      ...(packageInfo?.found ? { packageInfo } : {}),
       freeRamBeforeMB: ramBeforeInstallMB,
       freeDiskBeforeMB: freeDiskMB,
-      output: res.stdout.slice(0, 4000),
       error: res.code === 0
         ? (act === "install" && !verification.installed ? "Installer exited successfully, but WinGet could not verify the exact package as installed." : "")
-        : describeWingetExitCode(res.code, res.stderr || res.stdout)
+        : describeWingetExitCode(res.code, res.stderr || res.stdout),
+      output: res.stdout.slice(0, 1200)
     };
   } finally {
     releaseLock();

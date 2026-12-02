@@ -15,10 +15,7 @@ const {
   probeOpenAIBase,
   assessLocalModelFit,
   discoverLocalServer,
-  checkLlamaServerInstall,
   get8GBRamProfile,
-  buildLlamaServerArgs,
-  LlamaServerProcess,
   pickFreePort
 } = await import("../ultron-engines/ultron-local-llm/index.mjs");
 const {
@@ -53,47 +50,14 @@ try {
   assert.throws(() => normalizeOpenAIBase("file:///etc/passwd"), /http or https/i);
   assert.equal(normalizeLocalApiBase("http://127.0.0.1:1234/"), "http://127.0.0.1:1234/v1");
 
-  // 2. 8 GB RAM profile & llama-server CLI flags (llama.cpp b12843 compatible)
+  // 2. 8 GB RAM profile & pickFreePort
   const profile = get8GBRamProfile();
   assert.equal(profile.loadMode, "mmap");
   assert.equal(profile.lazyMode, "on");
   assert.equal(profile.nGpuLayers, 0);
   assert.equal(profile.flashAttn, "auto");
-  const cliArgs = buildLlamaServerArgs("C:\\models\\qwen2.5-3b-q4_k_m.gguf", { port: 8080 });
-  assert.ok(cliArgs.includes("--load-mode") && cliArgs.includes("mmap"));
-  assert.ok(cliArgs.includes("--lazy-mode") && cliArgs.includes("on"));
-  assert.ok(cliArgs.includes("--cache-type-k") && cliArgs.includes("q4_0"));
-  assert.ok(cliArgs.includes("--cache-type-v") && cliArgs.includes("q4_0"));
-  assert.ok(cliArgs.includes("--flash-attn") && cliArgs.includes("auto"));
-  assert.ok(cliArgs.includes("-cb") && cliArgs.includes("--jinja"));
-  assert.throws(() => buildLlamaServerArgs("C:\\models\\m.gguf", { host: "0.0.0.0" }), /non-loopback/i);
-  assert.throws(() => buildLlamaServerArgs("C:\\models\\m.gguf", { loadMode: "mlock", lazyMode: "on" }), /requires mmap/i);
-
-  // 3. LlamaServerProcess missing-file validation, startLlamaServer concurrency guard & pickFreePort
-  const { startLlamaServer, stopLlamaServer, getLlamaServerState } = await import("../ultron-engines/ultron-local-llm/index.mjs");
-  const proc = new LlamaServerProcess(path.join(tmpDataDir, "does-not-exist.gguf"));
-  const startRes = await proc.start(1000);
-  assert.equal(startRes.ok, false);
-  assert.match(startRes.error, /not found/i);
-  proc.stop();
-  const [c1, c2] = await Promise.all([
-    startLlamaServer(path.join(tmpDataDir, "missing-concurrent.gguf"), { port: 8080 }),
-    startLlamaServer(path.join(tmpDataDir, "missing-concurrent.gguf"), { port: 8080 })
-  ]);
-  assert.equal(c1.ok, false);
-  assert.equal(c2.ok, false);
-  stopLlamaServer();
-  assert.equal(getLlamaServerState().state, "stopped");
   const freePort = await pickFreePort([0]);
   assert.ok(Number.isInteger(freePort) && freePort > 0);
-
-  // 4. Verify winget ggml.llamacpp user-space install runs cleanly without UAC (if installed)
-  const installInfo = await checkLlamaServerInstall();
-  assert.equal(installInfo.userSpaceOnly, true);
-  if (installInfo.installed) {
-    assert.ok(installInfo.exe.toLowerCase().endsWith("llama-server.exe"));
-    assert.ok(installInfo.version.length > 0);
-  }
 
   // 5. Probe & auto-discovery across ephemeral ports
   const mockModelsSrv = await startMockServer((req, res) => {
@@ -106,9 +70,9 @@ try {
     res.end();
   });
   const mockHealthSrv = await startMockServer((req, res) => {
-    if (req.url === "/health") {
+    if (req.url === "/api/tags") {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ status: "ok" }));
+      res.end(JSON.stringify({ models: [{ name: "openbmb/minicpm5-2b:latest" }] }));
       return;
     }
     res.writeHead(404);
@@ -137,7 +101,7 @@ try {
 
     const pHealth = await probeOpenAIBase(mockHealthSrv.base);
     assert.equal(pHealth.ok, true);
-    assert.equal(pHealth.serverType, "llama.cpp");
+    assert.equal(pHealth.serverType, "ollama");
 
     // Regression: HTTP 200 HTML must NOT be accepted as ok: true
     const pHtml = await probeOpenAIBase(htmlSrv.base);

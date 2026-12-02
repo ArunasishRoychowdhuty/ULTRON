@@ -20,7 +20,7 @@ const SWITCH_TO_AUTO_RE = /^(?:auto\s+language|bilingual\s+mode|both\s+languages
 const state = {
   mode: "off",
   language: "auto",
-  whisperModel: "base",
+  whisperModel: "tiny",
   modelStatus: "idle",
   autoSend: true,
   useHardwareDaemon: false,
@@ -56,6 +56,24 @@ function broadcastVoiceEvent(event, data) {
   }
 }
 
+export function publishVoicePipelineEvent(detail = {}) {
+  const requestId = String(detail.requestId || "").slice(0, 120);
+  const stage = String(detail.stage || "update").slice(0, 32);
+  const tool = String(detail.tool || "").slice(0, 80);
+  const data = {
+    requestId,
+    stage,
+    source: detail.source === "voice" ? "voice" : "text",
+    ...(tool ? { tool } : {}),
+    ...(detail.ok !== undefined ? { ok: Boolean(detail.ok) } : {}),
+    ...(detail.provider ? { provider: String(detail.provider).slice(0, 60) } : {}),
+    ...(detail.model ? { model: String(detail.model).slice(0, 100) } : {}),
+    ...(detail.detail ? { detail: String(detail.detail).slice(0, 220) } : {}),
+    at: new Date().toISOString()
+  };
+  broadcastVoiceEvent("pipeline", data);
+  return data;
+}
 function runWorkerJson(args, timeoutMs = 10000) {
   return new Promise((resolve, reject) => {
     if (process.platform !== "win32") {
@@ -127,7 +145,7 @@ export function normalizeVoiceTranscript(rawText, languageHint = "auto") {
   clean = clean
     .replace(/নোট\s+প্যাড/gu, "নোটপ্যাড")
     .replace(/ক্যালকু\s+লেটর/gu, "ক্যালকুলেটর")
-    .replace(/এক্স\s+প্লোরার/gu, "এক্সপ্লোরার")
+    .replace(/এক্স\s+প্লোরার/gu, "এক্সপ্লোরার").replace(/ফটো\s+শপ/gu, "ফটোশপ").replace(/(?:ইন\s+স্টল|ইন্?স\s+টল|ইনস্টাল)/gu, "ইনস্টল")
     .replace(/([a-zA-Z0-9\u0980-\u09FF])([?!।])$/u, "$1$2");
 
   // Capitalize leading English character for cleaner UI display
@@ -227,6 +245,9 @@ function ensureHardwareDaemonStarted() {
     stdio: ["pipe", "pipe", "pipe"]
   });
   state.daemonRunning = true;
+  state.modelStatus = "loading";
+  state.lastError = "";
+  broadcastVoiceEvent("status", getVoiceStatus());
   daemonProc.stdout.setEncoding("utf8");
   daemonProc.stdout.on("data", chunk => {
     daemonStdoutBuf += chunk;
@@ -280,19 +301,38 @@ function ensureHardwareDaemonStarted() {
     const err = d.toString("utf8").trim();
     if (err) state.lastError = err.slice(-400);
   });
-  daemonProc.once("close", () => {
+  daemonProc.once("error", error => {
+    state.daemonRunning = false;
+    state.modelStatus = "error";
+    state.lastError = String(error?.message || error);
+    broadcastVoiceEvent("error", { error: state.lastError });
+    broadcastVoiceEvent("status", getVoiceStatus());
+  });
+  daemonProc.once("close", (code, signal) => {
     daemonProc = null;
     state.daemonRunning = false;
     state.speakingNow = false;
+    if (state.mode === "off" || state.mode === "muted") {
+      state.modelStatus = "idle";
+    } else if (code !== 0) {
+      state.modelStatus = "error";
+      state.lastError = state.lastError || ("Voice daemon exited unexpectedly (code=" + code + ", signal=" + signal + ").");
+      broadcastVoiceEvent("error", { error: state.lastError });
+    }
+    broadcastVoiceEvent("status", getVoiceStatus());
   });
 }
 
 function sendDaemonCommand(cmd) {
   if (daemonProc && daemonProc.stdin && !daemonProc.stdin.destroyed && !daemonProc.killed) {
     try {
-      daemonProc.stdin.write(JSON.stringify(cmd) + "\n");
-    } catch {}
+      return daemonProc.stdin.write(JSON.stringify(cmd) + "\n");
+    } catch (error) {
+      state.lastError = String(error?.message || error);
+      broadcastVoiceEvent("error", { error: state.lastError });
+    }
   }
+  return false;
 }
 
 export async function shutdownVoiceDaemon() {
