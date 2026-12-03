@@ -17,6 +17,7 @@ Clean, categorized reference for all ULTRON guides, architecture documents, road
 - [security.md](security.md) — Trust tiers, kill-switch, approvals, DPAPI, and OS privilege boundaries
 
 ## Roadmap & Audits
+- [ULTRON V2 Master Upgrade](roadmaps/ULTRON-V2-MASTER-UPGRADE.md) — 14-item V2 plan, implemented foundations, constraints and acceptance gates
 - [roadmap/goal-roadmap.html](roadmap/goal-roadmap.html) — Visual architectural goal roadmap (HTML)
 - [roadmap/goal-roadmap.pdf](roadmap/goal-roadmap.pdf) — Architectural goal roadmap (PDF)
 - [audits/completion-audit-2026-11-30.md](audits/completion-audit-2026-11-30.md) — Baseline verification & completion audit
