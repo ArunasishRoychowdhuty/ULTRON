@@ -7,10 +7,10 @@ ULTRON is the product and the project identity. Its dashboard, orchestration cor
 ## System modules
 
 - **Control Center (`ultron-apps/`)** — local HTTP dashboard (`:8765`) plus native lightweight Python desktop overlay (`ultron-desktop-ui`) for chat, tasks, memory, skills, model settings and owner-approved file proposals.
-- **Core Orchestrator (`ultron-core/`)** — primary live chat/tool orchestrator (`ultron-orchestrator/agents.mjs` invoked by `POST /api/chat`), Model Router, persistent 5-tier SQLite+FTS5 memory, mission supervisor, bounded Windows desktop control and unified tools.
+- **Core Orchestrator (`ultron-core/`)** — primary live chat/tool orchestrator, configurable specialist model routing, persistent 5-tier SQLite+FTS5 memory, unified Memory Gateway, schema-validated goal DAG planning, mission supervisor, bounded Windows desktop control and unified tools.
 - **2D Desktop App Control (`ultron-core/ultron-app-adapters/desktop-control.mjs`)** — universal HWND-targeted, UIA-first control for registered apps and other visible Windows windows; bounded keyboard/mouse fallback and post-action state checks.
 - **Assistant Runtime (`ultron-engines/ultron-assistant-runtime/`)** — separately installed Hermes CLI runtime synchronized with ULTRON memory/skills and MCP; it is a separate companion runtime, not the Control Center's default `POST /api/chat` engine.
-- **Local LLM Engine (`ultron-engines/ultron-local-llm/`)** — local server probe/profile helpers; the Tier 0 → Tier 1 → Tier 2 hybrid streamer (`hybrid-streamer.mjs`) is currently an experimental library helper and is not active in default Control Center chat.
+- **Local LLM Engine (`ultron-engines/ultron-local-llm/`)** — local server probe/profile helpers and the live `POST /api/chat` Tier 0 → Tier 1 → Tier 2 route (`runTwoTierHybridTurn()`): deterministic macro first, fast model for ordinary reasoning, and analysis model escalation when needed. The optional C++ GGUF streamer is a bounded file pre-warming/header utility, not a replacement inference engine.
 - **ULTRON Engineering Engine (`ultron-engines/ultron-code-engine/`)** — specialist coding/research runtime behind a ULTRON-owned local stdio MCP bridge (`mcp-server.mjs`). It supports read-only inspection and sandboxed change proposals that are staged for owner approval.
 - **Integrations** — MCP and messaging connector slots. Telegram and WhatsApp are documentation placeholders and are not connected.
 - **Skills** — reusable ULTRON workflows and the engineering delegation policy.
@@ -115,6 +115,12 @@ The target PC has a Ryzen 5 5500U, 8 GB RAM and integrated Radeon graphics. Use 
 - The messenger connectors are not configured.
 - 24/7 availability requires a powered-on PC, an active Windows session, a configured model provider and a separately verified gateway/startup setup.
 - This is a local single-user prototype, not a hardened public or multi-user service.
+
+## ULTRON V2 upgrade foundations
+
+The `ultron-v2` branch adds a unified Memory Gateway (metadata and relationship triples), configurable fast/planner/deep/vision/engineer model roles, schema-constrained DAG validation with deterministic fallback, and a shared tool execution/evidence contract with trace IDs. Model-generated planning is opt-in (`ULTRON_DYNAMIC_DAG_PLANNER=1`). These are foundations, not a claim that every planned V2 capability is complete.
+
+Read [ULTRON V2 Master Upgrade Roadmap](ultron-docs/roadmaps/ULTRON-V2-MASTER-UPGRADE.md) for the per-item implementation status and acceptance gates. Run `npm run test:v2` for the focused cross-platform V2 checks.
 
 ## ULTRON Full Operator architecture
 
