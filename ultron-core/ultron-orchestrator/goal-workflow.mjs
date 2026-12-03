@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { getOwnerProfile, formatOwnerProfileContext } from "../ultron-memory/owner-profile.mjs";
-import { searchMemoryFTS, appendAuditEntry } from "../ultron-memory/memory-db.mjs";
+import { appendAuditEntry } from "../ultron-memory/memory-db.mjs";
+import { searchMemory } from "../ultron-memory/memory-gateway.mjs";
 import { logEvent } from "../ultron-memory/store.mjs";
 import { createMission, runMissionDag, getMission } from "../ultron-missions/mission-supervisor.mjs";
+import { validateGoalDag } from "./goal-dag-planner.mjs";
 
 const JOB_GOAL_RE = /\b(job|jobs|career|hiring|vacancy|internship|resume|cv|apply|linkedin|naukri|indeed)\b|জব|চাকরি|চাকরী|সিভি|রেজুমে/iu;
 const BROWSE_GOAL_RE = /\b(browse|search|website|web|research|compare|find\s+best|look\s+up|portal)\b|ব্রাউজ|খোঁজ|খুঁজে|রিসার্চ|তুলনা/iu;
@@ -104,30 +106,62 @@ function buildDeterministicSteps(goal, profile) {
   ];
 }
 
-export async function planGoalWorkflow(goal, { customSteps = null } = {}) {
+async function runConfiguredModelPlanner(goal, profile, memories) {
+  const prompt = [
+    "Return ONLY a JSON object with goal, summary and nodes[]. Each node needs nodeId, title, kind, role, riskTier, idempotent, dependsOn, preconditions, postconditions and instruction.",
+    "Make a valid DAG with at most 12 nodes. Mark destructive, external, account, financial, installation, code and privileged tasks L2/L3 with approvalRequired=true. Never claim work has already happened.",
+    `Owner profile: ${formatOwnerProfileContext(profile) || "not available"}`,
+    `Relevant memories: ${memories.map(item => item.text).join(" | ") || "none"}`,
+    `Goal: ${goal}`
+  ].join("\n\n");
+  const { runAssistantTurn } = await import("./agents.mjs");
+  const result = await runAssistantTurn({ text: prompt, history: [], role: "planner", providerKind: "research", allowedToolNames: [] });
+  return validateGoalDag(result.answer);
+}
+
+export async function planGoalWorkflow(goal, { customSteps = null, planner = null, useModelPlanner = process.env.ULTRON_DYNAMIC_DAG_PLANNER === "1" } = {}) {
   const cleanGoal = String(goal || "").trim();
   if (cleanGoal.length < 5) {
     throw new Error("Goal must be at least 5 characters.");
   }
   const profile = await getOwnerProfile();
-  const memories = searchMemoryFTS(cleanGoal, { limit: 6 }).items || [];
+  const memories = searchMemory(cleanGoal, { limit: 6 }).items || [];
 
   let steps;
-  if (Array.isArray(customSteps) && customSteps.length) {
+  let planSource = "deterministic_template";
+  let plannerFallbackReason = "";
+  if (typeof planner === "function" || useModelPlanner) {
+    try {
+      const generated = typeof planner === "function" ? await planner({ goal: cleanGoal, profile, memories }) : await runConfiguredModelPlanner(cleanGoal, profile, memories);
+      steps = validateGoalDag(generated).nodes;
+      planSource = typeof planner === "function" ? "injected_planner" : "configured_model_planner";
+    } catch (error) {
+      planSource = "deterministic_fallback";
+      plannerFallbackReason = String(error?.message || error).slice(0, 400);
+    }
+  }
+  if (!steps && Array.isArray(customSteps) && customSteps.length) {
+    planSource = "custom_steps";
     steps = customSteps.slice(0, 8).map((s, idx) => ({
       nodeId: String(s.nodeId || `step_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, "_"),
       title: String(s.title || `Step ${idx + 1}`).slice(0, 140),
       kind: String(s.kind || "analyze"),
-      idempotent: s.idempotent !== false,
+      role: s.role, riskTier: s.riskTier, approvalRequired: s.approvalRequired === true,
+      idempotent: s.idempotent === true,
+      preconditions: Array.isArray(s.preconditions) ? s.preconditions : [],
+      postconditions: Array.isArray(s.postconditions) ? s.postconditions : [],
       dependsOn: Array.isArray(s.dependsOn) ? s.dependsOn : (idx > 0 ? [String(customSteps[idx - 1].nodeId || `step_${idx}`).replace(/[^a-zA-Z0-9_-]/g, "_")] : []),
       instruction: String(s.instruction || s.title || "").slice(0, 1500)
     }));
-  } else {
+  } else if (!steps) {
     steps = buildDeterministicSteps(cleanGoal, profile);
   }
+  steps = validateGoalDag({ goal: cleanGoal, nodes: steps }).nodes;
 
   return {
     goal: cleanGoal,
+    planSource,
+    ...(plannerFallbackReason ? { plannerFallbackReason } : {}),
     profileSummary: formatOwnerProfileContext(profile),
     profileComplete: Boolean(profile.skills.length || profile.targetRoles.length),
     memoryHints: memories.map(m => m.text).slice(0, 5),
@@ -146,10 +180,12 @@ export async function runGoalWorkflow({
   escalateOnFailure = true,
   dryRun = false,
   customSteps = null,
+  planner = null,
+  useModelPlanner = process.env.ULTRON_DYNAMIC_DAG_PLANNER === "1",
   stepRunner = null,
   escalationRunner = null
 } = {}) {
-  const plan = await planGoalWorkflow(goal, { customSteps });
+  const plan = await planGoalWorkflow(goal, { customSteps, planner, useModelPlanner });
   const missionId = "goal-" + randomUUID();
 
   if (dryRun) {
@@ -164,11 +200,14 @@ export async function runGoalWorkflow({
   const dagNodes = plan.steps.map(s => ({
     nodeId: s.nodeId,
     title: s.title,
-    role: s.kind === "browse" ? "researcher" : (s.kind === "os_action" ? "windows_agent" : "orchestrator"),
-    idempotent: s.idempotent !== false,
-    dependsOn: s.dependsOn || []
+    role: s.role || (s.kind === "browse" ? "researcher" : (s.kind === "os_action" ? "windows_agent" : "orchestrator")),
+    idempotent: s.idempotent === true,
+    dependsOn: s.dependsOn || [], preconditions: s.preconditions || [], postconditions: s.postconditions || [],
+    riskTier: s.riskTier || "L1", approvalRequired: s.approvalRequired === true
   }));
 
+  const riskOrder = { L0: 0, L1: 1, L2: 2, L3: 3 };
+  const missionRiskTier = plan.steps.reduce((highest, step) => riskOrder[step.riskTier] > riskOrder[highest] ? step.riskTier : highest, "L0");
   createMission({
     missionId,
     objective: plan.goal,
@@ -176,7 +215,7 @@ export async function runGoalWorkflow({
     taskType: "deep_research",
     workspace: "sample-project",
     mode: "supervised",
-    riskTier: "L1",
+    riskTier: missionRiskTier,
     nodes: dagNodes,
     acceptanceChecks: ["all_goal_steps_completed_or_escalated"]
   });
