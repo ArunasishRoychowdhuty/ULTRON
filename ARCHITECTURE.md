@@ -76,3 +76,13 @@ The Control Center is the management UI and local HTTP service (`:8765`). For li
 ## Current execution limits
 
 The target PC has 8 GB RAM and integrated graphics. Heavy reasoning should use a configured Cloud provider. Parallel independent agent execution is intentionally limited. Messaging gateways and unattended 24/7 operation are not considered active until separately configured and tested.
+
+
+## ULTRON V2 foundations
+
+- **Memory Gateway:** `ultron-core/ultron-memory/memory-gateway.mjs` is the common facade for five-tier memory search/write, owner profile access, confidence/verification metadata and local entity-relation triples. Existing vector retrieval remains an optional Ollama-embedding adapter; this is not yet `sqlite-vec` or full GraphRAG.
+- **Specialist model roles:** `ultron-core/ultron-model-router/specialist-roles.mjs` exposes configurable `fast`, `planner`, `deep`, `vision` and `engineer` model profiles. Roles are routing profiles over configured local/cloud providers, not five guaranteed independent models or agents.
+- **Goal DAG validation:** `ultron-core/ultron-orchestrator/goal-dag-planner.mjs` validates node schemas, dependencies, cycles and risk flags. Model-generated planning is opt-in through `ULTRON_DYNAMIC_DAG_PLANNER=1`; deterministic templates remain the default fallback.
+- **Execution contract:** `ultron-core/ultron-tools/execution-contract.mjs` records trace IDs, idempotency, optional pre/postconditions and evidence. Per-tool independent verifiers are still being added; no postcondition is reported as verified unless a verifier explicitly returns success.
+- **Resource policy:** mission execution remains bounded and foreground desktop mutations are serialized. This keeps the 8 GB target responsive and avoids conflicting mouse/keyboard actions; true parallel worker actors are a later phase.
+- **Roadmap:** see [ULTRON V2 Master Upgrade Roadmap](ultron-docs/roadmaps/ULTRON-V2-MASTER-UPGRADE.md) for all 14 requested upgrade items and their actual status.
