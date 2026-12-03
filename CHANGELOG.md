@@ -1,3 +1,16 @@
+## 2026-12-03 — ULTRON V2 foundation upgrade (branch: ultron-v2)
+
+- Added a unified Memory Gateway facade over the existing five-tier SQLite/FTS5 store, with confidence, verification-state and provenance metadata plus local entity-relation triples. Existing Ollama-embedding JSON vectors remain optional; no `sqlite-vec` dependency was added.
+- Routed assistant context retrieval, mission/assistant failure and episodic experience writes, owner profile updates, learned cloud guidance and memory tools through the gateway facade.
+- Added configurable `fast`, `planner`, `deep`, `vision` and `engineer` specialist model profiles. Profiles reuse configured local/cloud endpoints and preserve provider readiness/model-fit checks; no model weights were downloaded or hardcoded.
+- Added a schema-constrained Goal DAG validator (bounded node count, allowed roles/kinds/risk tiers, dependency validation and cycle rejection), with opt-in model planning via `ULTRON_DYNAMIC_DAG_PLANNER=1` and deterministic fallback.
+- Added a shared tool execution contract with trace IDs, conservative idempotency classification, optional pre/postcondition callbacks, evidence fields and cancellation-after-dispatch reconciliation errors. Existing array tool return shapes are preserved.
+- Propagated assistant-turn trace IDs into tool execution. Full mission/native/worker telemetry correlation is still pending.
+- Added focused V2 tests and `npm run test:v2`; included the new checks in the main test pipeline.
+- Updated README and architecture docs to correct the live Tier 0/1/2 `/api/chat` route and added a 14-item V2 implementation/status roadmap.
+- Validation: `npm run check` passed; `npm run test:v2` passed in the local working environment. Full `npm test` on this Linux environment is blocked by the existing `self-test.mjs` SetupAPI Windows hardware-driver assertion (other tests also require Windows DPAPI, native Windows binaries or a configured local model/browser). Windows CI must verify those paths.
+- Not yet implemented: independent parallel agent processes, OmniParser/UI-TARS runtime, background virtual desktop, speculative UI batching, script skill synthesis, OS-level sandbox, LoRA/GRPO training, complete trace/heartbeat telemetry, Telegram/WhatsApp connectors, full-duplex voice and real interactive desktop acceptance. See the V2 roadmap for details.
+
 # ULTRON Change Log
 
 All dates use Asia/Kolkata unless noted. Entries record the reason and result, not just the file names.
