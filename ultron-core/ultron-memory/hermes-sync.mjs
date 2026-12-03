@@ -4,7 +4,8 @@ import path from "node:path";
 import os from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { readJson, updateJson, logEvent } from "./store.mjs";
-import { addMemoryRecord, bootstrapMemoryDbFromJson, getMemoryDb, listMemories, syncMemoryJsonSnapshot } from "./memory-db.mjs";
+import { bootstrapMemoryDbFromJson, getMemoryDb, listMemories, syncMemoryJsonSnapshot } from "./memory-db.mjs";
+import { writeMemory } from "./memory-gateway.mjs";
 
 export const HERMES_ROOT = process.env.ULTRON_HERMES_ROOT ||
   path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "hermes");
@@ -79,14 +80,15 @@ export async function syncHermesMemory() {
   for (const item of incoming) {
     const extKey = `hermes:${item.ref}`;
     if (existingKeys.has(extKey)) continue;
-    await addMemoryRecord({
+    await writeMemory({
       text: item.text,
       category: item.file.toLowerCase().includes("user") ? "personal" : "semantic",
       tier: item.file.toLowerCase().includes("user") ? "personal" : "semantic",
       source: "hermes:" + item.file,
       tags: ["hermes", item.file],
       externalKey: extKey,
-      syncJson: false
+      syncJson: false,
+      metadata: { confidence: 0.5, verificationState: "observed", sourceRef: "hermes:" + item.file }
     });
     existingKeys.add(extKey);
     imported++;
