@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import os from "node:os";
 import { readJson, writeJson } from "../ultron-memory/store.mjs";
 import { discoverLocalServer, normalizeOpenAIBase, probeOpenAIBase, assessLocalModelFit } from "../../ultron-engines/ultron-local-llm/probe.mjs";
+import { resolveSpecialistProfile, SPECIALIST_MODEL_ROLES } from "./specialist-roles.mjs";
 
 const revealCache = new Map();
 
@@ -105,6 +106,10 @@ export async function getPublicProviderConfig() {
       model: localCfg.model || "",
       ...(localCfg.fastModel ? { fastModel: localCfg.fastModel } : {}),
       ...(localCfg.analysisModel ? { analysisModel: localCfg.analysisModel } : {}),
+      specialists: Object.fromEntries(Object.keys(SPECIALIST_MODEL_ROLES).map(role => {
+        const profile = resolveSpecialistProfile(role, localCfg);
+        return [role, { model: profile.model, provider: profile.provider, configured: profile.configured, source: profile.source }];
+      })),
       configured: Boolean(hasLocalModel && localCfg.apiBase)
     }
   };
@@ -179,7 +184,19 @@ export async function saveProviderConfig(input) {
             : (old.fastModel ? { fastModel: old.fastModel } : {})),
           ...(Object.hasOwn(src, "analysisModel")
             ? (String(src.analysisModel ?? "").trim() ? { analysisModel: String(src.analysisModel).trim() } : {})
-            : (old.analysisModel ? { analysisModel: old.analysisModel } : {}))
+            : (old.analysisModel ? { analysisModel: old.analysisModel } : {})),
+          specialists: (() => {
+            const inputRoles = src.specialists && typeof src.specialists === "object" ? src.specialists : old.specialists || {};
+            const clean = {};
+            for (const role of Object.keys(SPECIALIST_MODEL_ROLES)) {
+              const entry = inputRoles[role];
+              if (!entry || typeof entry !== "object") continue;
+              const model = String(entry.model || "").trim().slice(0, 160);
+              const provider = ["local", "cloud", "auto"].includes(entry.provider) ? entry.provider : "auto";
+              if (model) clean[role] = { model, provider };
+            }
+            return clean;
+          })())
         }
       : {};
     next[key] = { apiBase, model, ...extraLocal, apiKeyEncrypted };
@@ -286,8 +303,13 @@ export async function resolveProvider(kind = "chat", options = {}) {
   const cfg = await readJson("providers.json", {});
   const local = cfg.local || {}, cloud = cfg.cloud || {};
   const mode = cfg.mode || "hybrid";
-  const order = mode === "local" ? [local] : mode === "cloud" ? [cloud] :
-    (["chat","private"].includes(kind) ? [local, cloud] : [cloud, local]);
+  const specialistProfile = options.specialistRole
+    ? resolveSpecialistProfile(options.specialistRole, local)
+    : null;
+  const order = specialistProfile?.provider === "local" ? [local, cloud]
+    : specialistProfile?.provider === "cloud" ? [cloud, local]
+    : mode === "local" ? [local] : mode === "cloud" ? [cloud] :
+      (["chat","private"].includes(kind) ? [local, cloud] : [cloud, local]);
   const shouldProbeLocal = options.probeLocal !== false;
   const shouldAutoDiscover = options.autoDiscover === true || process.env.ULTRON_LOCAL_AUTO_DISCOVER === "1";
   const localErrors = [];
@@ -296,18 +318,18 @@ export async function resolveProvider(kind = "chat", options = {}) {
     if (p === cloud) {
       if (p.model && p.apiBase) {
         const apiKey = process.env.ULTRON_CLOUD_API_KEY || await reveal(p.apiKeyEncrypted);
-        if (apiKey) return { apiBase: p.apiBase, model: p.model, apiKey, provider: "cloud" };
+        if (apiKey) return { apiBase: p.apiBase, model: specialistProfile?.model && specialistProfile.provider === "cloud" ? specialistProfile.model : p.model, apiKey, provider: "cloud", ...(specialistProfile ? { specialistRole: specialistProfile.role } : {}) };
       }
       continue;
     }
 
     const apiKey = process.env.ULTRON_LOCAL_API_KEY || await reveal(p.apiKeyEncrypted) || "ollama";
-    const selection = selectLocalModelForTask({
-      text: options.text || "",
-      kind,
-      taskType: options.taskType || "",
-      local: p
+    const baseSelection = selectLocalModelForTask({
+      text: options.text || "", kind, taskType: options.taskType || "", local: p
     });
+    const selection = specialistProfile?.model && p === local && specialistProfile.provider !== "cloud"
+      ? { ...baseSelection, model: specialistProfile.model, role: specialistProfile.role, reason: "configured_specialist_role" }
+      : baseSelection;
     if (selection.model && p.apiBase) {
       let normalizedBase;
       try {
@@ -324,7 +346,8 @@ export async function resolveProvider(kind = "chat", options = {}) {
           provider: "local",
           selectedRole: selection.role,
           reasoningMode: selection.reasoningMode,
-          routingReason: selection.reason
+          routingReason: selection.reason,
+          ...(specialistProfile ? { specialistRole: specialistProfile.role } : {})
         };
       }
       const probe = await probeLocalModel(normalizedBase, selection.model, { apiKey, timeoutMs: options.timeoutMs });
