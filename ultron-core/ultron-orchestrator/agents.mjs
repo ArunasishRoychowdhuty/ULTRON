@@ -5,7 +5,8 @@ import fs from "node:fs/promises";
 import { resolveProvider } from "../ultron-model-router/providers.mjs";
 import { toolDefinitions, executeTool, assertSafeProjectPath } from "../ultron-tools/tools.mjs";
 import { readJson, updateJson, logEvent } from "../ultron-memory/store.mjs";
-import { searchMemoryFTS, recordEpisodicMemory, recordFailureMemory, appendAuditEntry, verifyAuditChain } from "../ultron-memory/memory-db.mjs";
+import { appendAuditEntry, verifyAuditChain } from "../ultron-memory/memory-db.mjs";
+import { searchMemory, recordFailureExperience, recordEpisodicExperience } from "../ultron-memory/memory-gateway.mjs";
 import { searchSystemGraph } from "../ultron-knowledge/system-graph.mjs";
 import { createMission, runMissionDag, getMission, buildDefaultMissionNodes, updateMissionStatus } from "../ultron-missions/mission-supervisor.mjs";
 import { normalizeTaskType, routeTask } from "./task-router.mjs";
@@ -844,8 +845,8 @@ async function completion(provider, messages, tools = false, options = {}) {
 }
 
 async function buildContext(userText, { compact = false } = {}) {
-  const { items: relevant } = searchMemoryFTS(userText, { limit: compact ? 2 : 8 });
-  const { items: failureHints } = searchMemoryFTS(userText, { tier: "failure", limit: compact ? 1 : 3 });
+  const { items: relevant } = searchMemory(userText, { limit: compact ? 2 : 8 });
+  const { items: failureHints } = searchMemory(userText, { tier: "failure", limit: compact ? 1 : 3 });
   const skills = await readJson("skills.json", { items: [] });
   const activeSkills = skills.items.filter(s => s.enabled !== false).slice(0, compact ? 2 : 12);
   const systemNotes = await searchSystemGraph(userText, { limit: compact ? 1 : 4 }).catch(() => []);
@@ -883,7 +884,7 @@ export async function handleAssistantToolOutcome({ toolName, result, error = nul
   const errMsg = error ? String(error) : (result?.error ? String(result.error) : (result?.ok === false ? String(result.message || result.reason || "Tool returned ok:false") : ""));
   if (errMsg) {
     failedCalls.push({ tool: toolName, error: errMsg.slice(0, 300), resolved: false });
-    await recordFailureMemory({
+    await recordFailureExperience({
       action: toolName,
       error: errMsg,
       source: "assistant-turn"
@@ -906,7 +907,7 @@ export async function handleAssistantToolOutcome({ toolName, result, error = nul
     const lastFail = unresolved[unresolved.length - 1];
     lastFail.resolved = true;
     const fixNote = `Recovered after '${lastFail.tool}' failed by using '${toolName}'.`;
-    await recordFailureMemory({
+    await recordFailureExperience({
       action: lastFail.tool,
       error: lastFail.error,
       verifiedFix: fixNote,
@@ -917,7 +918,7 @@ export async function handleAssistantToolOutcome({ toolName, result, error = nul
       category: lastFail.tool,
       success: true
     }).catch(() => {});
-    await recordEpisodicMemory({
+    await recordEpisodicExperience({
       summary: fixNote,
       outcome: "success_pattern",
       source: "assistant-turn-recovery",
@@ -993,8 +994,9 @@ function isYoutubeCall(call) {
   } catch { return false; }
 }
 
-export async function runAssistantTurn({ text, history = [], role = "orchestrator", providerKind = "chat", allowedToolNames = null, toolExecutor = executeTool, osSnapshot = null, onToken = null }) {
-  const provider = await resolveProvider(providerKind, { text });
+export async function runAssistantTurn({ text, history = [], role = "orchestrator", providerKind = "chat", allowedToolNames = null, toolExecutor = executeTool, osSnapshot = null, onToken = null, traceId = randomUUID() }) {
+  const specialistRole = ({ planner: "planner", researcher: "deep", windows_agent: "vision", engineer: "engineer", reviewer: "deep", verifier: "deep", recovery: "deep", learning: "deep", security: "deep" })[role] || null;
+  const provider = await resolveProvider(providerKind, { text, specialistRole });
   const compact = provider.provider === "local";
   const selectedCompact = (compact && !Array.isArray(allowedToolNames)) ? selectCompactToolsForPrompt(text, history) : null;
   let offeredTools = (compact && !Array.isArray(allowedToolNames) && selectedCompact.length === 0)
@@ -1047,8 +1049,8 @@ export async function runAssistantTurn({ text, history = [], role = "orchestrato
         reason: provider.routingReason || "",
         reasoningMode: provider.reasoningMode || "none"
       };
-      await logEvent("assistant", "ULTRON completed a response", { provider: provider.provider, model: provider.model, role, routingRole: routing.role });
-      return { answer, provider: provider.provider, model: provider.model, routing, transcript };
+      await logEvent("assistant", "ULTRON completed a response", { traceId, provider: provider.provider, model: provider.model, role, routingRole: routing.role });
+      return { answer, provider: provider.provider, model: provider.model, routing, traceId, transcript };
     }
 
     const alreadyPlayed = transcript.some(
@@ -1075,7 +1077,7 @@ export async function runAssistantTurn({ text, history = [], role = "orchestrato
       const answer = lastYoutube?.result?.videoOpened
         ? "I opened the YouTube video page, but I could not verify that playback has started."
         : "I opened YouTube search results, but I could not verify a relevant video or playback.";
-      return { answer, provider: provider.provider, model: provider.model, routing, transcript };
+      return { answer, provider: provider.provider, model: provider.model, routing, traceId, transcript };
     }    const redundantAfterPlayback =
       alreadyPlayed &&
       parsed.toolCalls.every(c => {
@@ -1102,8 +1104,8 @@ export async function runAssistantTurn({ text, history = [], role = "orchestrato
         reason: provider.routingReason || "",
         reasoningMode: provider.reasoningMode || "none"
       };
-      await logEvent("assistant", "ULTRON completed a response", { provider: provider.provider, model: provider.model, role, routingRole: routing.role });
-      return { answer, provider: provider.provider, model: provider.model, routing, transcript };
+      await logEvent("assistant", "ULTRON completed a response", { traceId, provider: provider.provider, model: provider.model, role, routingRole: routing.role });
+      return { answer, provider: provider.provider, model: provider.model, routing, traceId, transcript };
     }
 
     messages.push(
@@ -1120,7 +1122,7 @@ export async function runAssistantTurn({ text, history = [], role = "orchestrato
       try {
         resolved = resolveAssistantCall(call);
         parsedArgs = resolved.args;
-        result = await toolExecutor(resolved.toolName, parsedArgs);
+        result = await toolExecutor(resolved.toolName, parsedArgs, { traceId });
       } catch (err) {
         thrownError = err.message;
         result = { error: err.message };
@@ -1252,7 +1254,7 @@ export async function runMultiAgentTask(objective, taskType = "general", taskId 
             result = await executeTool(call.function.name, args);
           } catch (err) {
             result = { error: err.message };
-            await recordFailureMemory({ action: call.function.name, error: err.message, workspace, source: "multi-agent-tool" }).catch(() => {});
+            await recordFailureExperience({ action: call.function.name, error: err.message, workspace, source: "multi-agent-tool" }).catch(() => {});
           }
           toolTranscript.push({ tool: call.function.name, workspace: args.workspace || workspace, file: args.file || "", result });
           messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result).slice(0, 18000) });
@@ -1439,7 +1441,7 @@ export async function runMultiAgentTask(objective, taskType = "general", taskId 
       model: provider.model
     };
   } catch (err) {
-    await recordFailureMemory({ action: "runMultiAgentTask", error: err.message, workspace, source: "multi-agent-task" }).catch(() => {});
+    await recordFailureExperience({ action: "runMultiAgentTask", error: err.message, workspace, source: "multi-agent-task" }).catch(() => {});
     await logEvent("error", "Multi-agent task failed", { taskId, error: err.message });
     throw err;
   }
