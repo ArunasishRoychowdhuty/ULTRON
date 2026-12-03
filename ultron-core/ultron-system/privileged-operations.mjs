@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import {
   appendAuditEntry,
   listAuditEntries,
-  recordFailureMemory,
   verifyAuditChain
 } from "../ultron-memory/memory-db.mjs";
+import { recordFailureExperience } from "../ultron-memory/memory-gateway.mjs";
 import { updateSystemGraphOperationalState } from "../ultron-knowledge/system-graph.mjs";
 import {
   getPrivilegedBrokerStatus,
@@ -199,7 +199,7 @@ export async function executePrivilegedOperation({ action, service = "Spooler", 
       actor
     });
 
-    await recordFailureMemory({
+    await recordFailureExperience({
       action,
       error: message,
       rootCause: brokerResult?.error || message,
