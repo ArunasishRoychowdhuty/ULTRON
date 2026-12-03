@@ -33,7 +33,7 @@ Core Orchestrator                              Assistant Runtime
                                       Owner approval + backup/rollback
 ```
 
-The Control Center is the management UI and local HTTP service (`:8765`). For live chat (`POST /api/chat`), the Control Center invokes ULTRON's **Core Orchestrator** (`ultron-core/ultron-orchestrator/agents.mjs` -> `runAssistantTurn()`) and **Model Router** directly; the Tier 0/1/2 hybrid streamer (`ultron-engines/ultron-local-llm/hybrid-streamer.mjs`) remains an experimental helper outside the default chat loop. The standalone **Assistant Runtime** (Hermes) is a separate external runtime connected via memory/skill synchronization and the local stdio MCP bridge (`ultron_engineering`). ULTRON Engineering Engine performs specialist inspection and sandboxed proposal work through that MCP adapter; original files change only after owner approval.
+The Control Center is the management UI and local HTTP service (`:8765`). For live chat (`POST /api/chat`), the Control Center invokes `runTwoTierHybridTurn()` from the Local LLM Engine: Tier 0 deterministic macro/fast-command routing, Tier 1 fast model execution, and Tier 2 analysis-model escalation. The orchestrator's `runAssistantTurn()` uses the Model Router and configured specialist role profiles. The optional C++ GGUF streamer is limited to bounded file inspection/pre-warming; it is not an inference engine. The standalone **Assistant Runtime** (Hermes) is a separate external runtime connected via memory/skill synchronization and the local stdio MCP bridge (`ultron_engineering`). ULTRON Engineering Engine performs specialist inspection and sandboxed proposal work through that MCP adapter; original files change only after owner approval.
 
 ## Components
 
