@@ -6,12 +6,11 @@ import { DATA_ROOT, updateJson, logEvent } from "../ultron-memory/store.mjs";
 import {
   getMemoryDb,
   appendAuditEntry,
-  recordEpisodicMemory,
-  recordFailureMemory,
   acquireMissionLease,
   renewMissionLease,
   releaseMissionLease
 } from "../ultron-memory/memory-db.mjs";
+import { recordEpisodicExperience, recordFailureExperience } from "../ultron-memory/memory-gateway.mjs";
 import { getRecoveryStrategyCandidates, registerLearnedRecoveryStrategy, recordRecoveryOutcome } from "../ultron-orchestrator/adaptive-recovery.mjs";
 
 const activeAbortControllers = new Map();
@@ -184,6 +183,8 @@ export function createMission({
       idempotent: Boolean(n.idempotent),
       preconditions: Array.isArray(n.preconditions) ? n.preconditions : [],
       postconditions: Array.isArray(n.postconditions) ? n.postconditions : [],
+      riskTier: String(n.riskTier || riskTier || "L1"),
+      approvalRequired: n.approvalRequired === true,
       output: null
     };
     insertNode.run(
@@ -587,7 +588,7 @@ export async function runMissionDag(missionId, executors = {}, options = {}) {
           actor: "mission-supervisor",
           detail: { missionId, executed, skipped }
         });
-        await recordEpisodicMemory({
+        await recordEpisodicExperience({
           summary: `Mission '${current.objective.slice(0, 180)}' completed (${nodes.length} DAG nodes, ${skipped.length} resumed from checkpoint).`,
           workspace: current.workspace,
           source: "mission-supervisor",
@@ -685,7 +686,7 @@ export async function runMissionDag(missionId, executors = {}, options = {}) {
         await recordRecoveryOutcome({ strategyId: activeStrategyId, category: node.role, success: false, missionId, nodeId: node.nodeId, error: msg }).catch(() => {});
         let m = updateMissionStatus(missionId, "interrupted", { error: msg });
         await syncMissionToTasksJson(m);
-        await recordFailureMemory({
+        await recordFailureExperience({
           action: `mission_node:${node.nodeId}`,
           error: msg,
           workspace: current.workspace,
