@@ -36,6 +36,7 @@ import { executePrivilegedOperation } from "../ultron-system/privileged-operatio
 import { getAdaptiveRecoveryStats, registerLearnedRecoveryStrategy } from "../ultron-orchestrator/adaptive-recovery.mjs";
 import { compileSkillMacro, listSkillMacros, runCompiledMacro } from "../ultron-skill-macros/macro-compiler.mjs";
 import { executeWithContract } from "./execution-contract.mjs";
+import { verifyToolPostcondition } from "./postcondition-verifiers.mjs";
 
 export const toolDefinitions = [
   { type:"function", function:{ name:"system_graph_status", description:"Inspect the persistent ULTRON System Brain Graph, indexing freshness, subsystem counts and architecture artifact paths.", parameters:{type:"object",properties:{},additionalProperties:false} } },
@@ -831,7 +832,9 @@ export async function executeTool(name, args = {}, contractOptions = {}) {
     toolName: name, args,
     execute: normalizedArgs => executeToolRaw(name, normalizedArgs),
     precondition: contractOptions.precondition,
-    postcondition: contractOptions.postcondition,
+    postcondition: contractOptions.postcondition || (name === "windows_user_files"
+      ? context => verifyToolPostcondition(name, context)
+      : null),
     evidence: contractOptions.evidence,
     idempotency: contractOptions.idempotency,
     signal: contractOptions.signal,
