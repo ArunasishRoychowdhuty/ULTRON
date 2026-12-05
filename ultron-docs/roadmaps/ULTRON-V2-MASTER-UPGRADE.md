@@ -32,8 +32,10 @@ This roadmap distinguishes implemented foundations from planned work. A green st
 | 10 | OS-level shadow sandbox | **Not implemented** | Engineering proposals use disposable workspace copies, but child processes run as the current Windows user. This is not an OS sandbox. Evaluate Windows Sandbox, WSL2 or VM isolation with filesystem/network boundaries. |
 | 11 | Offline LoRA / GRPO model evolution | **Not implemented** | No fine-tuning pipeline or model-weight mutation. An external GPU/isolated host, privacy-filtered datasets, baseline evals and adapter rollback are prerequisites. Nightly training is not appropriate to assume on the 8 GB laptop. |
 | 12 | Unified trace telemetry + live system graph | **Partially implemented** | Tool contracts create trace IDs and assistant-turn IDs flow into tool execution. Mission/native correlation and live module heartbeats are not yet end-to-end; worker correlation is not in scope while execution is sequential. |
-| 13 | Telegram/WhatsApp + full-duplex voice | **Not implemented** | Connectors remain disconnected placeholders. Secure pairing, signed approval callbacks, replay protection, owner authentication, kill-switch and barge-in voice remain pending. |
+| 13 | Secure Telegram/WhatsApp integration | **Explicitly deferred — excluded by owner** | No messaging connector, remote approval or messenger bot work is included in this V2 scope. Keep the existing connector placeholders disconnected. Local voice functionality is tracked independently and is not coupled to messaging. |
 | 14 | Documentation sync + real desktop acceptance | **Docs and focused tests updated** | README/architecture/roadmap are synchronized and V2 tests added. Real app install, image edit, game interaction, browser profile control, long-run recovery and Windows desktop acceptance remain pending. |
+
+**Owner scope decision (2026-12-05):** Telegram and WhatsApp full integration is excluded from this upgrade. Do not spend implementation effort on messenger pairing, remote approvals, message delivery or bot workflows. Continue with the other roadmap items. This does not remove local voice tests or the existing owner-approval requirements.
 
 ## Implemented foundations
 
