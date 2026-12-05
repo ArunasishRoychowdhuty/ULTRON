@@ -10,18 +10,17 @@ export function resolveSpecialistProfile(role, config = {}) {
   const key = String(role || "fast").trim().toLowerCase();
   const definition = SPECIALIST_MODEL_ROLES[key];
   if (!definition) throw new Error(`Unknown ULTRON specialist role: ${key}`);
-  const configured = config?.specialists?.[key] || {};
-  const fallbackRole = definition.fallback;
-  const model = String(configured.model || (fallbackRole === "fast"
-    ? config.fastModel || config.model
-    : config.analysisModel || config.model) || "").trim();
-  const provider = ["local", "cloud"].includes(configured.provider) ? configured.provider : "auto";
+
+  // Specialist roles are cognitive modes of one shared brain, not separate
+  // model downloads. The primary model is canonical; legacy fast/analysis
+  // fields are read only as migration fallbacks when no primary is configured.
+  const model = String(config?.model || config?.fastModel || config?.analysisModel || "").trim();
   return {
     role: key,
     description: definition.description,
     model,
-    provider,
-    source: configured.model ? "specialist_override" : `fallback_${fallbackRole}`,
+    provider: "auto",
+    source: config?.model ? "single_brain_model" : (model ? "legacy_single_model_fallback" : "unconfigured"),
     configured: Boolean(model)
   };
 }
