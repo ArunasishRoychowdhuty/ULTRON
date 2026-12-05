@@ -452,3 +452,14 @@ No provider credentials, model choice, Windows privilege level, kill-switch stat
 - The Windows run passed Python compile and Antigravity integration tests. The JavaScript suite passed the single-brain specialist and live re-planner tests, then stopped in the DPAPI integration test because the hosted runner could not load `Microsoft.PowerShell.Security`.
 - Updated the DPAPI integration test to report an explicit SKIP when that PowerShell security module is unavailable. Production secret storage remains Windows DPAPI-only; no plaintext fallback was added. The owner's actual Windows installation must still run and pass the DPAPI round-trip test.
 - Next validation must rerun the full Windows CI after this test adjustment; do not mark the suite green until the new run completes.
+
+
+## 2026-12-05 — Single-Brain operating constitution and modality policy
+
+- Added a versioned ULTRON Operating Constitution and applied it to the primary assistant and sequential specialist mission turns. It defines stable identity, decision priorities, observe-plan-act-verify checkpoints, permission boundaries, evidence handling, recovery and verified learning. It describes an engineering policy/state model, not consciousness.
+- Updated assistant memory context to expose memory verification state and confidence, filter rejected/superseded records, and include related memory triples as context rather than authorization.
+- Disabled default Ollama embedding-model selection. FTS5 plus bilingual lexical/character n-gram retrieval and SQLite relationship triples remain the default; vector embeddings require an explicitly configured embedding model.
+- Disabled default Mirage auxiliary vision inference/download. Cached auxiliary use and first-time download require separate explicit environment opt-ins.
+- Disabled default faster-whisper STT model loading/download. Windows SAPI fallback remains for supported English modes; Bengali/mixed-language local Whisper STT requires explicit `ULTRON_ENABLE_AUXILIARY_STT_MODEL=1`.
+- Updated Control Center and native desktop UI messaging so all local roles clearly share one Brain Model and optional modality-specific model downloads are identified as auxiliary.
+- Added Windows CI regression coverage for Mirage and Whisper no-download defaults. CI results are pending; real interactive Windows acceptance and owner-host DPAPI round-trip remain required.
