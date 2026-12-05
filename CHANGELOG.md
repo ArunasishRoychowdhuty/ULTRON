@@ -1,3 +1,11 @@
+## 2026-12-05 — Native Fast Path policy, CI hardware isolation and scope correction
+
+- **Windows voice CI:** Updated `ultron-tests/voice-capture.test.mjs` so the physical WinMM microphone probe runs only when the hosted Windows runner enumerates a real input device. A runner with zero physical devices reports an explicit hardware-probe skip while still executing Bengali/English transcript normalization, wake-word routing, voice state, transcript recording and dry-run speech checks. This avoids treating missing CI hardware as a product regression; owner-host microphone acceptance remains required.
+- **Native execution strategy:** Documented the existing C++20 Windows Native Engine as ULTRON's typed low-level fast path. Prefer native Win32/COM/UIA/WASAPI/SetupAPI/Media Foundation APIs over shell subprocesses for supported OS operations. Assembly/SIMD is restricted to measured CPU-bound hot loops with runtime feature detection, portable C++ fallback and equivalence tests; it is not a hardware-access or privilege shortcut.
+- **Single-Brain documentation:** Corrected architecture wording so Tier 1/Tier 2 are fast/deep reasoning modes over one local Brain Model, not separate local model downloads. An explicitly configured cloud provider remains a separate hybrid-mode option.
+- **Owner scope:** Telegram/WhatsApp full integration and remote messaging approvals are explicitly deferred. All other V2 roadmap work remains in scope.
+- **Validation status at edit time:** The previous Windows CI run failed at the physical-microphone-presence assertion because the hosted runner enumerated zero devices. Re-run CI is required to validate this test correction. Linux MuJoCo, Windows native C++20 tests, Python voice/vision/Antigravity tests and PowerShell parsing passed in that run; Windows JavaScript suite had not passed yet.
+
 ## 2026-12-03 — ULTRON V2 foundation upgrade (branch: ultron-v2)
 
 - Added a unified Memory Gateway facade over the existing five-tier SQLite/FTS5 store, with confidence, verification-state and provenance metadata plus local entity-relation triples. Existing Ollama-embedding JSON vectors remain optional; no `sqlite-vec` dependency was added.
