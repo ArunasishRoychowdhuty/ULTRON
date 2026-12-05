@@ -16,6 +16,17 @@ const result = await executeWithContract({
 assert.equal(result.execution.idempotency, "non_idempotent");
 assert.equal(result.execution.postconditionVerified, true);
 assert.equal(result.execution.evidenceStatus, "captured");
+
+const unverified = await executeWithContract({
+  toolName: "test_unverified_action",
+  args: {},
+  idempotency: "non_idempotent",
+  execute: async () => ({ ok: true, message: "adapter returned success" })
+});
+assert.equal(unverified.execution.verificationStatus, "unverified");
+assert.equal(unverified.execution.claimableSuccess, false);
+assert.equal(unverified.execution.postconditionVerified, false);
+assert.ok(unverified.execution.warnings.length > 0);
 assert.ok(result.execution.traceId);
 
 const arrayResult = await executeWithContract({ toolName: "list_workspace_files", execute: async () => [{ path: "README.md" }] });
