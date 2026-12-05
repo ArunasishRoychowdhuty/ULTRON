@@ -914,14 +914,14 @@ class UltronDesktopApp:
                 self._sse_stop.set()
                 self.voice_db_var.set("OFF")
                 self._draw_waveform([0.0] * 24, False)
-                self.voice_live_var.set("Voice OFF — Offline bilingual STT unloaded (0 MB).")
+                self.voice_live_var.set("Voice OFF — microphone daemon stopped; auxiliary Whisper model is not loaded.")
             elif mode == "muted":
                 self.voice_db_var.set("MUTED")
                 self._draw_waveform([0.0] * 24, False)
                 self.voice_live_var.set("Windows built-in mic MUTED.")
             else:
                 self._start_voice_sse()
-                self.voice_live_var.set(f"Listening ({mode}, {lang}, Whisper-{wmodel}) on Windows built-in mic...")
+                self.voice_live_var.set("Microphone active. Auxiliary Whisper STT is disabled by default; Windows SAPI fallback is available for English.")
 
         self._run_bg(f"Voice -> {mode}...", call, done)
 
@@ -968,10 +968,12 @@ class UltronDesktopApp:
         elif event_name == "model_status":
             st = data.get("status", "")
             mod = data.get("model", "base")
-            if st == "loading":
-                self.voice_live_var.set(f"Loading offline Whisper-{mod} (বাংলা + English)...")
+            if st == "disabled_auxiliary_model":
+                self.voice_live_var.set("Auxiliary Whisper STT disabled. English Windows SAPI fallback only; Bengali STT requires explicit model opt-in.")
+            elif st == "loading":
+                self.voice_live_var.set(f"Loading optional auxiliary Whisper-{mod} model...")
             elif st == "ready":
-                self.voice_live_var.set(f"Whisper-{mod} ready — speak in বাংলা or English...")
+                self.voice_live_var.set(f"Optional Whisper-{mod} STT ready — speak in বাংলা or English...")
             elif st == "error":
                 self.voice_live_var.set(f"STT warning: {data.get('error', 'unavailable')}")
         elif event_name == "transcript":
