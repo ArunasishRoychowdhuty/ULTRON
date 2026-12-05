@@ -358,8 +358,6 @@ function renderSettings() {
   const p = state.data?.providers; if (!p) return;
   $("#provider-mode").value = p.mode || "hybrid"; $("#cloud-base").value = p.cloud.apiBase || ""; $("#cloud-model").value = p.cloud.model || "";
   $("#local-base").value = p.local.apiBase || ""; $("#local-model").value = p.local.model || "";
-  $("#local-fast-model").value = p.local.fastModel || p.local.model || "";
-  $("#local-analysis-model").value = p.local.analysisModel || "";
   $("#cloud-state").textContent = p.cloud.configured ? "CONFIGURED" : "NOT SET"; $("#cloud-state").classList.toggle("ready", p.cloud.configured);
   $("#local-state").textContent = p.local.configured ? "CONFIGURED" : "OPTIONAL"; $("#local-state").classList.toggle("ready", p.local.configured);
 }
@@ -780,7 +778,7 @@ if (probeLocalBtn) {
           const free = Number.isFinite(Number(m.availableMemoryMB)) ? Math.round(Number(m.availableMemoryMB)) + " MB free" : "free RAM unknown";
           return '<div class="hardware-detail"><span>' + esc(label + " · " + (m.model || "not configured")) + '</span><strong>' + esc(status + " · " + size + " · " + free) + '</strong></div>';
         };
-        readinessEl.innerHTML = renderRole("FAST / TOOL", roleReadiness.fast) + renderRole("ANALYSIS / REASONING", roleReadiness.analysis);
+        readinessEl.innerHTML = renderRole("SINGLE SHARED BRAIN", roleReadiness.primary);
       }
       if (disc.found && disc.apiBase) {
         $("#local-base").value = disc.apiBase;
@@ -1103,7 +1101,7 @@ $("#create-skill-btn").addEventListener("click", async () => {
 });
 $("#save-settings-btn").addEventListener("click", async () => {
   const b = $("#save-settings-btn"); b.disabled = true; b.textContent = "Saving…";
-  try { await api("/api/providers", { method: "POST", body: JSON.stringify({ mode: $("#provider-mode").value, cloud: { apiBase: $("#cloud-base").value, model: $("#cloud-model").value, apiKey: $("#cloud-key").value }, local: { apiBase: $("#local-base").value, model: $("#local-model").value, fastModel: $("#local-fast-model").value, analysisModel: $("#local-analysis-model").value, apiKey: $("#local-key").value } }) }); $("#cloud-key").value = ""; $("#local-key").value = ""; $("#settings-result").textContent = "Saved. API keys are encrypted for this Windows user."; await refresh(); toast("Model settings saved."); }
+  try { await api("/api/providers", { method: "POST", body: JSON.stringify({ mode: $("#provider-mode").value, cloud: { apiBase: $("#cloud-base").value, model: $("#cloud-model").value, apiKey: $("#cloud-key").value }, local: { apiBase: $("#local-base").value, model: $("#local-model").value, apiKey: $("#local-key").value } }) }); $("#cloud-key").value = ""; $("#local-key").value = ""; $("#settings-result").textContent = "Saved. API keys are encrypted for this Windows user."; await refresh(); toast("Model settings saved."); }
   catch (e) { $("#settings-result").textContent = e.message; toast(e.message); } finally { b.disabled = false; b.textContent = "Save model settings"; }
 });
 $$("[data-app]").forEach(b => b.addEventListener("click", async () => { const r = $("#computer-result"); r.textContent = "Launching " + b.dataset.app + "…"; try { await api("/api/computer/launch", { method: "POST", body: JSON.stringify({ app: b.dataset.app }) }); r.textContent = b.dataset.app + " launch request sent."; toast("Application launched."); } catch (e) { r.textContent = e.message; toast(e.message); } }));
