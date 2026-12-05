@@ -1261,6 +1261,43 @@ export async function manageWingetApps({
   }
 }
 
+/**
+ * Independently re-check an exact package ID through WinGet's installed-package
+ * inventory. The runner parameter exists for deterministic tests; production
+ * uses the same typed executable wrapper as other WinGet operations.
+ */
+export async function verifyWingetPackageInstalled(id, { runner = runTypedExe } = {}) {
+  const cleanId = String(id || "").trim();
+  if (!SAFE_WINGET_ID_RE.test(cleanId)) {
+    throw new Error("A valid exact WinGet package ID is required for postcondition verification.");
+  }
+  const result = await runner("winget.exe", [
+    "list", "--exact", "--id", cleanId,
+    "--accept-source-agreements", "--disable-interactivity"
+  ], 20000);
+  const rows = parseWingetTable(String(result?.stdout || ""));
+  const installedRecord = rows.find(row => String(row.id || "").toLowerCase() === cleanId.toLowerCase()) || null;
+  const commandSucceeded = Number(result?.code) === 0;
+  const installed = Boolean(commandSucceeded && installedRecord);
+  return {
+    ok: installed,
+    name: "winget_exact_package_id_present",
+    detail: installed
+      ? "The exact package ID is present in the current WinGet installed-package inventory."
+      : commandSucceeded
+        ? "WinGet inventory completed, but the exact package ID was not found."
+        : "WinGet installed-package inventory could not be queried.",
+    evidence: {
+      type: "windows_package_inventory",
+      packageId: cleanId,
+      commandSucceeded,
+      installed,
+      version: installedRecord?.version || null,
+      source: installedRecord?.source || null
+    }
+  };
+}
+
 const CLI_ANYTHING_ROOT = path.join(APP_ROOT, "ultron-integrations", "CLI-Anything");
 const CLI_HUB_EXE = path.join(APP_ROOT, ".venv", "Scripts", "cli-hub.exe");
 const CLI_HUB_PYTHON = path.join(APP_ROOT, ".venv", "Scripts", "python.exe");
