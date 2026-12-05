@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readJson, updateJson, logEvent } from "../../../../ultron-core/ultron-memory/store.mjs";
-import { addMemoryRecord, deleteMemoryRecord, searchMemoryFTS, appendAuditEntry } from "../../../../ultron-core/ultron-memory/memory-db.mjs";
+import { appendAuditEntry } from "../../../../ultron-core/ultron-memory/memory-db.mjs";
+import { writeMemory as addMemoryRecord, removeMemory as deleteMemoryRecord, searchMemory as searchMemoryFTS } from "../../../../ultron-core/ultron-memory/memory-gateway.mjs";
 import { syncWithHermes, syncHermesMemory, syncHermesSkills } from "../../../../ultron-core/ultron-memory/hermes-sync.mjs";
 import { runMultiAgentTask, resumePersistedMission } from "../../../../ultron-core/ultron-orchestrator/agents.mjs";
 import { routeTask, normalizeTaskType } from "../../../../ultron-core/ultron-orchestrator/task-router.mjs";
