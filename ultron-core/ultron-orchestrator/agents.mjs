@@ -11,6 +11,7 @@ import { searchSystemGraph } from "../ultron-knowledge/system-graph.mjs";
 import { createMission, runMissionDag, getMission, buildDefaultMissionNodes, updateMissionStatus } from "../ultron-missions/mission-supervisor.mjs";
 import { normalizeTaskType, routeTask } from "./task-router.mjs";
 import { validateGoalDag } from "./goal-dag-planner.mjs";
+import { buildAgentSystemPrompt } from "./agent-constitution.mjs";
 import { CORE_TOOL_DEFINITIONS, CORE_TOOL_MAPPINGS, resolveCoreToolCall } from "./core-tools.mjs";
 import { getNativeOsSnapshot } from "../ultron-desktop/native-client.mjs";
 import { getRecoveryStrategyCandidates, recordRecoveryOutcome } from "./adaptive-recovery.mjs";
@@ -846,15 +847,18 @@ async function completion(provider, messages, tools = false, options = {}) {
 }
 
 async function buildContext(userText, { compact = false } = {}) {
-  const { items: relevant } = searchMemory(userText, { limit: compact ? 2 : 8 });
-  const { items: failureHints } = searchMemory(userText, { tier: "failure", limit: compact ? 1 : 3 });
+  const memoryResult = searchMemory(userText, { limit: compact ? 2 : 8 });
+  const failureResult = searchMemory(userText, { tier: "failure", limit: compact ? 1 : 3 });
+  const relevant = (memoryResult.items || []).filter(x => !["rejected", "superseded"].includes(String(x.metadata?.verificationState || "").toLowerCase()));
+  const failureHints = (failureResult.items || []).filter(x => !["rejected", "superseded"].includes(String(x.metadata?.verificationState || "").toLowerCase()));
   const skills = await readJson("skills.json", { items: [] });
   const activeSkills = skills.items.filter(s => s.enabled !== false).slice(0, compact ? 2 : 12);
   const systemNotes = await searchSystemGraph(userText, { limit: compact ? 1 : 4 }).catch(() => []);
   const memMax = compact ? 110 : 1000;
   return [
-    relevant.length ? "Relevant approved memory:\n" + relevant.map(x => `- [${x.tier || x.category}] ${String(x.text || "").slice(0, memMax)}`).join("\n") : "",
+    relevant.length ? "Relevant approved memory:\n" + relevant.map(x => { const m = x.metadata || {}; const state = String(m.verificationState || "unverified"); const confidence = Number.isFinite(Number(m.confidence)) ? Number(m.confidence).toFixed(2) : "unknown"; return `- [${x.tier || x.category}; state=${state}; confidence=${confidence}] ${String(x.text || "").slice(0, memMax)}`; }).join("\n") : "",
     failureHints.length ? "Known failure traps to avoid:\n" + failureHints.map(x => `- ${String(x.text || "").slice(0, memMax)}${x.verifiedFix ? " | Verified fix: " + String(x.verifiedFix).slice(0, memMax) : ""}`).join("\n") : "",
+    (memoryResult.relationships || []).length ? "Relevant memory relationships (context only, not authorization):\n" + memoryResult.relationships.filter(x => !["rejected", "superseded"].includes(String(x.verification_state || "").toLowerCase())).slice(0, compact ? 3 : 12).map(x => `- ${x.subject} --${x.predicate}--> ${x.object} [state=${x.verification_state}; confidence=${Number(x.confidence || 0).toFixed(2)}]`).join("\n") : "",
     systemNotes.length ? "ULTRON system hints:\n" + systemNotes.map(x => "- " + x.title + ": " + String(x.summary || "").slice(0, compact ? 120 : 500) + " | files: " + x.files.slice(0, compact ? 2 : 6).join(", ")).join("\n") : "",
 
     activeSkills.length ? "Available skills:\n" + activeSkills.map(x => "- " + x.name + ": " + String(x.description || "").slice(0, compact ? 60 : 500) + (!compact && x.instructions ? " | Instructions: " + x.instructions.slice(0, 700) : "")).join("\n") : ""
@@ -1014,8 +1018,8 @@ export async function runAssistantTurn({ text, history = [], role = "orchestrato
   const context = await buildContext(text, { compact });
   const snapshot = osSnapshot || (process.platform === "win32" ? await getNativeOsSnapshot().catch(() => null) : null);
   const liveOsContext = formatLiveOsContext(snapshot);
-  const system = (compact ? buildCompactLocalSystemPrompt(role, offeredTools, text) : (ROLE_PROMPTS[role] || ROLE_PROMPTS.orchestrator)) +
-    (liveOsContext ? "\n\nLIVE WINDOWS CONTEXT (read-only snapshot; use it before asking for another inspection tool):\n" + liveOsContext : "");
+  const roleSystemPrompt = compact ? buildCompactLocalSystemPrompt(role, offeredTools, text) : (ROLE_PROMPTS[role] || ROLE_PROMPTS.orchestrator);
+  const system = buildAgentSystemPrompt(roleSystemPrompt, liveOsContext ? "LIVE WINDOWS CONTEXT (read-only snapshot; use it before asking for another inspection tool):\n" + liveOsContext : "");
   const historySlice = compact
     ? history.slice(-4).map(m => ({ role: m.role, content: String(m.content || "").slice(0, 280) }))
     : history.slice(-16);
@@ -1225,7 +1229,7 @@ export async function runMultiAgentTask(objective, taskType = "general", taskId 
       const recoveryDirective = recoveryContext?.instructions
         ? "\n\nADAPTIVE RECOVERY MODE\nThis is a new, materially different attempt. Active method: " + String(recoveryContext.activeStrategyId || "alternate") + ". Follow this new method: " + String(recoveryContext.instructions).slice(0, 2500) + "\nPrevious attempts and outcomes: " + JSON.stringify(recoveryContext.recoveryHistory || []).slice(0, 3500) + "\nDo not repeat failed commands, selectors, tool choices or execution plans. Re-inspect state before any operation and verify postconditions.\n"
         : "";
-      const messages = [{ role: "system", content: (ROLE_PROMPTS[role] || ROLE_PROMPTS.orchestrator) + (memoryContext ? "\n\n" + memoryContext : "") }, { role: "user", content: prompt + recoveryDirective }];
+      const messages = [{ role: "system", content: buildAgentSystemPrompt(ROLE_PROMPTS[role] || ROLE_PROMPTS.orchestrator, memoryContext) }, { role: "user", content: prompt + recoveryDirective }];
       const toolTranscript = [];
       for (let round = 0; round < (allowedTools.length ? 5 : 1); round++) {
         const message = await completion(provider, messages, allowedTools.length ? allowedTools : false);
