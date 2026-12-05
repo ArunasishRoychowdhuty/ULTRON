@@ -1650,7 +1650,7 @@ async function setVoiceMode(mode, { persist = true } = {}) {
       body: JSON.stringify({
         mode: next,
         language: voiceState.language,
-        whisperModel: "base",
+        whisperModel: "tiny",
         autoSend: voiceState.autoSend,
         useHardwareDaemon: next === "always_on" || next === "standby"
       })
