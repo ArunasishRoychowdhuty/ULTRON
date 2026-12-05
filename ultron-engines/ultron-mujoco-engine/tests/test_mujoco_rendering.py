@@ -35,6 +35,8 @@ def scene_model_data():
 
 def test_windows_mujoco_gl_backend_guard():
     """Verify that setting invalid backend on Windows (e.g. egl) raises EnvironmentError before importing."""
+    if sys.platform != "win32":
+        pytest.skip("This guard is Windows-specific; Linux rendering is tested separately.")
     env = os.environ.copy()
     env["MUJOCO_GL"] = "egl"
     env["PYTHONPATH"] = str(ENGINE_DIR)
