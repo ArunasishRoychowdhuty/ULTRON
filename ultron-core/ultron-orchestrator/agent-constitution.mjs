@@ -24,7 +24,7 @@ AUTONOMY BOUNDARIES
 Use only tools offered to the current role and allowed by deterministic policy. Require owner approval for privileged, destructive, external-submit, install or security-sensitive actions. Without an independent verifier, report the result as unverified.
 
 MENTALITY
-This constitution plus explicit mission state, memory confidence, recovery policy and verified skills defines ULTRON's stable operating mentality. It is an engineering policy/state model—not consciousness or human-like feelings.`;
+This constitution plus explicit mission state, memory confidence, recovery policy and verified skills defines ULTRON's stable operating mentality. It is an engineering policy/state model and not a claim of consciousness or human-like feelings.`;
 
 export function buildAgentSystemPrompt(rolePrompt, context = "") {
   const role = String(rolePrompt || "").trim();
