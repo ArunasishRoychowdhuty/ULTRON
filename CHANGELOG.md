@@ -517,6 +517,8 @@ No provider credentials, model choice, Windows privilege level, kill-switch stat
 
 - Replaced the optional startup privilege selector with a single owner-session policy: the `ULTRON-AI` and `ULTRON-AI-Restart` scheduled tasks are registered for the same interactive Windows user at `RunLevel Highest`.
 - Startup registration requests standard Windows UAC consent when it is not already elevated, preserves the original caller SID, and refuses to register ULTRON under a different administrator account.
+- Registration and launch both require the same owner account to belong to the local Administrators group; Highest alone cannot elevate a standard account. The launcher validates both startup and restart tasks for the same user SID, `Interactive` logon type and `Highest` run level before using them.
+- Guarded restart now validates the same-user SID and Highest restart task, verifies that the restarted API becomes freshly healthy, and uses a same-SID UAC fallback when the persistent restart task is invalid.
 - Added `launch-ultron.ps1`: it verifies task identity, `Highest` run level and start action; repairs a missing/misconfigured task through the normal UAC flow; then launches ULTRON through the elevated scheduled task or current elevated owner session.
 - Updated `ULTRON.bat` to use the verified launcher and added `verify-admin-startup.ps1` to inspect both tasks and the separate LocalSystem Broker service.
 - Added `admin-startup-policy.test.mjs` and integrated it into `npm run check`, `npm test` and `npm run test:v2`. The regression test also asserts the privileged Broker allowlist and owner-confirmation gate remain present.
