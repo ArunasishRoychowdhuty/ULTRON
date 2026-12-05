@@ -10,10 +10,22 @@ PowerShell খুলে চালাও:
 Set-Location "$env:USERPROFILE\ULTRON"
 npm run check
 npm run self-test
-.\ultron-scripts\start-ultron.ps1
+.\ultron-scripts\launch-ultron.ps1
 ```
 
+প্রথমবার Windows UAC consent চাইতে পারে। এতে তোমার বর্তমান Windows account-এর জন্য `ULTRON-AI` এবং `ULTRON-AI-Restart` নামে দুটি Scheduled Task তৈরি হবে। দুটিই `Interactive / Highest` permission-এ থাকবে। এরপর প্রতিবার Windows login হলে ULTRON একই user session-এ Highest available privilege নিয়ে চালু হবে—প্রতিবার UAC prompt লাগবে না।
+
+**শর্ত:** Windows account-টি Administrators group-এর member হতে হবে। Standard user account-কে Scheduled Task নিজে থেকে Administrator বানাতে পারে না।
+
 তারপর browser-এ খোলো: http://127.0.0.1:8765
+
+Startup permission যাচাই:
+
+```powershell
+.\ultron-scripts\verify-admin-startup.ps1
+```
+
+ULTRON-এর আলাদা `ULTRONPrivilegedBroker` LocalSystem service-এর জন্য Native Broker binary build করে একবার Admin PowerShell থেকে `ultron-scripts\install-privileged-broker.ps1` চালাতে হবে। Broker-এর কাজ সীমাবদ্ধ ও allowlisted; পরিবর্তনকারী privileged operation-এ owner confirmation লাগবে। UAC বন্ধ করা হয় না।
 
 ## ২. Model configure করো
 
