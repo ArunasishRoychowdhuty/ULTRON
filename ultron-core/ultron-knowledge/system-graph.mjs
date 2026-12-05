@@ -276,8 +276,8 @@ async function _updateSystemGraphOperationalStateImpl({ componentUpdates = [], o
       recovery: operation.recovery || null,
       startedAt: operation.startedAt || null,
       finishedAt: operation.finishedAt || null,
-      durationMs: Number.isFinite(Number(operation.durationMs)) ? Number(operation.durationMs) : null,
-      error: String(operation.error || "").slice(0, 240),
+      durationMs: operation.durationMs == null ? null : (Number.isFinite(Number(operation.durationMs)) ? Number(operation.durationMs) : null),
+      errorCode: /^[A-Za-z0-9_.-]{1,48}$/.test(String(operation.errorCode || "")) ? String(operation.errorCode) : "",
       at: operation.at || new Date().toISOString()
     });
     state.recentOperations = state.recentOperations.slice(0, 100);
