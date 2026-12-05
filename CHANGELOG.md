@@ -444,3 +444,11 @@ No provider credentials, model choice, Windows privilege level, kill-switch stat
 - Excluded background PiP/virtual desktop by owner decision. ULTRON continues to operate in the logged-in interactive Windows session through one Desktop Actor.
 - Updated README, local LLM guide, full operator architecture, owner agent contract and V2 roadmap to reflect the single-brain design.
 - Validation status at commit time: CI caught and led to fixes for the provider syntax issue and duplicate export; final integrated test suite is still pending. Do not report V2 as complete until the Windows build, JavaScript/Python/native suites and real desktop acceptance pass.
+
+
+## 2026-12-05 — Windows native build and DPAPI CI diagnosis
+
+- The Windows CI run after the WASAPI UUID change compiled all native C++20 targets and passed the native C++ test executable. The Linux OSMesa MuJoCo suite also passed.
+- The Windows run passed Python compile and Antigravity integration tests. The JavaScript suite passed the single-brain specialist and live re-planner tests, then stopped in the DPAPI integration test because the hosted runner could not load `Microsoft.PowerShell.Security`.
+- Updated the DPAPI integration test to report an explicit SKIP when that PowerShell security module is unavailable. Production secret storage remains Windows DPAPI-only; no plaintext fallback was added. The owner's actual Windows installation must still run and pass the DPAPI round-trip test.
+- Next validation must rerun the full Windows CI after this test adjustment; do not mark the suite green until the new run completes.
