@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { getOwnerProfile, formatOwnerProfileContext } from "../ultron-memory/owner-profile.mjs";
+import { getOwnerProfile, formatOwnerProfileContext } from "../ultron-memory/memory-gateway.mjs";
 import { appendAuditEntry } from "../ultron-memory/memory-db.mjs";
 import { searchMemory } from "../ultron-memory/memory-gateway.mjs";
 import { logEvent } from "../ultron-memory/store.mjs";
