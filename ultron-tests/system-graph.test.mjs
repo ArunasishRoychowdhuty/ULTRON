@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { getSystemGraphStatus, searchSystemGraph, readSystemGraphSvg } from "../ultron-core/ultron-knowledge/system-graph.mjs";
 import { executeTool, toolDefinitions } from "../ultron-core/ultron-tools/tools.mjs";
+import { updateSystemGraphOperationalState } from "../ultron-core/ultron-knowledge/system-graph.mjs";
 
 const status = await getSystemGraphStatus();
 assert.equal(status.ok, true);
@@ -24,5 +25,28 @@ for (const name of ["system_graph_status", "system_graph_search", "system_graph_
 }
 const toolSearch = await executeTool("system_graph_search", { query: "Control Center API", limit: 5 });
 assert.ok(Array.isArray(toolSearch), "agent tool should return search results");
+const traceId = "system-graph-test-trace";
+await updateSystemGraphOperationalState({
+  operation: {
+    operationId: "system-graph-test-operation",
+    traceId,
+    missionId: "system-graph-test-mission",
+    toolName: "fixture_tool",
+    action: "fixture_tool",
+    status: "verified",
+    idempotency: "idempotent",
+    verification: { status: "verified", postconditionVerified: true },
+    startedAt: "2026-12-05T00:00:00.000Z",
+    finishedAt: "2026-12-05T00:00:00.010Z",
+    durationMs: 10
+  }
+});
+const latestGraphStatus = await getSystemGraphStatus();
+const latestOperation = latestGraphStatus.operationalState.recentOperations[0];
+assert.equal(latestOperation.traceId, traceId);
+assert.equal(latestOperation.missionId, "system-graph-test-mission");
+assert.equal(latestOperation.toolName, "fixture_tool");
+assert.equal(latestOperation.durationMs, 10);
+assert.equal(latestOperation.verification.postconditionVerified, true);
 
 console.log("ULTRON system graph tests passed:", JSON.stringify(status.stats));
