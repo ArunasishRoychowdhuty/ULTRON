@@ -67,7 +67,12 @@ export async function executeWithContract({
     postconditionVerified: post.ok === true,
     executionReportedSuccess: succeeded,
     evidence: capturedEvidence,
-    evidenceStatus: capturedEvidence ? "captured" : "not_available"
+    evidenceStatus: capturedEvidence ? "captured" : "not_available",
+    verificationStatus: !succeeded ? "execution_failed" : post.ok === true ? "verified" : "unverified",
+    claimableSuccess: succeeded && post.ok === true,
+    warnings: succeeded && post.ok !== true
+      ? ["Execution returned without an independently satisfied postcondition; do not report the action as verified."]
+      : []
   };
   if (Array.isArray(result)) {
     Object.defineProperty(result, "execution", { value: execution, enumerable: false, configurable: true });
