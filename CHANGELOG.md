@@ -1,3 +1,9 @@
+## 2026-12-05 — Process-stop postcondition verification
+
+- Added an independent PID-existence probe after `windows_processes action=stop`. The verifier uses signal 0 solely as an existence check; it never sends a termination signal. A process still present, invalid PID or permission/other probe error remains unverified/failed.
+- Dry-run stop operations remain not-applicable.
+- Added regression coverage that starts a disposable test child, confirms the PID exists, terminates the child, and independently confirms the PID is absent.
+
 ## 2026-12-05 — WinGet install postcondition verification
 
 - Added a separate postcondition query after a WinGet install. The verifier re-queries the exact package ID using `winget list --exact --id` and records only the package ID, version/source and query success in evidence.
