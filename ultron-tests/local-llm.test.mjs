@@ -435,7 +435,7 @@ try {
     fitSrv.server.close();
   }
 
-  // 11. Dual-model automatic routing: fastModel (tool calling) vs analysisModel (Bengali / deep analysis)
+  // 11. Single-brain routing: logical fast/deep modes use the same downloaded model
   const fastChoice = selectLocalModelForTask({
     text: "Check my PC RAM status",
     kind: "chat",
@@ -468,7 +468,7 @@ try {
     kind: "chat",
     local: { model: "openbmb/minicpm5-2b:latest", fastModel: "openbmb/minicpm5-2b:latest", analysisModel: "qwen3.5:2b-q4_K_M" }
   });
-  assert.equal(bengaliChoice.model, "qwen3.5:2b-q4_K_M");
+  assert.equal(bengaliChoice.model, "openbmb/minicpm5-2b:latest");
   assert.equal(bengaliChoice.role, "analysis");
 
   const deepChoice = selectLocalModelForTask({
@@ -476,7 +476,7 @@ try {
     kind: "research",
     local: { model: "openbmb/minicpm5-2b:latest", fastModel: "openbmb/minicpm5-2b:latest", analysisModel: "qwen3.5:2b-q4_K_M" }
   });
-  assert.equal(deepChoice.model, "qwen3.5:2b-q4_K_M");
+  assert.equal(deepChoice.model, "openbmb/minicpm5-2b:latest");
   assert.equal(deepChoice.role, "analysis");
   assert.equal(deepChoice.reasoningMode, "low");
 
@@ -521,8 +521,8 @@ try {
       maxSafeModelMB: 2000, availableMemoryMB: 3000, reserveMemoryMB: 512
     });
     assert.equal(safeBengaliRoute.model, "openbmb/minicpm5-2b:latest");
-    assert.equal(safeBengaliRoute.selectedRole, "fast");
-    assert.equal(safeBengaliRoute.routingReason, "oversized_model_safe_fallback");
+    assert.equal(safeBengaliRoute.selectedRole, "analysis");
+    assert.equal(safeBengaliRoute.routingReason, "single_model_deep_reasoning");
     assert.equal(safeBengaliRoute.modelFit.fitsRam, true);
     const longOperationalRoute = await resolveProvider("chat", {
       text: "Current PC telemetry request; ".repeat(12),
@@ -567,7 +567,7 @@ try {
     assert.equal(rFast.model, "openbmb/minicpm5-2b:latest");
     assert.equal(rFast.routing.role, "fast");
     const rAnalysis = await runAssistantTurn({ text: "আমার ল্যাপটপের মেমরি কেন কম তা বিস্তারিত analyze করো", providerKind: "research" });
-    assert.equal(rAnalysis.model, "qwen3.5:2b-q4_K_M");
+    assert.equal(rAnalysis.model, "openbmb/minicpm5-2b:latest");
     assert.equal(rAnalysis.routing.role, "analysis");
     assert.equal(dualSeen[0].effort, "none");
     assert.equal(dualSeen[1].effort, "low");
@@ -620,25 +620,26 @@ try {
       },
       cloud: { apiBase: "", model: "", apiKey: "" }
     });
-    const warmFallback = await resolveProvider("chat", {
-      text: "hello",
-      maxSafeModelMB: 3100, availableMemoryMB: 900, reserveMemoryMB: 512
-    });
-    assert.equal(warmFallback.model, "openbmb/minicpm5-2b:latest");
-    assert.equal(warmFallback.routingReason, "low_ram_discovered_fallback");
+    await assert.rejects(
+      resolveProvider("chat", {
+        text: "hello",
+        maxSafeModelMB: 3100, availableMemoryMB: 900, reserveMemoryMB: 512
+      }),
+      /configured single brain model .* does not fit currently available free RAM/i
+    );
     psModels = [];
-    const coldFallback = await resolveProvider("chat", {
-      text: "hello",
-      maxSafeModelMB: 3100, availableMemoryMB: 900, reserveMemoryMB: 512
-    });
-    assert.equal(coldFallback.model, "smollm2:135m");
-    assert.equal(coldFallback.routingReason, "low_ram_discovered_fallback");
-    assert.equal(coldFallback.modelFit.fitsRam, true);
+    await assert.rejects(
+      resolveProvider("chat", {
+        text: "hello",
+        maxSafeModelMB: 3100, availableMemoryMB: 900, reserveMemoryMB: 512
+      }),
+      /will not silently switch to or download another model/i
+    );
   } finally {
     psFallbackSrv.server.close();
   }
 
-  console.log("PASS: ultron-engines/ultron-local-llm, providers.mjs local probe/fallback/dual-routing, agents.mjs JSON/XML tool-call fallback, and multi-agent local pipeline.");
+  console.log("PASS: ultron-engines/ultron-local-llm, providers.mjs local probe/single-brain-routing, agents.mjs JSON/XML tool-call fallback, and multi-agent local pipeline.");
 } finally {
   closeMemoryDb();
   await fs.rm(tmpDataDir, { recursive: true, force: true }).catch(() => {});
