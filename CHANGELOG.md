@@ -1,3 +1,9 @@
+## 2026-12-05 — Mission trace correlation and telemetry privacy hardening
+
+- Persisted-mission node turns now pass the mission ID through `runAssistantTurn` to each `executeTool` invocation, allowing operation records to be grouped by mission as well as assistant-turn trace.
+- Operational telemetry records a bounded `tool:action` label where applicable and stores only a safe error code. Raw error messages, precondition detail strings and tool arguments are not copied into the graph record, avoiding accidental storage of paths or user-provided argument content.
+- Corrected absent duration handling to preserve `null` rather than coerce it to zero. Regression tests verify mission correlation, unverified status, elapsed duration and absence of raw argument/error text.
+
 ## 2026-12-05 — Operational trace telemetry
 
 - The shared execution contract now writes a privacy-minimized operation record to the System Brain Graph for precondition failures, execution failures, interrupted dispatched actions, verification errors, verified results and unverified results.
