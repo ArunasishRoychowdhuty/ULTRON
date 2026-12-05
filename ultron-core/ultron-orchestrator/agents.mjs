@@ -999,7 +999,7 @@ function isYoutubeCall(call) {
   } catch { return false; }
 }
 
-export async function runAssistantTurn({ text, history = [], role = "orchestrator", providerKind = "chat", allowedToolNames = null, toolExecutor = executeTool, osSnapshot = null, onToken = null, traceId = randomUUID() }) {
+export async function runAssistantTurn({ text, history = [], role = "orchestrator", providerKind = "chat", allowedToolNames = null, toolExecutor = executeTool, osSnapshot = null, onToken = null, traceId = randomUUID(), missionId = null }) {
   const specialistRole = ({ planner: "planner", researcher: "deep", windows_agent: "vision", engineer: "engineer", reviewer: "deep", verifier: "deep", recovery: "deep", learning: "deep", security: "deep" })[role] || null;
   const provider = await resolveProvider(providerKind, { text, specialistRole });
   const compact = provider.provider === "local";
@@ -1127,7 +1127,7 @@ export async function runAssistantTurn({ text, history = [], role = "orchestrato
       try {
         resolved = resolveAssistantCall(call);
         parsedArgs = resolved.args;
-        result = await toolExecutor(resolved.toolName, parsedArgs, { traceId });
+        result = await toolExecutor(resolved.toolName, parsedArgs, { traceId, missionId });
       } catch (err) {
         thrownError = err.message;
         result = { error: err.message };
@@ -1571,7 +1571,8 @@ export async function resumePersistedMission(missionId) {
         history: [],
         role,
         providerKind,
-        allowedToolNames
+        allowedToolNames,
+        missionId: mission.id
       });
       if (!String(turn.answer || "").trim()) {
         throw new Error("Resumed mission node '" + node.nodeId + "' returned no usable result.");
