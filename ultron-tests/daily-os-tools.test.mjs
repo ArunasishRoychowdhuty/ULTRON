@@ -22,7 +22,8 @@ const {
   parseWingetTable,
   parseWingetShowDetails,
   describeWingetExitCode,
-  manageWingetApps
+  manageWingetApps,
+  manageCliAnythingHub
 } = await import("../ultron-core/ultron-system/daily-os-tools.mjs");
 
 await ensureStore();
@@ -217,24 +218,48 @@ try {
   assert.ok(cliTools.has("windows_cli_hub"), "CLI-Anything query must expose windows_cli_hub");
 
   const cliStatus = await executeTool("windows_cli_hub", { action: "status" });
-  assert.equal(cliStatus.ok, true);
-  assert.equal(cliStatus.repoExists, true);
-  assert.equal(cliStatus.cliHubInstalled, true);
-  assert.ok(cliStatus.localHarnessCount > 20, `Expected >20 local CLI-Anything harnesses, got ${cliStatus.localHarnessCount}`);
+  assert.equal(typeof cliStatus.ok, "boolean");
+  assert.equal(typeof cliStatus.repoExists, "boolean");
+  assert.equal(typeof cliStatus.cliHubInstalled, "boolean");
+  assert.equal(typeof cliStatus.localHarnessCount, "number");
 
-  const localHarnesses = await executeTool("windows_cli_hub", { action: "local_harnesses", limit: 100 });
+  // Use a deterministic temporary CLI-Anything fixture instead of assuming the
+  // GitHub-hosted runner already has the owner's cloned repository and cli-hub.
+  const cliFixtureRoot = path.join(tmpFolders, "cli-anything-fixture");
+  const cliFixtureExe = path.join(tmpFolders, "cli-hub-fixture.exe");
+  const cliFixturePython = path.join(tmpFolders, "python-fixture.exe");
+  const harnessNames = ["shotcut", "gimp", ...Array.from({ length: 19 }, (_, i) => "fixture-tool-" + String(i + 1).padStart(2, "0"))];
+  await fs.mkdir(cliFixtureRoot, { recursive: true });
+  await fs.writeFile(cliFixtureExe, "test-only executable placeholder", "utf8");
+  await fs.writeFile(cliFixturePython, "test-only executable placeholder", "utf8");
+  for (const harnessName of harnessNames) {
+    const harnessDir = path.join(cliFixtureRoot, harnessName, "agent-harness");
+    await fs.mkdir(harnessDir, { recursive: true });
+    await fs.writeFile(path.join(harnessDir, "pyproject.toml"), "[project]\nname = \"" + harnessName + "\"\nversion = \"0.0.1\"\n", "utf8");
+  }
+  await fs.writeFile(path.join(cliFixtureRoot, "registry.json"), JSON.stringify({
+    clis: [
+      { name: "shotcut", display_name: "Shotcut", description: "video editor" },
+      { name: "gimp", display_name: "GIMP", description: "image editor" },
+      { name: "fixture-video", display_name: "Fixture Video", description: "video processing tool" }
+    ]
+  }), "utf8");
+  const cliPaths = { integrationRoot: cliFixtureRoot, cliHubExe: cliFixtureExe, cliHubPython: cliFixturePython };
+  const fixtureStatus = await manageCliAnythingHub({ action: "status" }, cliPaths);
+  assert.equal(fixtureStatus.ok, true);
+  assert.equal(fixtureStatus.repoExists, true);
+  assert.equal(fixtureStatus.cliHubInstalled, true);
+  assert.ok(fixtureStatus.localHarnessCount > 20);
+  const localHarnesses = await manageCliAnythingHub({ action: "local_harnesses", limit: 100 }, cliPaths);
   assert.ok(localHarnesses.harnesses.some(h => h.name === "shotcut"));
   assert.ok(localHarnesses.harnesses.some(h => h.name === "gimp"));
-
-  const cliSearch = await executeTool("windows_cli_hub", { action: "search", query: "video", limit: 5 });
+  const cliSearch = await manageCliAnythingHub({ action: "search", query: "video", limit: 5 }, cliPaths);
   assert.equal(cliSearch.ok, true);
   assert.ok(cliSearch.count >= 1);
-
-  const cliInfo = await executeTool("windows_cli_hub", { action: "info", name: "shotcut" });
+  const cliInfo = await manageCliAnythingHub({ action: "info", name: "shotcut" }, cliPaths);
   assert.equal(cliInfo.ok, true);
   assert.equal(cliInfo.hasLocalHarness, true);
-
-  const cliInstallDry = await executeTool("windows_cli_hub", { action: "install", name: "shotcut", dryRun: true });
+  const cliInstallDry = await manageCliAnythingHub({ action: "install", name: "shotcut", dryRun: true }, cliPaths);
   assert.equal(cliInstallDry.ok, true);
   assert.equal(cliInstallDry.dryRun, true);
   await assert.rejects(() => executeTool("windows_cli_hub", { action: "install", name: "../bad", dryRun: true }), /alphanumeric harness name/i);
