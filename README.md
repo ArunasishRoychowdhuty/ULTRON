@@ -25,10 +25,16 @@ Requirements: Windows 10/11 and Node.js 22 or later.
 Set-Location "$env:USERPROFILE\ULTRON"
 npm run check
 npm run self-test
-.\ultron-scripts\start-ultron.ps1
+.\ultron-scripts\launch-ultron.ps1
 ```
 
-Open **http://127.0.0.1:8765**. The Control Center listens on loopback only.
+The launcher registers and verifies a per-user **Interactive / Highest** logon task through the normal Windows UAC consent flow when needed. Subsequent logons start ULTRON with the highest token available to that same Windows account, without asking for UAC consent on every logon. Open **http://127.0.0.1:8765**. The Control Center listens on loopback only.
+
+Verify the persistent startup configuration:
+
+```powershell
+.\ultron-scripts\verify-admin-startup.ps1
+```
 
 To run in the foreground:
 
@@ -54,7 +60,7 @@ To stop ULTRON and its watchdog with verified process checks:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ultron-scripts\stop-ultron.ps1
 ```
 
-These commands use a process-scoped execution-policy override; they do not change the machine-wide PowerShell policy. Keep the Control Center running as the normal user. The separate Privileged OS Broker retains its own protected service boundary.
+These commands use a process-scoped execution-policy override; they do not change the machine-wide PowerShell policy. ULTRON's Control Center and Desktop Companion run in the logged-in owner's interactive session with the **Highest available token** when the owner's Windows account is a member of Administrators. The separately installed Privileged OS Broker remains a protected LocalSystem service with a narrow typed action allowlist. UAC, secure desktop protections and explicit owner confirmation for privileged mutations remain enabled; this is not unrestricted SYSTEM access.
 
 ## First-time setup
 
