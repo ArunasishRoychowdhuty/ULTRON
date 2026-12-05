@@ -1,3 +1,10 @@
+## 2026-12-05 — WinGet install postcondition verification
+
+- Added a separate postcondition query after a WinGet install. The verifier re-queries the exact package ID using `winget list --exact --id` and records only the package ID, version/source and query success in evidence.
+- A successful installer exit code alone is no longer sufficient for the execution contract to mark an install verified; a missing exact package record or failed inventory query produces a failed postcondition.
+- Dry-run installs remain not-applicable/unverified and never claim a package was installed.
+- Tests cover exact package match, missing package, inventory command failure, dry-run and unsafe package ID rejection.
+
 ## 2026-12-05 — Mission trace correlation and telemetry privacy hardening
 
 - Persisted-mission node turns now pass the mission ID through `runAssistantTurn` to each `executeTool` invocation, allowing operation records to be grouped by mission as well as assistant-turn trace.
