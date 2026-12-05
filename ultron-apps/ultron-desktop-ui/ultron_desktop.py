@@ -171,11 +171,11 @@ class UltronDesktopApp:
         self.speak_var = tk.BooleanVar(value=False)
         self.voice_mode_var = tk.StringVar(value="off")
         self.voice_lang_var = tk.StringVar(value="auto")
-        self.whisper_model_var = tk.StringVar(value="base")
+        self.whisper_model_var = tk.StringVar(value="tiny")
         self.voice_autosend_var = tk.BooleanVar(value=True)
         self.voice_hw_var = tk.StringVar(value="Win Mic: Detecting...")
         self.voice_db_var = tk.StringVar(value="OFF")
-        self.voice_live_var = tk.StringVar(value="Select ON (Always) or click VOICE COMMAND to capture বাংলা + English.")
+        self.voice_live_var = tk.StringVar(value="Windows SAPI fallback is used by default; optional Whisper STT is disabled to preserve the single-Brain setup.")
 
         self.workspace_var = tk.StringVar(value="sample-project")
         self.sys_cat_var = tk.StringVar(value="peripherals")
@@ -328,13 +328,14 @@ class UltronDesktopApp:
         lang_box.pack(side="left", padx=2)
         lang_box.bind("<<ComboboxSelected>>", lambda _e: self.apply_voice_control())
 
-        tk.Label(mode_row, text="STT:", bg=BG_CARD, fg=FG_MUTED, font=("Segoe UI", 8)).pack(side="left", padx=(8, 2))
+        tk.Label(mode_row, text="Aux STT*:", bg=BG_CARD, fg=FG_MUTED, font=("Segoe UI", 8)).pack(side="left", padx=(8, 2))
         wm_box = ttk.Combobox(
             mode_row, textvariable=self.whisper_model_var,
             values=["base", "small", "tiny"], width=6, state="readonly"
         )
         wm_box.pack(side="left", padx=2)
         wm_box.bind("<<ComboboxSelected>>", lambda _e: self.apply_voice_control())
+        tk.Label(mode_row, text="*separate model; off by default", bg=BG_CARD, fg=FG_MUTED, font=("Segoe UI", 7)).pack(side="left", padx=(2, 0))
 
         tk.Checkbutton(
             mode_row, text="Auto-send", variable=self.voice_autosend_var,
@@ -741,9 +742,7 @@ class UltronDesktopApp:
         local_cfg = prov.get("local") or {}
         cloud_cfg = prov.get("cloud") or {}
         model = (prov.get(mode) or {}).get("model") or local_cfg.get("model") or "unconfigured"
-        fast_m = local_cfg.get("fastModel") or ""
-        analysis_m = local_cfg.get("analysisModel") or ""
-        model_label = f"{model} (+{analysis_m.split('/')[-1]})" if (mode == "local" and fast_m and analysis_m) else model
+        model_label = model
         broker_ok = bool((self.bridges_data.get("broker") or {}).get("connected"))
         ks = bool(d.get("killSwitch"))
         free_gb = pc.get("freeGB", pc.get("freeMemGB", "?"))
@@ -1323,12 +1322,7 @@ class UltronDesktopApp:
             self.ram_warn_lbl.configure(fg=WARN_AMBER)
         elif model:
             local_cfg = ((self.state_data or {}).get("providers") or {}).get("local") or {}
-            fast_m = local_cfg.get("fastModel") or ""
-            analysis_m = local_cfg.get("analysisModel") or ""
-            if fast_m and analysis_m:
-                self.model_ram_warn_var.set(f"✓ Dual auto-route: Fast tools='{fast_m}' | Bengali/Analysis='{analysis_m}' (auto-unloads idle).")
-            else:
-                self.model_ram_warn_var.set(f"✓ Local model '{model}' ready (Ollama unloads idle models automatically).")
+            self.model_ram_warn_var.set(f"✓ One Brain Model '{model}' selected. All local roles share these weights.")
             self.ram_warn_lbl.configure(fg=OK_GREEN)
         else:
             self.model_ram_warn_var.set("Click 'Auto-Detect Ollama / Local' to list installed models.")
@@ -1339,7 +1333,7 @@ class UltronDesktopApp:
         light = next((m for m in models if not self._is_heavy_model(str(m))), None)
         if not light:
             self.probe_local_models()
-            self.status_var.set("No lightweight Ollama model cached yet (try: ollama pull openbmb/minicpm5-2b or qwen3.5:2b-q4_K_M).")
+            self.status_var.set("No suitable model is already installed. Install exactly one chosen Brain Model manually; ULTRON will not pull a second model.")
             return
         self.local_model_var.set(str(light))
         self.status_var.set(f"Selected '{light}' in form — click 'Save Settings' to apply.")
