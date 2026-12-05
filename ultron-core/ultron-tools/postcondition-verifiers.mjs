@@ -1,3 +1,4 @@
+import { verifyWingetPackageInstalled } from "../ultron-system/daily-os-tools.mjs";
 import fs from "node:fs/promises";
 
 async function inspectPath(target) {
@@ -103,6 +104,10 @@ export async function verifyWindowsUserFileMutation({ args = {}, result = {} } =
 export async function verifyToolPostcondition(toolName, context = {}) {
   if (toolName === "windows_user_files") {
     return verifyWindowsUserFileMutation(context);
+  }
+  if (toolName === "windows_winget" && String(context.args?.action || "").toLowerCase() === "install") {
+    if (context.args?.dryRun === true || context.result?.dryRun === true) return null;
+    return verifyWingetPackageInstalled(context.args?.id, { runner: context.runner });
   }
   return null;
 }
