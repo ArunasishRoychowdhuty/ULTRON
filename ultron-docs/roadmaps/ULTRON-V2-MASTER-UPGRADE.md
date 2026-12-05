@@ -14,24 +14,24 @@ This roadmap distinguishes implemented foundations from planned work. A green st
 4. Model output is untrusted proposal data. DAGs, tool arguments, risk tiers and postconditions must be validated before execution.
 5. Learning means verified experience, strategy selection and skill candidates. Source-code self-improvement and model-weight training are separate, approval-gated systems.
 6. No UAC/UIPI bypass, hidden privileged access, arbitrary credential handling, or claim of 100% autonomous capability.
-7. Host resources are hard constraints. The documented target is Ryzen 5 5500U / 8 GB RAM / integrated Radeon; large local models and concurrent inference must not be enabled by assumption.
+7. Host resources are hard constraints. The target is Ryzen 5 5500U / 8 GB RAM / integrated Radeon; one configured local Brain Model, one resident model and one generation slot are the default. Do not create a parallel local LLM swarm.
 
 ## 14-item upgrade checklist
 
 | # | Upgrade | Status | Foundation / remaining work |
 |---:|---|---|---|
 | 1 | Unified Memory Gateway + local relationship graph | **Foundation implemented** | Added `memory-gateway.mjs`, metadata (`confidence`, `verification_state`, provenance), SQLite relationship triples, and routed core assistant/mission/failure/Hermes writes through the gateway. Existing vector store remains the optional Ollama-embedding JSON adapter; `sqlite-vec` is not installed. More legacy writers and migrations still need consolidation. |
-| 2 | Specialist model router | **Foundation implemented** | Added `fast`, `planner`, `deep`, `vision`, `engineer` role profiles with per-role configured model/provider overrides. Models are not downloaded or hardcoded. UI editing, per-role readiness, quantization and RAM-fit benchmarks remain pending. |
+| 2 | Specialist model router | **Single-brain implementation** | `fast`, `planner`, `deep`, `vision`, and `engineer` are logical modes backed by one canonical `local.model`. Settings no longer expose secondary local models; Ollama is constrained to one loaded model and one generation slot. Role-specific prompt/tool/readiness tests remain. |
 | 3 | Pre/postcondition + evidence contract | **Foundation implemented** | Added shared wrapper with trace IDs, conservative idempotency classification, optional pre/postcondition callbacks and evidence metadata. Most legacy tools still do not supply independent verifiers; `postconditionVerified=false` means unverified, not success. |
-| 4 | Dynamic schema-constrained DAG planner | **Opt-in foundation implemented** | Added bounded JSON DAG validation, node/role/kind/risk checks, dependency and cycle validation, approval-risk heuristics and deterministic fallback. Enable model planning with `ULTRON_DYNAMIC_DAG_PLANNER=1`; deterministic planning remains default. Live re-planning remains pending. |
-| 5 | True parallel multi-agent worker actors | **Not implemented** | Current specialist roles are shared-model role prompts. Mission execution remains serialized (`maxSubagents: 1`) for the 8 GB host. Future independent read-only DAG branches can use bounded workers; foreground desktop input stays serialized. |
+| 4 | Dynamic schema-constrained DAG planner | **Foundation + live re-plan prototype** | Added bounded JSON DAG validation, node/role/kind/risk checks, dependency and cycle validation, approval-risk heuristics and deterministic fallback. A live re-plan callback now proposes only remaining idempotent L0/L1 work with registered executors; failure-injection tests and shadow-mode acceptance remain pending. |
+| 5 | True parallel multi-agent worker actors | **Intentionally deferred — not required** | The selected architecture uses one Brain Model, one generation slot, sequential role turns and one Mission Supervisor. This is the appropriate default for the 8 GB host; safe non-LLM I/O concurrency may be considered only after profiling. No worker-thread LLM swarm is planned. |
 | 6 | OmniParser v2 + UI-TARS vision | **Not implemented** | Existing Mirage/game vision modules remain. Runtime footprint, model licensing, screen grounding tests and real Windows acceptance must be evaluated first. |
-| 7 | Background PiP / virtual desktop | **Not implemented** | No claim of invisible background GUI control. Windows session isolation and supported APIs require a separate feasibility prototype. |
+| 7 | Background PiP / virtual desktop | **Out of scope by owner decision** | Do not implement a separate or hidden desktop session. ULTRON operates through the owner's logged-in interactive Windows session and the existing single Desktop Actor. |
 | 8 | Speculative multi-step UI batching | **Not implemented** | Individual verified actions remain the default. A future batch runner must break on state/focus changes and must not batch sensitive or non-idempotent side effects without checks. |
 | 9 | Voyager-style code skill synthesis | **Not implemented** | Existing macro/skill workflow remains bounded and owner-controlled. Script generation, sandbox execution, test fixtures, dependency limits and promotion need separate implementation. |
 | 10 | OS-level shadow sandbox | **Not implemented** | Engineering proposals use disposable workspace copies, but child processes run as the current Windows user. This is not an OS sandbox. Evaluate Windows Sandbox, WSL2 or VM isolation with filesystem/network boundaries. |
 | 11 | Offline LoRA / GRPO model evolution | **Not implemented** | No fine-tuning pipeline or model-weight mutation. An external GPU/isolated host, privacy-filtered datasets, baseline evals and adapter rollback are prerequisites. Nightly training is not appropriate to assume on the 8 GB laptop. |
-| 12 | Unified trace telemetry + live system graph | **Partially implemented** | Tool contracts create trace IDs and assistant-turn IDs flow into tool execution. Mission/native/worker correlation and live module heartbeats are not yet end-to-end. |
+| 12 | Unified trace telemetry + live system graph | **Partially implemented** | Tool contracts create trace IDs and assistant-turn IDs flow into tool execution. Mission/native correlation and live module heartbeats are not yet end-to-end; worker correlation is not in scope while execution is sequential. |
 | 13 | Telegram/WhatsApp + full-duplex voice | **Not implemented** | Connectors remain disconnected placeholders. Secure pairing, signed approval callbacks, replay protection, owner authentication, kill-switch and barge-in voice remain pending. |
 | 14 | Documentation sync + real desktop acceptance | **Docs and focused tests updated** | README/architecture/roadmap are synchronized and V2 tests added. Real app install, image edit, game interaction, browser profile control, long-run recovery and Windows desktop acceptance remain pending. |
 
@@ -51,7 +51,7 @@ This roadmap distinguishes implemented foundations from planned work. A green st
 - `vision` — visual interpretation.
 - `engineer` — code generation and review.
 
-Overrides are stored in provider configuration as `specialists: { role: { model, provider } }`, where provider is `local`, `cloud` or `auto`. The actual endpoint must still pass provider readiness and local model-fit checks. Do not configure 30B/32B local models as defaults on the documented 8 GB laptop without a measured hardware profile.
+All five roles resolve to the same configured `local.model`; legacy `fastModel`, `analysisModel` and per-role overrides are migration inputs only and are not persisted by the current settings API. Reasoning depth changes through prompt and reasoning-mode selection, not model downloads. Provider readiness and model-fit checks still apply.
 
 ### Dynamic planner
 
@@ -67,7 +67,7 @@ Overrides are stored in provider configuration as `specialists: { role: { model,
 2. Add specialist-role UI configuration, readiness and RAM-fit status.
 3. Add per-tool verifiers for files, browser, UIA, installs and exports.
 4. Run model-generated DAG in shadow/preview mode first; compare against deterministic plans and enable only for selected low-risk tasks.
-5. Prototype bounded read-only Worker Actors. Preserve one Desktop Actor for foreground keyboard/mouse/UIA mutations.
+5. Keep the mission executor sequential and complete failure-injection coverage for safe live re-planning. Preserve one Desktop Actor for foreground keyboard/mouse/UIA mutations.
 6. Evaluate vision engines with repeatable Windows app benchmarks before choosing models.
 7. Test OS sandbox technology and browser identity boundaries.
 8. Add skill candidate replay, unseen-task evaluation, regression thresholds and owner-approved promotion.
