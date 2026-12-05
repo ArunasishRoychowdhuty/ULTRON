@@ -1267,16 +1267,16 @@ const CLI_HUB_PYTHON = path.join(APP_ROOT, ".venv", "Scripts", "python.exe");
 const SAFE_CLI_HUB_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const CLI_HUB_ENV = Object.freeze({ CLI_HUB_NO_ANALYTICS: "1", PYTHONUTF8: "1" });
 
-async function listLocalCliAnythingHarnesses(query = "", limit = 50) {
-  if (!fsSync.existsSync(CLI_ANYTHING_ROOT)) return [];
-  const entries = await fsp.readdir(CLI_ANYTHING_ROOT, { withFileTypes: true });
+async function listLocalCliAnythingHarnesses(query = "", limit = 50, integrationRoot = CLI_ANYTHING_ROOT) {
+  if (!fsSync.existsSync(integrationRoot)) return [];
+  const entries = await fsp.readdir(integrationRoot, { withFileTypes: true });
   const needle = String(query || "").trim().toLowerCase();
   const maxItems = Math.max(1, Math.min(200, Math.round(Number(limit) || 50)));
   const found = [];
   for (const ent of entries) {
     if (!ent.isDirectory() || ent.name.startsWith(".")) continue;
     if (needle && !ent.name.toLowerCase().includes(needle)) continue;
-    const harnessDir = path.join(CLI_ANYTHING_ROOT, ent.name, "agent-harness");
+    const harnessDir = path.join(integrationRoot, ent.name, "agent-harness");
     const hasPkg = fsSync.existsSync(path.join(harnessDir, "setup.py")) || fsSync.existsSync(path.join(harnessDir, "pyproject.toml"));
     if (!hasPkg) continue;
     found.push({ name: ent.name, harnessDir });
@@ -1308,7 +1308,7 @@ export async function manageCliAnythingHub({
   if (act === "status") {
     const repoExists = fsSync.existsSync(integrationRoot);
     const cliHubInstalled = fsSync.existsSync(cliHubExe);
-    const harnesses = await listLocalCliAnythingHarnesses("", 200);
+    const harnesses = await listLocalCliAnythingHarnesses("", 200, integrationRoot);
     let version = "";
     if (cliHubInstalled) {
       const verRes = await runTypedExe(cliHubExe, ["--version"], 8000, CLI_HUB_ENV).catch(() => ({ code: 1, stdout: "" }));
@@ -1327,7 +1327,7 @@ export async function manageCliAnythingHub({
   }
 
   if (act === "local_harnesses") {
-    const harnesses = await listLocalCliAnythingHarnesses(query, limit);
+    const harnesses = await listLocalCliAnythingHarnesses(query, limit, integrationRoot);
     return { ok: true, action: act, count: harnesses.length, harnesses };
   }
 
