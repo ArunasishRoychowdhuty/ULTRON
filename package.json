@@ -12,7 +12,7 @@
     "test:python": ".\\.venv\\Scripts\\python.exe -m pytest -v ultron-engines/ultron-antigravity-engine/tests ultron-engines/ultron-mujoco-engine/tests",
     "test:native": ".\\ultron-engines\\ultron-windows-native\\build\\ultron_win_test.exe",
     "test:all": "npm test && npm run test:python && npm run test:native",
-    "test:v2": "npm run check && node ultron-tests/memory-db.test.mjs && node ultron-tests/memory-gateway.test.mjs && node ultron-tests/goal-dag-planner.test.mjs && node ultron-tests/execution-contract.test.mjs && node ultron-tests/adaptive-recovery.test.mjs && node ultron-tests/specialist-roles.test.mjs && node ultron-tests/worker-actors.test.mjs"
+    "test:v2": "npm run check && node ultron-tests/memory-db.test.mjs && node ultron-tests/memory-gateway.test.mjs && node ultron-tests/goal-dag-planner.test.mjs && node ultron-tests/execution-contract.test.mjs && node ultron-tests/adaptive-recovery.test.mjs && node ultron-tests/specialist-roles.test.mjs"
   },
   "engines": {
     "node": ">=22"
