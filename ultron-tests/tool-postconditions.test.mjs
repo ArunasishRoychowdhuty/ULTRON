@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { verifyWindowsUserFileMutation, verifyToolPostcondition } from "../ultron-core/ultron-tools/postcondition-verifiers.mjs";
+import { verifyWindowsUserFileMutation, verifyToolPostcondition, verifyProcessPidAbsent } from "../ultron-core/ultron-tools/postcondition-verifiers.mjs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "ultron-postconditions-"));
 try {
@@ -105,6 +107,29 @@ try {
     }),
     /valid exact WinGet package ID/i
   );
+
+  const liveChild = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], {
+    stdio: "ignore",
+    windowsHide: true
+  });
+  await once(liveChild, "spawn");
+  const runningCheck = verifyProcessPidAbsent(liveChild.pid);
+  assert.equal(runningCheck.ok, false);
+  liveChild.kill();
+  await once(liveChild, "exit");
+  const stoppedCheck = await verifyToolPostcondition("windows_processes", {
+    args: { action: "stop", pid: liveChild.pid },
+    result: { ok: true, action: "stop", pid: liveChild.pid }
+  });
+  assert.equal(stoppedCheck.ok, true);
+  assert.equal(stoppedCheck.evidence.processAbsent, true);
+
+  const dryStopCheck = await verifyToolPostcondition("windows_processes", {
+    args: { action: "stop", pid: liveChild.pid, dryRun: true },
+    result: { ok: true, dryRun: true, pid: liveChild.pid }
+  });
+  assert.equal(dryStopCheck, null);
+  assert.equal(verifyProcessPidAbsent(0).ok, false);
 
   const dryRun = await verifyWindowsUserFileMutation({
     args: { action: "mkdir", dryRun: true },
