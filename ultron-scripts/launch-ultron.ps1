@@ -16,6 +16,11 @@ if (-not (Test-Path -LiteralPath $startScript -PathType Leaf)) { throw "Missing 
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $currentSid = $identity.User.Value
+$administratorsSid = "S-1-5-32-544"
+$belongsToAdministrators = @($identity.Groups | Where-Object { $_.Value -eq $administratorsSid }).Count -gt 0
+if (-not $belongsToAdministrators) {
+  throw "The current Windows account is not a member of Administrators. ULTRON cannot persist an Administrator token for a standard account."
+}
 $isElevatedAdministrator = ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole(
   [Security.Principal.WindowsBuiltInRole]::Administrator
 )
