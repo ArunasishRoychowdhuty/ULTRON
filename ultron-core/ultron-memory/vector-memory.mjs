@@ -1,6 +1,6 @@
 import { getMemoryDb, listMemories, searchMemoryFTS } from "./memory-db.mjs";
 
-export const DEFAULT_EMBED_MODEL = process.env.ULTRON_EMBED_MODEL || "all-minilm:latest";
+export const DEFAULT_EMBED_MODEL = String(process.env.ULTRON_EMBED_MODEL || "").trim();
 export const DEFAULT_OLLAMA_BASE = (process.env.ULTRON_OLLAMA_BASE || "http://127.0.0.1:11434").replace(/\/+$/, "");
 
 let tableReady = false;
@@ -37,7 +37,7 @@ export function denseCosineSimilarity(a, b) {
 
 export async function fetchEmbedding(text, { model = DEFAULT_EMBED_MODEL, ollamaBase = DEFAULT_OLLAMA_BASE, timeoutMs = 6000 } = {}) {
   const clean = String(text || "").trim().slice(0, 2000);
-  if (!clean) return null;
+  if (!clean || !String(model || "").trim()) return null;
   try {
     const res = await fetch(`${ollamaBase}/api/embeddings`, {
       method: "POST",
@@ -58,7 +58,8 @@ export async function fetchEmbedding(text, { model = DEFAULT_EMBED_MODEL, ollama
 
 export async function upsertMemoryEmbedding(memoryId, text, options = {}) {
   const db = ensureEmbeddingTable();
-  const model = options.model || DEFAULT_EMBED_MODEL;
+  const model = String(options.model || DEFAULT_EMBED_MODEL).trim();
+  if (!model) return { ok: false, memoryId, reason: "embedding_model_not_configured" };
   const vec = Array.isArray(options.vector)
     ? options.vector
     : await fetchEmbedding(text, { model, ollamaBase: options.ollamaBase, timeoutMs: options.timeoutMs });
@@ -79,6 +80,9 @@ export async function upsertMemoryEmbedding(memoryId, text, options = {}) {
 }
 
 export async function backfillMemoryEmbeddings({ limit = 40, model = DEFAULT_EMBED_MODEL, ollamaBase = DEFAULT_OLLAMA_BASE } = {}) {
+  if (!String(model || "").trim()) {
+    return { ok: false, disabled: true, reason: "embedding_model_not_configured", embedded: 0, skipped: 0, failed: 0, totalEmbedded: 0 };
+  }
   const db = ensureEmbeddingTable();
   const memories = listMemories({ limit: Math.max(1, Math.min(Number(limit) || 40, 200)) });
   const existing = new Set(
@@ -102,11 +106,14 @@ export async function backfillMemoryEmbeddings({ limit = 40, model = DEFAULT_EMB
   return { ok: true, model, embedded, skipped, failed, totalEmbedded: Number(totalRow?.c || 0) };
 }
 
-export async function searchMemoryHybridVector(query, { tier = null, limit = 10, model = DEFAULT_EMBED_MODEL, ollamaBase = DEFAULT_OLLAMA_BASE } = {}) {
+export async function searchMemoryHybridVector(query, { tier = null, limit = 10, model = DEFAULT_EMBED_MODEL, ollamaBase = DEFAULT_OLLAMA_BASE, queryVector = null } = {}) {
   const t0 = performance.now();
   const ftsResult = searchMemoryFTS(query, { tier, limit });
+  if (!String(model || "").trim()) {
+    return { ...ftsResult, vectorUsed: false, model: "", retrievalReason: "embedding_model_not_configured", durationMs: +(performance.now() - t0).toFixed(2) };
+  }
   const db = ensureEmbeddingTable();
-  const qVec = await fetchEmbedding(query, { model, ollamaBase, timeoutMs: 4000 });
+  const qVec = Array.isArray(queryVector) ? queryVector : await fetchEmbedding(query, { model, ollamaBase, timeoutMs: 4000 });
   if (!qVec) {
     return {
       ...ftsResult,
