@@ -13,9 +13,8 @@ function modelMatchesList(availableModels, candidate) {
 }
 
 /**
- * Choose between configured local `fastModel` (quick tool calling / coding)
- * and `analysisModel` (Bengali/Indic multilingual + deep reasoning/planning)
- * while preserving single-model behavior when dual roles are not configured.
+ * Select one canonical local Brain Model. Fast/deep are reasoning modes
+ * over the same weights; no task role selects or downloads another model.
  */
 export function selectLocalModelForTask({ text = "", kind = "chat", taskType = "", local = {} } = {}) {
   // One downloaded local brain is selected for every task. "fast" and
