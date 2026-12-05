@@ -838,7 +838,8 @@ export async function executeTool(name, args = {}, contractOptions = {}) {
     evidence: contractOptions.evidence,
     idempotency: contractOptions.idempotency,
     signal: contractOptions.signal,
-    traceId: contractOptions.traceId
+    traceId: contractOptions.traceId,
+    missionId: contractOptions.missionId
   });
 }
 
