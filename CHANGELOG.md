@@ -430,3 +430,17 @@ No provider credentials, model choice, Windows privilege level, kill-switch stat
 - After restart, Control Center health endpoint returned `ok=true`; watchdog was running. Direct registry check found `desktop_app_control` registered; app list returned 14 profiles; live Explorer inspection at HWND 592676 returned 23 UIA nodes.
 - Logs: `ultron-logs/archive/2d-app-control-capture-build.log`, `2d-app-control-native-test-final.log`, `2d-app-control-npm-test-final.log`, `hybrid-hostagent-final.log`.
 - No model/provider configuration was changed. No 3D/game-specific intelligence was added in this phase.
+
+
+## 2026-12-05 — ULTRON V2 single-brain alignment and CI repair
+
+- Fixed the malformed specialist-provider object closure in `providers.mjs` that caused the Windows Node syntax check to fail.
+- Made the MuJoCo Windows-only backend guard test skip on non-Windows runners; the latest Linux MuJoCo CI job passed after this change.
+- Corrected the Memory Gateway duplicate export detected by the next Windows CI run.
+- Removed the provisional async worker-actor implementation and restored the single sequential Mission Supervisor budget (`maxSubagents: 1`). Parallel local LLM worker execution is intentionally not part of the 8 GB single-brain target.
+- Standardized local specialist roles to one canonical Brain Model. Fast/deep are prompt/reasoning modes over the same model. Removed separate fast/analysis model inputs from Control Center settings, removed per-role local model overrides from the persisted provider configuration, and disabled automatic switching/download fallback when the selected model does not fit.
+- Reused Ollama's existing `OLLAMA_MAX_LOADED_MODELS=1` and `OLLAMA_NUM_PARALLEL=1` startup limits; added stale resident model reconciliation before local inference.
+- Added a validated live remaining-DAG re-planning hook for safe idempotent L0/L1 analysis work. It remains a prototype until failure-injection tests and real acceptance pass.
+- Excluded background PiP/virtual desktop by owner decision. ULTRON continues to operate in the logged-in interactive Windows session through one Desktop Actor.
+- Updated README, local LLM guide, full operator architecture, owner agent contract and V2 roadmap to reflect the single-brain design.
+- Validation status at commit time: CI caught and led to fixes for the provider syntax issue and duplicate export; final integrated test suite is still pending. Do not report V2 as complete until the Windows build, JavaScript/Python/native suites and real desktop acceptance pass.
