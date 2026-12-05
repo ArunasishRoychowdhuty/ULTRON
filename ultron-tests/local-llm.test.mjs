@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 
 const tmpDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "ultron-local-llm-test-"));
 process.env.ULTRON_DATA_DIR = tmpDataDir;
+process.env.ULTRON_CLOUD_API_KEY = "MOCK-KEY";
 
 const { ensureStore, readJson } = await import("../ultron-core/ultron-memory/store.mjs");
 const { closeMemoryDb } = await import("../ultron-core/ultron-memory/memory-db.mjs");
@@ -128,7 +129,7 @@ try {
     await saveProviderConfig({
       mode: "hybrid",
       local: { apiBase: `http://127.0.0.1:${closedPort}/v1`, model: "qwen2.5:1.5b" },
-      cloud: { apiBase: mockModelsSrv.base, model: "gpt-fallback", apiKey: "MOCK-KEY" }
+      cloud: { apiBase: mockModelsSrv.base, model: "gpt-fallback", apiKey: "" }
     });
     const resolvedFallback = await resolveProvider("chat", { timeoutMs: 600 });
     assert.equal(resolvedFallback.provider, "cloud");
@@ -137,7 +138,7 @@ try {
     await saveProviderConfig({
       mode: "hybrid",
       local: { apiBase: fourOhFourSrv.base, model: "qwen2.5:1.5b" },
-      cloud: { apiBase: mockModelsSrv.base, model: "gpt-fallback", apiKey: "MOCK-KEY" }
+      cloud: { apiBase: mockModelsSrv.base, model: "gpt-fallback", apiKey: "" }
     });
     const resolved404Fallback = await resolveProvider("chat", { timeoutMs: 600 });
     assert.equal(resolved404Fallback.provider, "cloud");
@@ -145,7 +146,7 @@ try {
     await saveProviderConfig({
       mode: "hybrid",
       local: { apiBase: mockModelsSrv.base, model: "nonexistent-local-model" },
-      cloud: { apiBase: mockModelsSrv.base, model: "gpt-fallback", apiKey: "MOCK-KEY" }
+      cloud: { apiBase: mockModelsSrv.base, model: "gpt-fallback", apiKey: "" }
     });
     const resolvedMissingModelFallback = await resolveProvider("chat", { timeoutMs: 600 });
     assert.equal(resolvedMissingModelFallback.provider, "cloud");
@@ -154,14 +155,14 @@ try {
     await saveProviderConfig({
       mode: "local",
       local: { apiBase: `http://127.0.0.1:${closedPort}/v1`, model: "qwen2.5:1.5b" },
-      cloud: { apiBase: mockModelsSrv.base, model: "gpt-fallback", apiKey: "MOCK-KEY" }
+      cloud: { apiBase: mockModelsSrv.base, model: "gpt-fallback", apiKey: "" }
     });
     await assert.rejects(() => resolveProvider("chat", { timeoutMs: 600 }), /not ready/i);
 
     await saveProviderConfig({
       mode: "local",
       local: { apiBase: fourOhFourSrv.base, model: "qwen2.5:1.5b" },
-      cloud: { apiBase: mockModelsSrv.base, model: "gpt-fallback", apiKey: "MOCK-KEY" }
+      cloud: { apiBase: mockModelsSrv.base, model: "gpt-fallback", apiKey: "" }
     });
     await assert.rejects(() => resolveProvider("chat", { timeoutMs: 600 }), /not ready/i);
 
