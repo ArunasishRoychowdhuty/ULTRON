@@ -89,13 +89,13 @@ Do not create a replacement project or move vendor-managed runtime files.
 - Browser adapter.
 - One desktop input lock and one action queue.
 
-### 3.7 Agent operating constitution (“mentality”)
+### 3.6 Agent operating constitution (“mentality”)
 - Maintain one versioned, owner-approved operating constitution: identity, mission, priorities, privacy rules, permission tiers, uncertainty policy, recovery style and learning limits.
 - Maintain explicit runtime state: active goal, current plan, observed Windows/app state, confidence, constraints, pending approvals and checkpoint.
 - The model proposes interpretations and plans; deterministic policy, mission state and verification govern what ULTRON may execute.
 - “Mentality” means stable decision policy and persistent working state; it is not a claim of consciousness or human-like feelings.
 
-### 3.6 Learning plane
+### 3.7 Learning plane
 - Personal, episodic, semantic, procedural, failure memory.
 - Workflow distillation.
 - Sandboxed skill proposal and benchmark.
