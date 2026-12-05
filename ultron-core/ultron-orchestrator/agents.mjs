@@ -1149,6 +1149,7 @@ export async function runAssistantTurn({ text, history = [], role = "orchestrato
 }
 
 export async function runMultiAgentTask(objective, taskType = "general", taskId = randomUUID(), workspace = "sample-project", options = {}) {
+  const traceId = String(options.traceId || randomUUID());
   const existingMission = options.resume === true ? getMission(taskId) : null;
   if (options.resume === true && !existingMission) throw new Error("Cannot resume: persisted mission was not found.");
 
@@ -1159,7 +1160,8 @@ export async function runMultiAgentTask(objective, taskType = "general", taskId 
 
   const normalizedType = normalizeTaskType(taskType);
   const mode = existingMission?.mode || (normalizedType === "read_only_inspection" ? "read_only" : "supervised");
-  const route = routeTask({ taskId, taskType: normalizedType, objective, workspace, mode });
+  const route = routeTask({ taskId, taskType: normalizedType, objective, workspace, mode, maxSubagents: mode === "read_only" ? 2 : 1 });
+  // One provider/model instance is shared across role prompts; this does not load five local models.
   const selfImprovementTask = /(?:self[ -]?improv|ultron.*(?:own|self).*(?:code|file)|\u{09a8}\u{09bf}\u{099c}\u{09c7}.*(?:\u{09ab}\u{09be}\u{0987}\u{09b2}|\u{09ab}\u{09bf}\u{099a}\u{09be}\u{09b0}|\u{0995}\u{09cb}\u{09a1}|\u{09b8}\u{09cd}\u{0995}\u{09bf}\u{09b2}))/iu.test(String(objective || ""));
   const codingTask = selfImprovementTask || ["coding", "development", "debugging", "deep_coding", "self_improvement"].includes(taskType) || ["deep_coding", "debugging", "test_generation"].includes(normalizedType);
   const riskTier = existingMission?.riskTier || (codingTask ? "L1" : "L0");
@@ -1251,7 +1253,7 @@ export async function runMultiAgentTask(objective, taskType = "general", taskId 
             } else {
               delete args.workspace;
             }
-            result = await executeTool(call.function.name, args);
+            result = await executeTool(call.function.name, args, { traceId });
           } catch (err) {
             result = { error: err.message };
             await recordFailureExperience({ action: call.function.name, error: err.message, workspace, source: "multi-agent-tool" }).catch(() => {});
@@ -1370,6 +1372,8 @@ export async function runMultiAgentTask(objective, taskType = "general", taskId 
 
     const dagResult = await runMissionDag(taskId, executors, {
       enforceMemoryBudget: false,
+      parallelWorkers: route.maxSubagents > 1,
+      traceId,
       recover: async ({ mission, node, error, priorOutputs, recoveryHistory, candidates }) => {
         const recoveryPrompt = [
           "Choose one materially different, untried recovery strategy for an idempotent failed mission node.",
