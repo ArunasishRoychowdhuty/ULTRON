@@ -1524,7 +1524,7 @@ function connectVoiceSse() {
   es.onopen = () => {
     voiceState.sseConnected = true;
     if (voiceState.mode === "always_on" || voiceState.mode === "standby") {
-      setVoicePipeline(voiceState.daemonReady ? "listening" : "starting", voiceState.daemonReady ? "Local voice stream connected." : "Voice stream connected. Loading speech model...");
+      setVoicePipeline(voiceState.daemonReady ? "listening" : "starting", d.modelStatus === "disabled_auxiliary_model" ? "Mic active. Auxiliary Whisper download is disabled; Windows SAPI fallback is available for supported languages." : (voiceState.daemonReady ? "Local voice stream connected." : "Voice stream connected. Starting microphone..."));
     }
   };
   es.addEventListener("level", e => {
@@ -1536,22 +1536,25 @@ function connectVoiceSse() {
   es.addEventListener("status", e => {
     try {
       const d = JSON.parse(e.data);
-      voiceState.daemonReady = d.modelStatus === "ready";
+      voiceState.daemonReady = d.modelStatus === "ready" || d.modelStatus === "disabled_auxiliary_model";
       if (d.activeDevice?.name) {
         const badge = $("#voice-hw-badge");
         if (badge) badge.textContent = "Mic | " + d.activeDevice.name;
       }
       if (voiceState.mode === "always_on" || voiceState.mode === "standby") {
-        setVoicePipeline(voiceState.daemonReady ? "listening" : "starting", voiceState.daemonReady ? "Local microphone connected and ready." : "Waiting for local speech model.");
+        setVoicePipeline(voiceState.daemonReady ? "listening" : "starting", d.modelStatus === "disabled_auxiliary_model" ? "Microphone active. Whisper is disabled by the one-model policy; English Windows SAPI fallback is available." : (voiceState.daemonReady ? "Local microphone connected and ready." : "Starting microphone..."));
       }
     } catch {}
   });
   es.addEventListener("model_status", e => {
     try {
       const d = JSON.parse(e.data);
-      if (d.status === "ready") {
+      if (d.status === "disabled_auxiliary_model") {
         voiceState.daemonReady = true;
-        setVoicePipeline("listening", "Local Whisper " + (d.model || "base") + " is ready. Speak in Bengali or English.");
+        setVoicePipeline("listening", "Auxiliary Whisper STT is disabled to keep one local Brain Model. Windows SAPI fallback supports English; Bengali STT needs explicit auxiliary-model opt-in.");
+      } else if (d.status === "ready") {
+        voiceState.daemonReady = true;
+        setVoicePipeline("listening", "Optional Whisper " + (d.model || "tiny") + " STT model is ready. Speak in Bengali or English.");
       } else if (d.status === "loading") {
         voiceState.daemonReady = false;
         setVoicePipeline("starting", "Loading local speech model " + (d.model || "") + "...");
@@ -1582,7 +1585,7 @@ function connectVoiceSse() {
       if (!key || (key === voiceState.lastFinalKey && (Date.now() - voiceState.lastFinalAt) < 1600)) return;
       voiceState.lastFinalKey = key;
       voiceState.lastFinalAt = Date.now();
-      setVoicePipeline("captured", "Speech recognized by local Whisper. Delivering to the AI brain...");
+      setVoicePipeline("captured", "Speech transcription received. Delivering to the single Brain Model...");
       applyVoiceEntry(entry).catch(error => setVoicePipeline("error", String(error?.message || error)));
     } catch (error) {
       setVoicePipeline("error", String(error?.message || error));
@@ -1638,7 +1641,7 @@ async function setVoiceMode(mode, { persist = true } = {}) {
   } else if (next === "muted") {
     setVoicePipeline("muted", "Microphone is disabled. Tap the core to resume.");
   } else {
-    setVoicePipeline("starting", "Starting Windows microphone and local Whisper...");
+    setVoicePipeline("starting", "Starting Windows microphone; auxiliary Whisper STT is disabled by default...");
   }
 
   try {
@@ -1657,7 +1660,9 @@ async function setVoiceMode(mode, { persist = true } = {}) {
       connectVoiceSse();
       await refreshWindowsMicInfo();
       setVoicePipeline(voiceState.daemonReady ? "listening" : "starting",
-        voiceState.daemonReady ? "Local Whisper ready. Speak in Bengali, English or mixed language." : "Microphone started. Waiting for speech model to load...");
+        status.modelStatus === "disabled_auxiliary_model"
+          ? "Microphone started. Windows SAPI fallback is available for English; auxiliary Whisper STT is disabled."
+          : (voiceState.daemonReady ? "Optional Whisper STT ready." : "Microphone started. Initializing speech input..."));
     }
   } catch (error) {
     voiceState.mode = "off";
