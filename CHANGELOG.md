@@ -1,3 +1,11 @@
+## 2026-12-05 — Filesystem postcondition verification and Ollama fixture correction
+
+- Added a tool-specific postcondition verifier for bounded Windows user-file mutations (mkdir, copy, move, rename and Recycle Bin trash) in Desktop/Downloads/Documents. The verifier independently checks observable filesystem state and emits evidence through the shared execution contract.
+- Copy verification checks source/destination presence, top-level object type and file size; it explicitly does not claim byte-for-byte/hash equality. Recycle Bin verification confirms the original path is absent and the adapter reported a Recycle Bin action; it does not enumerate Recycle Bin contents. Dry-run and read-only operations remain unverified/not-applicable rather than being called completed mutations.
+- Added focused temporary-filesystem tests for success, mismatch, move/rename, trash source absence, dry-run and read-only handling. Integrated the tests into `npm test`, `npm run test:v2` and syntax checks.
+- Fixed the warm-model reuse test fixture to mimic an Ollama-native endpoint accurately: `/v1/models` returns 404 and `/api/tags` identifies Ollama, activating the model lifecycle branch. The previous fixture looked like a generic OpenAI-compatible API, so `modelLifecycle` correctly remained null and the test's direct `.unloaded` read failed. This change does not add another local model; it verifies stale-resident unloading while preserving one canonical Brain Model.
+- CI validation for these new changes is pending; current hosted Windows runner and Linux OSMesa jobs must pass before this can be marked validated.
+
 ## 2026-12-05 — Native Fast Path policy, CI hardware isolation and scope correction
 
 - **Windows voice CI:** Updated `ultron-tests/voice-capture.test.mjs` so the physical WinMM microphone probe runs only when the hosted Windows runner enumerates a real input device. A runner with zero physical devices reports an explicit hardware-probe skip while still executing Bengali/English transcript normalization, wake-word routing, voice state, transcript recording and dry-run speech checks. This avoids treating missing CI hardware as a product regression; owner-host microphone acceptance remains required.
