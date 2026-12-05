@@ -196,7 +196,7 @@ export async function saveProviderConfig(input) {
               if (model) clean[role] = { model, provider };
             }
             return clean;
-          })())
+          })()
         }
       : {};
     next[key] = { apiBase, model, ...extraLocal, apiKeyEncrypted };
