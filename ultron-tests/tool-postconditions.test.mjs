@@ -69,7 +69,7 @@ try {
         "Name             Id           Version Source",
         "---------------------------------------------",
         "VLC media player VideoLAN.VLC 3.0.21   winget"
-      ].join("\\n") };
+      ].join("\n") };
     }
   });
   assert.equal(installed.ok, true);
