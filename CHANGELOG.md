@@ -1,3 +1,10 @@
+## 2026-12-05 — Idempotent legacy memory migration and immutable backup
+
+- The first SQLite bootstrap/snapshot now preserves the pre-migration `memory.json` as `memory.json.pre-sqlite-backup` using a temporary copy, SHA-256 equality check and atomic no-overwrite publication. Existing backup files are never replaced automatically.
+- Legacy records missing IDs now receive deterministic SHA-256-derived IDs based on their normalized content and timestamps. Repeated startup imports no longer create duplicate rows for the same id-less record.
+- Added regression coverage for stable-ID preservation, id-less-row idempotence, exact backup bytes, snapshot refresh and backup immutability.
+- The legacy JSON remains a compatibility snapshot; this change does not delete or disable it and does not claim a full backup/restore procedure for the entire ULTRON data directory.
+
 ## 2026-12-05 — Process-stop postcondition verification
 
 - Added an independent PID-existence probe after `windows_processes action=stop`. The verifier uses signal 0 solely as an existence check; it never sends a termination signal. A process still present, invalid PID or permission/other probe error remains unverified/failed.
