@@ -266,10 +266,18 @@ async function _updateSystemGraphOperationalStateImpl({ componentUpdates = [], o
   if (operation && typeof operation === "object") {
     state.recentOperations.unshift({
       operationId: String(operation.operationId || ""),
-      action: String(operation.action || ""),
-      status: String(operation.status || "unknown"),
+      traceId: String(operation.traceId || "").slice(0, 128),
+      missionId: operation.missionId ? String(operation.missionId).slice(0, 128) : null,
+      toolName: String(operation.toolName || operation.action || "").slice(0, 120),
+      action: String(operation.action || "").slice(0, 120),
+      status: String(operation.status || "unknown").slice(0, 32),
+      idempotency: String(operation.idempotency || "unknown").slice(0, 32),
       verification: operation.verification || null,
       recovery: operation.recovery || null,
+      startedAt: operation.startedAt || null,
+      finishedAt: operation.finishedAt || null,
+      durationMs: Number.isFinite(Number(operation.durationMs)) ? Number(operation.durationMs) : null,
+      error: String(operation.error || "").slice(0, 240),
       at: operation.at || new Date().toISOString()
     });
     state.recentOperations = state.recentOperations.slice(0, 100);
