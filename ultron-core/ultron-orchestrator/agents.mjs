@@ -10,6 +10,7 @@ import { searchMemory, recordFailureExperience, recordEpisodicExperience } from 
 import { searchSystemGraph } from "../ultron-knowledge/system-graph.mjs";
 import { createMission, runMissionDag, getMission, buildDefaultMissionNodes, updateMissionStatus } from "../ultron-missions/mission-supervisor.mjs";
 import { normalizeTaskType, routeTask } from "./task-router.mjs";
+import { validateGoalDag } from "./goal-dag-planner.mjs";
 import { CORE_TOOL_DEFINITIONS, CORE_TOOL_MAPPINGS, resolveCoreToolCall } from "./core-tools.mjs";
 import { getNativeOsSnapshot } from "../ultron-desktop/native-client.mjs";
 import { getRecoveryStrategyCandidates, recordRecoveryOutcome } from "./adaptive-recovery.mjs";
@@ -1406,6 +1407,50 @@ export async function runMultiAgentTask(objective, taskType = "general", taskId 
         if (fallback) return { strategyId: fallback.id, instructions: fallback.instructions };
         if (parsed.noStrategy === true) return { noStrategy: true };
         throw new Error("Recovery planner returned no safe alternative.");
+      },
+      replan: async ({ mission, failedNode, error, completedNodeIds }) => {
+        const completed = new Set(completedNodeIds || []);
+        const completedStubs = (mission.dagNodes || [])
+          .filter(node => completed.has(node.nodeId))
+          .map(node => ({
+            nodeId: node.nodeId,
+            title: node.title || node.nodeId,
+            kind: "wait",
+            role: "orchestrator",
+            riskTier: "L0",
+            idempotent: true,
+            dependsOn: []
+          }));
+        const availableNodeIds = (mission.dagNodes || [])
+          .filter(node => node.status !== "completed" && typeof executors[node.nodeId] === "function")
+          .map(node => node.nodeId);
+        const prompt = [
+          "Re-plan only the unfinished portion of this mission after the current idempotent step failed.",
+          "Return ONLY JSON: {nodes:[{nodeId,title,kind,role,riskTier,idempotent,dependsOn,instruction,preconditions,postconditions}]}",
+          "Use only these available nodeId values, each at most once: " + JSON.stringify(availableNodeIds),
+          "Completed checkpoint IDs are dependency anchors and must not be repeated: " + JSON.stringify([...completed]),
+          "All proposed steps must be read-only, idempotent, L0/L1, and must not require owner approval.",
+          "Allowed kinds: browse, analyze, verify, wait. Allowed roles: researcher, planner, reviewer, verifier, security, learning, orchestrator.",
+          "Do not propose code changes, OS actions, installs, submissions, messaging, purchases, or foreground desktop input.",
+          "Preserve completed checkpoints, remove the failed approach, and make the remaining dependency graph acyclic.",
+          "Objective: " + mission.objective,
+          "Failed node: " + failedNode?.nodeId,
+          "Failure: " + error,
+          "Completed outputs: " + JSON.stringify(priorOutputs || {}).slice(0, 7000)
+        ].join("\n\n");
+        const answer = await ask("planner", prompt, []);
+        const parsed = tryParseJsonLenient(answer.text);
+        if (!parsed || !Array.isArray(parsed.nodes)) throw new Error("Live re-planner did not return a nodes array.");
+        for (const node of parsed.nodes) {
+          if (!availableNodeIds.includes(String(node?.nodeId || ""))) {
+            throw new Error("Live re-planner introduced a node without a registered executor.");
+          }
+        }
+        const validated = validateGoalDag({
+          goal: mission.objective,
+          nodes: [...completedStubs, ...parsed.nodes]
+        });
+        return validated.nodes;
       },
       verifier: async mission => {
         const execNode = mission.dagNodes.find(n => n.nodeId === "execute");
