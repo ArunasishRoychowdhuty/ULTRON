@@ -11,6 +11,7 @@ ULTRON is the product and the project identity. Its dashboard, orchestration cor
 - **2D Desktop App Control (`ultron-core/ultron-app-adapters/desktop-control.mjs`)** — universal HWND-targeted, UIA-first control for registered apps and other visible Windows windows; bounded keyboard/mouse fallback and post-action state checks.
 - **Assistant Runtime (`ultron-engines/ultron-assistant-runtime/`)** — separately installed Hermes CLI runtime synchronized with ULTRON memory/skills and MCP; it is a separate companion runtime, not the Control Center's default `POST /api/chat` engine.
 - **Local LLM Engine (`ultron-engines/ultron-local-llm/`)** — local server probe/profile helpers for one configured local Brain Model. Tier 0 deterministic macros run without an LLM; Tier 1 fast/tool and Tier 2 deep reasoning are modes of the same model, selected by role prompts and reasoning budgets. Ollama is configured for one loaded model and one generation slot (`OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_NUM_PARALLEL=1`). The optional C++ GGUF streamer is a bounded file pre-warming/header utility, not a replacement inference engine.
+- **Windows Native Engine (`ultron-engines/ultron-windows-native/`)** — C++20 user-mode fast path for Win32 window/input, UI Automation, audio, camera and hardware inventory APIs. Typed native APIs are preferred over shell spawning for low-level OS operations. Assembly is not used as a shortcut to hardware access; it is considered only for profiled CPU-bound kernels when a benchmark-backed SIMD/assembly implementation beats the portable C++ path.
 - **ULTRON Engineering Engine (`ultron-engines/ultron-code-engine/`)** — specialist coding/research runtime behind a ULTRON-owned local stdio MCP bridge (`mcp-server.mjs`). It supports read-only inspection and sandboxed change proposals that are staged for owner approval.
 - **Integrations** — MCP and messaging connector slots. Telegram and WhatsApp are documentation placeholders and are not connected.
 - **Skills** — reusable ULTRON workflows and the engineering delegation policy.
@@ -61,7 +62,7 @@ These commands use a process-scoped execution-policy override; they do not chang
 2. Configure the assistant runtime locally with its own setup/login command. Never paste API keys into chat or commit them to this repository.
 3. Register the engineering bridge with the assistant runtime using the steps in [MCP integration](ultron-integrations/ultron-mcp/README.md).
 4. Install the ULTRON engineering skill using [the skill guide](ultron-skills/engineering/SKILL.md).
-5. Keep Telegram and WhatsApp marked disconnected until their credentials and privacy policies are configured.
+5. Telegram and WhatsApp integrations are intentionally excluded from this V2 scope and remain disconnected.
 
 ## Safe engineering workflow
 
