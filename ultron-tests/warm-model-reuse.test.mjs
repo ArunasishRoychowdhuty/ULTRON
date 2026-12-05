@@ -21,12 +21,17 @@ const modelSizes = [
 ];
 
 const server = http.createServer((req, res) => {
-  res.writeHead(200, { "content-type": "application/json" });
   if (req.method === "GET" && req.url === "/v1/models") {
-    res.end(JSON.stringify({ data: modelSizes.map(item => ({ id: item.name })) }));
+    // Model an Ollama-native endpoint: no OpenAI /v1/models surface, so the
+    // probe must identify the server through /api/tags and activate lifecycle
+    // reconciliation rather than treating it as generic OpenAI-compatible.
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "not_found" }));
   } else if (req.method === "GET" && req.url === "/api/tags") {
+    res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ models: modelSizes }));
   } else if (req.method === "GET" && req.url === "/api/ps") {
+    res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ models: loadedModel ? [{ name: loadedModel }] : [] }));
   } else if (req.method === "POST" && req.url === "/api/generate") {
     let raw = "";
@@ -34,10 +39,11 @@ const server = http.createServer((req, res) => {
     req.on("end", () => {
       const body = JSON.parse(raw || "{}");
       if (body.keep_alive === 0) { unloadedModels.push(body.model); loadedModel = null; }
+      res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ done: true }));
     });
   } else {
-    res.writeHead(404);
+    res.writeHead(404, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: "not_found" }));
   }
 });
@@ -66,6 +72,7 @@ try {
   assert.equal(reused.provider, "local");
   assert.equal(reused.model, "openbmb/minicpm5-2b:latest");
   assert.equal(reused.selectedRole, "fast");
+  assert.equal(reused.modelLifecycle.ok, true);
   assert.equal(reused.modelLifecycle.unloaded.length, 1);
   assert.deepEqual(unloadedModels, ["hf.co/unsloth/Qwen3.5-4B-GGUF:Q4_K_M"]);
   assert.equal(reused.modelFit.fitsRam, true);
