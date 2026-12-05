@@ -53,7 +53,7 @@ export async function executeWithContract({
     : normalizeCheck(null, "postcondition");
   const capturedEvidence = evidence
     ? await evidence({ toolName, args, result, signal })
-    : (result && typeof result === "object" ? result.evidence ?? null : null);
+    : (post.evidence ?? (result && typeof result === "object" ? result.evidence ?? null : null));
   const succeeded = !(result && typeof result === "object" && (result.ok === false || result.error));
   const execution = {
     contractVersion: EXECUTION_CONTRACT_VERSION,
