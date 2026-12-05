@@ -1,3 +1,10 @@
+## 2026-12-05 — Operational trace telemetry
+
+- The shared execution contract now writes a privacy-minimized operation record to the System Brain Graph for precondition failures, execution failures, interrupted dispatched actions, verification errors, verified results and unverified results.
+- Records include a unique operation ID, shared trace ID, mission ID when supplied by the caller, tool name, status, idempotency classification, verification summary and elapsed duration. Raw tool arguments and file contents are not written to this telemetry record.
+- Graph operational history keeps the latest 100 records. Persistence failures are fail-open for tool execution and do not turn a successful tool into an execution failure; the telemetry gap is silently non-fatal.
+- Added regression coverage that a regular `executeTool` call exposes a trace ID and persists the matching trace/status in the operational graph. Full mission propagation and live native component heartbeat coverage remain incomplete.
+
 ## 2026-12-05 — Filesystem postcondition verification and Ollama fixture correction
 
 - Added a tool-specific postcondition verifier for bounded Windows user-file mutations (mkdir, copy, move, rename and Recycle Bin trash) in Desktop/Downloads/Documents. The verifier independently checks observable filesystem state and emits evidence through the shared execution contract.
