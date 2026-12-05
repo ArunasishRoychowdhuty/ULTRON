@@ -26,8 +26,8 @@ export function selectLocalModelForTask({ text = "", kind = "chat", taskType = "
   const normTaskType = String(taskType || "").trim().toLowerCase();
   const deepKind = ["research", "analysis", "deep_research", "architecture_review", "planning"].includes(normKind)
     || ["research", "analysis", "deep_research", "architecture_review"].includes(normTaskType);
-  const deepPrompt = /\\b(analy[sz]e|analysis|deep\\s*dive|explain|why|compare|comparison|architect|architecture|plan|planning|strategy|research|summarize|summary|pros\\s+and\\s+cons|root\\s+cause|think\\s+deeply|step[\\s-]by[\\s-]step|reason)\\b/i.test(prompt)
-    || /(বিশ্লেষণ|বিস্তারিত\\s*(বিশ্লেষণ|ব্যাখ্যা|পর্যালোচনা)|তুলনা|তুলনামূলক|গভীরভাবে|কারণ\\s*নির্ণয়|কারণ\\s*নির্ণয়|রুট\\s*কজ|স্থাপত্য|আর্কিটেকচার|পরিকল্পনা|গবেষণা|ধাপে\\s*ধাপে|প্রমাণসহ|যুক্তি\\s*দিয়ে|যুক্তি\\s*দিয়ে|ডিজাইন\\s*রিভিউ)/u.test(prompt);
+  const deepPrompt = /\b(analy[sz]e|analysis|deep\s*dive|explain|why|compare|comparison|architect|architecture|plan|planning|strategy|research|summarize|summary|pros\s+and\s+cons|root\s+cause|think\s+deeply|step[\s-]by[\s-]step|reason)\b/i.test(prompt)
+    || /(বিশ্লেষণ|বিস্তারিত\s*(বিশ্লেষণ|ব্যাখ্যা|পর্যালোচনা)|তুলনা|তুলনামূলক|গভীরভাবে|কারণ\s*নির্ণয়|কারণ\s*নির্ণয়|রুট\s*কজ|স্থাপত্য|আর্কিটেকচার|পরিকল্পনা|গবেষণা|ধাপে\s*ধাপে|প্রমাণসহ|যুক্তি\s*দিয়ে|যুক্তি\s*দিয়ে|ডিজাইন\s*রিভিউ)/u.test(prompt);
   const deep = deepKind || deepPrompt;
   return {
     model,
@@ -206,7 +206,7 @@ export async function unloadOllamaModels(apiBase, apiKey = "", keepModel = "", o
   const payload = await listResponse.json().catch(() => ({}));
   const loaded = (payload.models || []).map(item => String(item?.name || item?.model || "")).filter(Boolean);
   const keep = String(keepModel || "").trim();
-  const targets = loaded.filter(name => name !== keep);
+  const targets = loaded.filter(name => !modelMatchesList([name], keep));
   const unloaded = [];
   const failures = [];
 
