@@ -1,3 +1,13 @@
+## 2026-12-05 — ULTRON V2 continuation checkpoint
+
+- Working branch: `ultron-v2`; latest recorded branch commit before this checkpoint update is `a1c09606aacb94ee5e514d698165dc9a7bf9022d`. Draft PR #1 remains open against `main`; `main` has not been modified or merged.
+- Owner scope: Telegram/WhatsApp full integration and all messaging/remote-approval workflows are excluded from this V2 work. Continue other roadmap items. One local Brain Model, one loaded model and one generation slot remain mandatory; no local model swarm, background PiP or hidden desktop.
+- Native execution design: retain C++20 typed Windows API execution as the general fast path. Assembly/SIMD is permitted only for benchmark-proven CPU-bound kernels with feature detection, portable fallback and correctness tests; it is not a hardware/privilege bypass.
+- Added independent filesystem postcondition checks for `windows_user_files` mkdir/copy/move/rename/trash. Copy check compares presence/type/size but not content hashes; trash verification checks source-path absence and does not enumerate Recycle Bin contents. Other tool families still require verifiers.
+- Fixed hosted Windows CI microphone test assumptions: physical mic probe runs only when a device is enumerated; deterministic voice routing/state checks continue regardless. Corrected Ollama lifecycle fixture so the mock exposes a true Ollama-native `/api/tags` fallback and activates the stale-model unload branch.
+- Latest Actions run at this checkpoint: `47488960592` was in progress (Windows and Linux jobs); do not describe CI as green until both jobs finish successfully.
+- Actual owner Windows desktop remains Offline through Remote Desktop Commander. Interactive app installation, image editing/gameplay/browser acceptance, device-specific microphone checks and owner-host DPAPI roundtrip remain unverified. Keep PR #1 Draft and do not merge until CI and owner-host acceptance gates pass.
+
 
 
 ## Deployment status — 2026-11-30
