@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { ensureStore, readJson, updateJson, logEvent, APP_ROOT, DATA_ROOT } from "../../../ultron-core/ultron-memory/store.mjs";
 import { bootstrapMemoryDbFromJson, getMemoryStats, listMemories, appendAuditEntry, verifyAuditChain } from "../../../ultron-core/ultron-memory/memory-db.mjs";
 import { backfillMemoryEmbeddings, searchMemoryHybridVector } from "../../../ultron-core/ultron-memory/vector-memory.mjs";
-import { getOwnerProfile, saveOwnerProfile } from "../../../ultron-core/ultron-memory/owner-profile.mjs";
+import { getOwnerProfile, updateOwnerProfile as saveOwnerProfile } from "../../../ultron-core/ultron-memory/memory-gateway.mjs";
 import { listAutopilotMissions, saveAutopilotMission, deleteAutopilotMission, runAutopilotMissionNow } from "../../../ultron-core/ultron-system/autopilot-scheduler.mjs";
 import { syncWithHermes } from "../../../ultron-core/ultron-memory/hermes-sync.mjs";
 import { runAssistantTurn } from "../../../ultron-core/ultron-orchestrator/agents.mjs";
