@@ -1949,9 +1949,10 @@ $("#embed-backfill-btn")?.addEventListener("click", async () => {
   if (btn) { btn.disabled = true; btn.textContent = "Indexing…"; }
   try {
     const r = await api("/api/memory/embed-backfill", { method: "POST", body: JSON.stringify({ limit: 50 }) });
-    toast("Vector memory indexed: " + (r.totalEmbedded || 0) + " records (" + (r.model || "all-minilm") + ").");
+    if (r.disabled) toast("FTS5-only memory is active. Set ULTRON_EMBED_MODEL explicitly to enable a separate embedding model.");
+    else toast("Optional vector memory indexed: " + (r.totalEmbedded || 0) + " records (" + (r.model || "configured embedding model") + ").");
   } catch (e) { toast(e.message); } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "Index Vector Memory (all-minilm)"; }
+    if (btn) { btn.disabled = false; btn.textContent = "Vector Embeddings (optional second model)"; }
   }
 });
 
