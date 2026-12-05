@@ -575,7 +575,7 @@ try {
     dualSrv.server.close();
   }
 
-  // 12. Loaded Ollama /api/ps avoids double-counting RAM + discovered low-RAM fallback
+  // 12. Loaded Ollama /api/ps is reconciled; a single brain that no longer fits fails closed
   let psModels = [{ name: "openbmb/minicpm5-2b:latest", size: 1500 * 1024 * 1024 }];
   const psFallbackSrv = await startMockServer(async (req, res) => {
     if (req.url === "/v1/models") {
@@ -599,6 +599,13 @@ try {
     if (req.url === "/api/ps") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ models: psModels }));
+      return;
+    }
+    if (req.method === "POST" && req.url === "/api/generate") {
+      for await (const _chunk of req) {}
+      psModels = [];
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ done: true }));
       return;
     }
     res.writeHead(404).end();
