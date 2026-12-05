@@ -31,7 +31,7 @@ export function validateTask(task) {
   if(!SAFE_MODES.has(task.mode))errors.push("Unsupported mode");
   if(task.objective&&task.objective.length>12000)errors.push("objective is too long");
   if(task.maxRuntimeSeconds!==undefined&&(!Number.isInteger(task.maxRuntimeSeconds)||task.maxRuntimeSeconds<30||task.maxRuntimeSeconds>1800))errors.push("maxRuntimeSeconds must be between 30 and 1800");
-  if(task.maxSubagents!==undefined&&(!Number.isInteger(task.maxSubagents)||task.maxSubagents<0||task.maxSubagents>2))errors.push("maxSubagents must be between 0 and 2 on this PC");
+  if(task.maxSubagents!==undefined&&(!Number.isInteger(task.maxSubagents)||task.maxSubagents<0||task.maxSubagents>1))errors.push("maxSubagents must be 0 or 1 on this PC");
   if(typeof task.workspace==="string") {
     const parts=task.workspace.split(/[\\/]+/);
     if(parts.includes("..")||/^[A-Za-z]:/.test(task.workspace)||task.workspace.startsWith("~")||task.workspace.startsWith("/"))errors.push("workspace must be a relative path under ULTRON workspaces");
