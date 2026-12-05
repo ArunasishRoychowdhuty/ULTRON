@@ -219,4 +219,3 @@ export function getMemoryGatewayStatus() {
 
 export { formatOwnerProfileContext, getOwnerProfile };
 
-export { getOwnerProfile };
