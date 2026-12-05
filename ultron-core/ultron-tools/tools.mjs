@@ -5,8 +5,8 @@ import os from "node:os";
 import { spawn } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
 import { readJson, updateJson, APP_ROOT, DATA_ROOT, WORKSPACE_ROOT, logEvent, assertNoSymlinkPath, resolveSafeProject as resolveProject, assertSafeProjectPath } from "../ultron-memory/store.mjs";
-import { addMemoryRecord, searchMemoryFTS, appendAuditEntry } from "../ultron-memory/memory-db.mjs";
-import { getOwnerProfile, saveOwnerProfile, formatOwnerProfileContext } from "../ultron-memory/owner-profile.mjs";
+import { appendAuditEntry } from "../ultron-memory/memory-db.mjs";
+import { writeMemory, searchMemory, upsertMemoryTriple, searchMemoryGraph, getOwnerProfile, updateOwnerProfile, formatOwnerProfileContext } from "../ultron-memory/memory-gateway.mjs";
 import { runGoalWorkflow } from "../ultron-orchestrator/goal-workflow.mjs";
 import { getSystemGraphStatus, searchSystemGraph, refreshSystemGraphIfChanged } from "../ultron-knowledge/system-graph.mjs";
 import { syncWithHermes, syncHermesMemory } from "../ultron-memory/hermes-sync.mjs";
@@ -35,6 +35,8 @@ import { getProcessMonitorStatus, takeProcessMonitorSnapshot, startProcessMonito
 import { executePrivilegedOperation } from "../ultron-system/privileged-operations.mjs";
 import { getAdaptiveRecoveryStats, registerLearnedRecoveryStrategy } from "../ultron-orchestrator/adaptive-recovery.mjs";
 import { compileSkillMacro, listSkillMacros, runCompiledMacro } from "../ultron-skill-macros/macro-compiler.mjs";
+import { executeWithContract } from "./execution-contract.mjs";
+import { verifyToolPostcondition } from "./postcondition-verifiers.mjs";
 
 export const toolDefinitions = [
   { type:"function", function:{ name:"system_graph_status", description:"Inspect the persistent ULTRON System Brain Graph, indexing freshness, subsystem counts and architecture artifact paths.", parameters:{type:"object",properties:{},additionalProperties:false} } },
@@ -45,7 +47,9 @@ export const toolDefinitions = [
   { type:"function", function:{ name:"privileged_broker_status", description:"Check whether the separate ACL-protected ULTRON Privileged OS Broker service is installed, connected and reporting its allowlisted capabilities. Read-only.", parameters:{type:"object",properties:{},additionalProperties:false} } },
   { type:"function", function:{ name:"privileged_service_query", description:"Query the live state of an allowlisted Windows service through the LocalSystem Broker. Read-only; services are restricted to Spooler, BITS, W32Time, Dnscache, EventLog, MpsSvc and WinDefend.", parameters:{type:"object",properties:{service:{type:"string",enum:["Spooler","BITS","W32Time","Dnscache","EventLog","MpsSvc","WinDefend"]}},required:["service"],additionalProperties:false} } },
   { type:"function", function:{ name:"search_memory", description:"Search the user's 5-tier ULTRON memory (personal, episodic, semantic, procedural, failure) via FTS5 full-text index.", parameters:{type:"object",properties:{query:{type:"string"},tier:{type:"string",enum:["personal","episodic","semantic","procedural","failure"]}},required:["query"],additionalProperties:false} } },
-  { type:"function", function:{ name:"save_memory", description:"Save a concise useful fact, pattern, or failure lesson to ULTRON's 5-tier memory (synced with SQLite FTS5 & Hermes).", parameters:{type:"object",properties:{text:{type:"string"},category:{type:"string",enum:["personal","project","preference","procedure","episodic","semantic","procedural","failure"]},rootCause:{type:"string"},verifiedFix:{type:"string"}},required:["text","category"],additionalProperties:false} } },
+  { type:"function", function:{ name:"save_memory", description:"Save a concise useful fact, pattern, or failure lesson through ULTRON's unified memory gateway with confidence and verification metadata.", parameters:{type:"object",properties:{text:{type:"string"},category:{type:"string",enum:["personal","project","preference","procedure","episodic","semantic","procedural","failure"]},rootCause:{type:"string"},verifiedFix:{type:"string"},confidence:{type:"number",minimum:0,maximum:1},verificationState:{type:"string",enum:["unverified","observed","verified","rejected","superseded"]},sourceRef:{type:"string"}},required:["text","category"],additionalProperties:false} } },
+  { type:"function", function:{ name:"memory_link_entity", description:"Create or update a knowledge-graph triple supported by a memory record or source reference. Use stable entity names and a snake_case predicate.", parameters:{type:"object",properties:{subject:{type:"string",minLength:1,maxLength:500},predicate:{type:"string",pattern:"^[a-z][a-z0-9_:.\\-/]{0,63}$"},object:{type:"string",minLength:1,maxLength:500},confidence:{type:"number",minimum:0,maximum:1},verificationState:{type:"string",enum:["unverified","observed","verified","rejected","superseded"]},sourceMemoryId:{type:"string"},sourceRef:{type:"string"}},required:["subject","predicate","object"],additionalProperties:false} } },
+  { type:"function", function:{ name:"memory_graph_search", description:"Search ULTRON's memory entity/relation graph. Only observed or verified triples are returned by default.", parameters:{type:"object",properties:{entity:{type:"string"},predicate:{type:"string"},includeUnverified:{type:"boolean"},limit:{type:"integer",minimum:1,maximum:200}},additionalProperties:false} } },
   { type:"function", function:{ name:"propose_skill", description:"Propose a reusable skill based on a successful repeatable workflow. The skill is created disabled and must be enabled by the owner.", parameters:{type:"object",properties:{name:{type:"string"},description:{type:"string"},instructions:{type:"string"},category:{type:"string",enum:["coding","research","system","custom"]}},required:["name","description","instructions","category"],additionalProperties:false} } },
   { type:"function", function:{ name:"list_workspace_files", description:"List files in an approved ULTRON project workspace.", parameters:{type:"object",properties:{workspace:{type:"string"}},required:["workspace"],additionalProperties:false} } },
   { type:"function", function:{ name:"read_workspace_file", description:"Read a text file from an approved project workspace.", parameters:{type:"object",properties:{workspace:{type:"string"},file:{type:"string"}},required:["workspace","file"],additionalProperties:false} } },
@@ -414,7 +418,7 @@ export async function searchPublicWebEvidence(query, limit = 5) {
   }
 }
 
-export async function executeTool(name,args={}) {
+async function executeToolRaw(name,args={}) {
   if(name==="desktop_companion_status") return getDesktopCompanionStatus();
   if(name==="desktop_companion_refresh") return refreshDesktopCompanion();
   if(name==="privileged_broker_status") return getPrivilegedBrokerStatus();
@@ -428,21 +432,24 @@ export async function executeTool(name,args={}) {
     return {ok:true,refreshed:true,generatedAt:graph.generatedAt,stats:graph.stats,storage:result.graph ? (await getSystemGraphStatus()).storage : ""};
   }
   if(name==="search_memory"){
-    const { items } = searchMemoryFTS(String(args.query||""), { tier: args.tier || null, limit: 12 });
+    const { items } = searchMemory(String(args.query||""), { tier: args.tier || null, limit: 12 });
     return items;
   }
   if(name==="save_memory"){
-    const item = await addMemoryRecord({
+    const item = await writeMemory({
       text: String(args.text).slice(0,3000),
       category: args.category || "project",
       rootCause: args.rootCause || "",
       verifiedFix: args.verifiedFix || "",
-      source: "assistant"
+      source: "assistant",
+      metadata: { confidence: args.confidence ?? 0.5, verificationState: args.verificationState || "unverified", sourceRef: args.sourceRef || "" }
     });
     await logEvent("memory","ULTRON saved a memory",{tier:item.tier,category:item.category});
     await syncHermesMemory().catch(()=>{});
-    return {saved:true,id:item.id,tier:item.tier,outcome:item.outcome};
+    return {saved:true,id:item.id,tier:item.tier,outcome:item.outcome,metadata:item.metadata};
   }
+  if(name==="memory_link_entity") return { ok: true, triple: upsertMemoryTriple(args) };
+  if(name==="memory_graph_search") return { ok: true, relationships: searchMemoryGraph(args) };
   if(name==="propose_skill"){
     const item={id:randomUUID(),name:String(args.name).slice(0,80),description:String(args.description).slice(0,500),instructions:String(args.instructions).slice(0,6000),category:args.category,enabled:false,reviewStatus:"pending_owner_review",createdAt:new Date().toISOString(),source:"agent-proposal"};
     await updateJson("skills.json",{items:[]},db=>{db.items.unshift(item);return db;});
@@ -629,13 +636,14 @@ export async function executeTool(name,args={}) {
     if(cloudProv && cloudProv.provider==="cloud" && cloudProv.apiKey){
       try {
         const advice = await postCloudConsultation(cloudProv, topic, question, context);
-        const learnedMem = addMemoryRecord({
+        const learnedMem = await writeMemory({
           tier: "procedural",
           category: "procedure",
           text: `Capability consultation (${topic}): ${advice}`.slice(0, 2000),
           verifiedFix: advice.slice(0, 1200),
           source: "cloud-escalation",
-          tags: ["escalation", "learned"]
+          tags: ["escalation", "learned"],
+          metadata: { confidence: 0.65, verificationState: "observed", sourceRef: "cloud-escalation" }
         });
         let learnedStrategy = null;
         if(args.registerStrategy !== false && String(advice || "").trim().length >= 30){
@@ -804,7 +812,7 @@ export async function executeTool(name,args={}) {
   }
   if(name==="save_owner_profile"){
     const {replace,...patch}=args||{};
-    const profile=await saveOwnerProfile(patch,{replace:replace===true,source:"assistant"});
+    const profile=await updateOwnerProfile(patch,{replace:replace===true,source:"assistant"});
     return {ok:true,profile,summary:formatOwnerProfileContext(profile)};
   }
   if(name==="run_goal_workflow"){
@@ -819,4 +827,20 @@ export async function executeTool(name,args={}) {
   }
   throw new Error("Unknown tool: "+name);
 }
-export function projectPath(workspace,file){return resolveProject(workspace,file);}
+export async function executeTool(name, args = {}, contractOptions = {}) {
+  return executeWithContract({
+    toolName: name, args,
+    execute: normalizedArgs => executeToolRaw(name, normalizedArgs),
+    precondition: contractOptions.precondition,
+    postcondition: contractOptions.postcondition || (["windows_user_files", "windows_winget", "windows_processes"].includes(name)
+      ? context => verifyToolPostcondition(name, context)
+      : null),
+    evidence: contractOptions.evidence,
+    idempotency: contractOptions.idempotency,
+    signal: contractOptions.signal,
+    traceId: contractOptions.traceId,
+    missionId: contractOptions.missionId
+  });
+}
+
+export function projectPath(workspace,file){return resolveProject(workspace,file); }

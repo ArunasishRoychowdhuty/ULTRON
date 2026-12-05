@@ -6,6 +6,66 @@ import { DATA_ROOT, DB_PATH, isPidAlive, readJson, writeJson } from "./store.mjs
 
 export const MEMORY_TIERS = ["personal", "episodic", "semantic", "procedural", "failure"];
 
+const LEGACY_MEMORY_JSON_PATH = path.join(DATA_ROOT, "memory.json");
+const LEGACY_MEMORY_BACKUP_PATH = path.join(DATA_ROOT, "memory.json.pre-sqlite-backup");
+let legacyMemoryBackupPromise = null;
+
+async function ensureLegacyMemoryBackup() {
+  if (legacyMemoryBackupPromise) return legacyMemoryBackupPromise;
+  legacyMemoryBackupPromise = (async () => {
+    if (fs.existsSync(LEGACY_MEMORY_BACKUP_PATH)) {
+      return { created: false, path: LEGACY_MEMORY_BACKUP_PATH };
+    }
+    if (!fs.existsSync(LEGACY_MEMORY_JSON_PATH)) {
+      return { created: false, path: "", reason: "legacy_source_missing" };
+    }
+    const temporary = LEGACY_MEMORY_BACKUP_PATH + "." + process.pid + "." + randomUUID() + ".tmp";
+    try {
+      fs.copyFileSync(LEGACY_MEMORY_JSON_PATH, temporary, fs.constants.COPYFILE_EXCL);
+      const sourceHash = createHash("sha256").update(fs.readFileSync(LEGACY_MEMORY_JSON_PATH)).digest("hex");
+      const backupHash = createHash("sha256").update(fs.readFileSync(temporary)).digest("hex");
+      if (sourceHash !== backupHash) {
+        throw new Error("Legacy memory backup checksum did not match the source JSON.");
+      }
+      try {
+        // Hard-link publication is atomic and fails rather than overwriting an existing backup.
+        fs.linkSync(temporary, LEGACY_MEMORY_BACKUP_PATH);
+      } catch (error) {
+        if (error?.code !== "EEXIST") throw error;
+      }
+      return {
+        created: sourceHash === createHash("sha256").update(fs.readFileSync(LEGACY_MEMORY_BACKUP_PATH)).digest("hex"),
+        path: LEGACY_MEMORY_BACKUP_PATH,
+        sha256: sourceHash
+      };
+    } finally {
+      fs.rmSync(temporary, { force: true });
+    }
+  })();
+  try {
+    return await legacyMemoryBackupPromise;
+  } finally {
+    legacyMemoryBackupPromise = null;
+  }
+}
+
+function deterministicLegacyMemoryId(item, normalized = {}) {
+  const stableRecord = {
+    text: String(normalized.text ?? item?.text ?? "").trim().slice(0, 4000),
+    tier: String(normalized.tier ?? item?.tier ?? item?.category ?? "semantic"),
+    category: String(normalized.category ?? item?.category ?? item?.tier ?? "semantic"),
+    rootCause: String(normalized.rootCause ?? item?.rootCause ?? "").slice(0, 2000),
+    verifiedFix: String(normalized.verifiedFix ?? item?.verifiedFix ?? "").slice(0, 2000),
+    tags: normalized.tags ?? (Array.isArray(item?.tags) ? item.tags : String(item?.tags || "")),
+    source: String(normalized.source ?? item?.source ?? "owner"),
+    createdAt: String(normalized.createdAt ?? item?.createdAt ?? ""),
+    updatedAt: String(normalized.updatedAt ?? item?.updatedAt ?? item?.createdAt ?? "")
+  };
+  const digest = createHash("sha256").update(JSON.stringify(stableRecord)).digest("hex");
+  return "legacy-" + digest.slice(0, 40);
+}
+
+
 const CATEGORY_TO_TIER = {
   personal: "personal",
   preference: "personal",
@@ -235,6 +295,8 @@ function rowToMemoryItem(row) {
 }
 
 export async function bootstrapMemoryDbFromJson() {
+  // Preserve the original user-owned JSON before any later SQLite snapshot can replace it.
+  await ensureLegacyMemoryBackup();
   const db = getMemoryDb();
   const memJson = await readJson("memory.json", { items: [] });
   const now = new Date().toISOString();
@@ -246,31 +308,42 @@ export async function bootstrapMemoryDbFromJson() {
     if (!item?.text) continue;
     const tier = normalizeTier(item.tier || item.category);
     const category = item.category || tier;
+    const text = String(item.text).trim().slice(0, 4000);
+    const rootCause = String(item.rootCause || "").slice(0, 2000);
+    const verifiedFix = String(item.verifiedFix || "").slice(0, 2000);
+    const tags = Array.isArray(item.tags) ? item.tags.join(",") : String(item.tags || "");
+    const source = String(item.source || "owner");
     const outcome = classifyMemoryOutcome({
-      text: item.text,
+      text,
       tier,
-      rootCause: item.rootCause || "",
-      verifiedFix: item.verifiedFix || "",
+      rootCause,
+      verifiedFix,
       outcome: item.outcome || ""
     });
+    const createdAt = item.createdAt || now;
+    const updatedAt = item.updatedAt || item.createdAt || now;
+    const id = String(item.id || "").trim() || deterministicLegacyMemoryId(item, {
+      text, tier, category, rootCause, verifiedFix, tags, source, createdAt, updatedAt
+    });
     insert.run(
-      item.id || randomUUID(),
+      id,
       tier,
       category,
-      String(item.text).slice(0, 4000),
-      String(item.rootCause || "").slice(0, 2000),
-      String(item.verifiedFix || "").slice(0, 2000),
-      Array.isArray(item.tags) ? item.tags.join(",") : String(item.tags || ""),
-      String(item.source || "owner"),
+      text,
+      rootCause,
+      verifiedFix,
+      tags,
+      source,
       outcome,
-      item.createdAt || now,
-      item.updatedAt || item.createdAt || now
+      createdAt,
+      updatedAt
     );
   }
   return listMemories({ limit: 500 });
 }
 
 export async function syncMemoryJsonSnapshot() {
+  await ensureLegacyMemoryBackup();
   const items = listMemories({ limit: 500 });
   await writeJson("memory.json", { items });
   return items;

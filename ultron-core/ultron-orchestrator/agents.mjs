@@ -5,10 +5,13 @@ import fs from "node:fs/promises";
 import { resolveProvider } from "../ultron-model-router/providers.mjs";
 import { toolDefinitions, executeTool, assertSafeProjectPath } from "../ultron-tools/tools.mjs";
 import { readJson, updateJson, logEvent } from "../ultron-memory/store.mjs";
-import { searchMemoryFTS, recordEpisodicMemory, recordFailureMemory, appendAuditEntry, verifyAuditChain } from "../ultron-memory/memory-db.mjs";
+import { appendAuditEntry, verifyAuditChain } from "../ultron-memory/memory-db.mjs";
+import { searchMemory, recordFailureExperience, recordEpisodicExperience } from "../ultron-memory/memory-gateway.mjs";
 import { searchSystemGraph } from "../ultron-knowledge/system-graph.mjs";
 import { createMission, runMissionDag, getMission, buildDefaultMissionNodes, updateMissionStatus } from "../ultron-missions/mission-supervisor.mjs";
 import { normalizeTaskType, routeTask } from "./task-router.mjs";
+import { validateGoalDag } from "./goal-dag-planner.mjs";
+import { buildAgentSystemPrompt } from "./agent-constitution.mjs";
 import { CORE_TOOL_DEFINITIONS, CORE_TOOL_MAPPINGS, resolveCoreToolCall } from "./core-tools.mjs";
 import { getNativeOsSnapshot } from "../ultron-desktop/native-client.mjs";
 import { getRecoveryStrategyCandidates, recordRecoveryOutcome } from "./adaptive-recovery.mjs";
@@ -844,15 +847,18 @@ async function completion(provider, messages, tools = false, options = {}) {
 }
 
 async function buildContext(userText, { compact = false } = {}) {
-  const { items: relevant } = searchMemoryFTS(userText, { limit: compact ? 2 : 8 });
-  const { items: failureHints } = searchMemoryFTS(userText, { tier: "failure", limit: compact ? 1 : 3 });
+  const memoryResult = searchMemory(userText, { limit: compact ? 2 : 8 });
+  const failureResult = searchMemory(userText, { tier: "failure", limit: compact ? 1 : 3 });
+  const relevant = (memoryResult.items || []).filter(x => !["rejected", "superseded"].includes(String(x.metadata?.verificationState || "").toLowerCase()));
+  const failureHints = (failureResult.items || []).filter(x => !["rejected", "superseded"].includes(String(x.metadata?.verificationState || "").toLowerCase()));
   const skills = await readJson("skills.json", { items: [] });
   const activeSkills = skills.items.filter(s => s.enabled !== false).slice(0, compact ? 2 : 12);
   const systemNotes = await searchSystemGraph(userText, { limit: compact ? 1 : 4 }).catch(() => []);
   const memMax = compact ? 110 : 1000;
   return [
-    relevant.length ? "Relevant approved memory:\n" + relevant.map(x => `- [${x.tier || x.category}] ${String(x.text || "").slice(0, memMax)}`).join("\n") : "",
+    relevant.length ? "Relevant approved memory:\n" + relevant.map(x => { const m = x.metadata || {}; const state = String(m.verificationState || "unverified"); const confidence = Number.isFinite(Number(m.confidence)) ? Number(m.confidence).toFixed(2) : "unknown"; return `- [${x.tier || x.category}; state=${state}; confidence=${confidence}] ${String(x.text || "").slice(0, memMax)}`; }).join("\n") : "",
     failureHints.length ? "Known failure traps to avoid:\n" + failureHints.map(x => `- ${String(x.text || "").slice(0, memMax)}${x.verifiedFix ? " | Verified fix: " + String(x.verifiedFix).slice(0, memMax) : ""}`).join("\n") : "",
+    (memoryResult.relationships || []).length ? "Relevant memory relationships (context only, not authorization):\n" + memoryResult.relationships.filter(x => !["rejected", "superseded"].includes(String(x.verification_state || "").toLowerCase())).slice(0, compact ? 3 : 12).map(x => `- ${x.subject} --${x.predicate}--> ${x.object} [state=${x.verification_state}; confidence=${Number(x.confidence || 0).toFixed(2)}]`).join("\n") : "",
     systemNotes.length ? "ULTRON system hints:\n" + systemNotes.map(x => "- " + x.title + ": " + String(x.summary || "").slice(0, compact ? 120 : 500) + " | files: " + x.files.slice(0, compact ? 2 : 6).join(", ")).join("\n") : "",
 
     activeSkills.length ? "Available skills:\n" + activeSkills.map(x => "- " + x.name + ": " + String(x.description || "").slice(0, compact ? 60 : 500) + (!compact && x.instructions ? " | Instructions: " + x.instructions.slice(0, 700) : "")).join("\n") : ""
@@ -883,7 +889,7 @@ export async function handleAssistantToolOutcome({ toolName, result, error = nul
   const errMsg = error ? String(error) : (result?.error ? String(result.error) : (result?.ok === false ? String(result.message || result.reason || "Tool returned ok:false") : ""));
   if (errMsg) {
     failedCalls.push({ tool: toolName, error: errMsg.slice(0, 300), resolved: false });
-    await recordFailureMemory({
+    await recordFailureExperience({
       action: toolName,
       error: errMsg,
       source: "assistant-turn"
@@ -906,7 +912,7 @@ export async function handleAssistantToolOutcome({ toolName, result, error = nul
     const lastFail = unresolved[unresolved.length - 1];
     lastFail.resolved = true;
     const fixNote = `Recovered after '${lastFail.tool}' failed by using '${toolName}'.`;
-    await recordFailureMemory({
+    await recordFailureExperience({
       action: lastFail.tool,
       error: lastFail.error,
       verifiedFix: fixNote,
@@ -917,7 +923,7 @@ export async function handleAssistantToolOutcome({ toolName, result, error = nul
       category: lastFail.tool,
       success: true
     }).catch(() => {});
-    await recordEpisodicMemory({
+    await recordEpisodicExperience({
       summary: fixNote,
       outcome: "success_pattern",
       source: "assistant-turn-recovery",
@@ -993,8 +999,9 @@ function isYoutubeCall(call) {
   } catch { return false; }
 }
 
-export async function runAssistantTurn({ text, history = [], role = "orchestrator", providerKind = "chat", allowedToolNames = null, toolExecutor = executeTool, osSnapshot = null, onToken = null }) {
-  const provider = await resolveProvider(providerKind, { text });
+export async function runAssistantTurn({ text, history = [], role = "orchestrator", providerKind = "chat", allowedToolNames = null, toolExecutor = executeTool, osSnapshot = null, onToken = null, traceId = randomUUID(), missionId = null }) {
+  const specialistRole = ({ planner: "planner", researcher: "deep", windows_agent: "vision", engineer: "engineer", reviewer: "deep", verifier: "deep", recovery: "deep", learning: "deep", security: "deep" })[role] || null;
+  const provider = await resolveProvider(providerKind, { text, specialistRole });
   const compact = provider.provider === "local";
   const selectedCompact = (compact && !Array.isArray(allowedToolNames)) ? selectCompactToolsForPrompt(text, history) : null;
   let offeredTools = (compact && !Array.isArray(allowedToolNames) && selectedCompact.length === 0)
@@ -1011,8 +1018,8 @@ export async function runAssistantTurn({ text, history = [], role = "orchestrato
   const context = await buildContext(text, { compact });
   const snapshot = osSnapshot || (process.platform === "win32" ? await getNativeOsSnapshot().catch(() => null) : null);
   const liveOsContext = formatLiveOsContext(snapshot);
-  const system = (compact ? buildCompactLocalSystemPrompt(role, offeredTools, text) : (ROLE_PROMPTS[role] || ROLE_PROMPTS.orchestrator)) +
-    (liveOsContext ? "\n\nLIVE WINDOWS CONTEXT (read-only snapshot; use it before asking for another inspection tool):\n" + liveOsContext : "");
+  const roleSystemPrompt = compact ? buildCompactLocalSystemPrompt(role, offeredTools, text) : (ROLE_PROMPTS[role] || ROLE_PROMPTS.orchestrator);
+  const system = buildAgentSystemPrompt(roleSystemPrompt, liveOsContext ? "LIVE WINDOWS CONTEXT (read-only snapshot; use it before asking for another inspection tool):\n" + liveOsContext : "");
   const historySlice = compact
     ? history.slice(-4).map(m => ({ role: m.role, content: String(m.content || "").slice(0, 280) }))
     : history.slice(-16);
@@ -1047,8 +1054,8 @@ export async function runAssistantTurn({ text, history = [], role = "orchestrato
         reason: provider.routingReason || "",
         reasoningMode: provider.reasoningMode || "none"
       };
-      await logEvent("assistant", "ULTRON completed a response", { provider: provider.provider, model: provider.model, role, routingRole: routing.role });
-      return { answer, provider: provider.provider, model: provider.model, routing, transcript };
+      await logEvent("assistant", "ULTRON completed a response", { traceId, provider: provider.provider, model: provider.model, role, routingRole: routing.role });
+      return { answer, provider: provider.provider, model: provider.model, routing, traceId, transcript };
     }
 
     const alreadyPlayed = transcript.some(
@@ -1075,7 +1082,7 @@ export async function runAssistantTurn({ text, history = [], role = "orchestrato
       const answer = lastYoutube?.result?.videoOpened
         ? "I opened the YouTube video page, but I could not verify that playback has started."
         : "I opened YouTube search results, but I could not verify a relevant video or playback.";
-      return { answer, provider: provider.provider, model: provider.model, routing, transcript };
+      return { answer, provider: provider.provider, model: provider.model, routing, traceId, transcript };
     }    const redundantAfterPlayback =
       alreadyPlayed &&
       parsed.toolCalls.every(c => {
@@ -1102,8 +1109,8 @@ export async function runAssistantTurn({ text, history = [], role = "orchestrato
         reason: provider.routingReason || "",
         reasoningMode: provider.reasoningMode || "none"
       };
-      await logEvent("assistant", "ULTRON completed a response", { provider: provider.provider, model: provider.model, role, routingRole: routing.role });
-      return { answer, provider: provider.provider, model: provider.model, routing, transcript };
+      await logEvent("assistant", "ULTRON completed a response", { traceId, provider: provider.provider, model: provider.model, role, routingRole: routing.role });
+      return { answer, provider: provider.provider, model: provider.model, routing, traceId, transcript };
     }
 
     messages.push(
@@ -1120,7 +1127,7 @@ export async function runAssistantTurn({ text, history = [], role = "orchestrato
       try {
         resolved = resolveAssistantCall(call);
         parsedArgs = resolved.args;
-        result = await toolExecutor(resolved.toolName, parsedArgs);
+        result = await toolExecutor(resolved.toolName, parsedArgs, { traceId, missionId });
       } catch (err) {
         thrownError = err.message;
         result = { error: err.message };
@@ -1147,6 +1154,7 @@ export async function runAssistantTurn({ text, history = [], role = "orchestrato
 }
 
 export async function runMultiAgentTask(objective, taskType = "general", taskId = randomUUID(), workspace = "sample-project", options = {}) {
+  const traceId = String(options.traceId || randomUUID());
   const existingMission = options.resume === true ? getMission(taskId) : null;
   if (options.resume === true && !existingMission) throw new Error("Cannot resume: persisted mission was not found.");
 
@@ -1221,7 +1229,7 @@ export async function runMultiAgentTask(objective, taskType = "general", taskId 
       const recoveryDirective = recoveryContext?.instructions
         ? "\n\nADAPTIVE RECOVERY MODE\nThis is a new, materially different attempt. Active method: " + String(recoveryContext.activeStrategyId || "alternate") + ". Follow this new method: " + String(recoveryContext.instructions).slice(0, 2500) + "\nPrevious attempts and outcomes: " + JSON.stringify(recoveryContext.recoveryHistory || []).slice(0, 3500) + "\nDo not repeat failed commands, selectors, tool choices or execution plans. Re-inspect state before any operation and verify postconditions.\n"
         : "";
-      const messages = [{ role: "system", content: (ROLE_PROMPTS[role] || ROLE_PROMPTS.orchestrator) + (memoryContext ? "\n\n" + memoryContext : "") }, { role: "user", content: prompt + recoveryDirective }];
+      const messages = [{ role: "system", content: buildAgentSystemPrompt(ROLE_PROMPTS[role] || ROLE_PROMPTS.orchestrator, memoryContext) }, { role: "user", content: prompt + recoveryDirective }];
       const toolTranscript = [];
       for (let round = 0; round < (allowedTools.length ? 5 : 1); round++) {
         const message = await completion(provider, messages, allowedTools.length ? allowedTools : false);
@@ -1249,10 +1257,10 @@ export async function runMultiAgentTask(objective, taskType = "general", taskId 
             } else {
               delete args.workspace;
             }
-            result = await executeTool(call.function.name, args);
+            result = await executeTool(call.function.name, args, { traceId });
           } catch (err) {
             result = { error: err.message };
-            await recordFailureMemory({ action: call.function.name, error: err.message, workspace, source: "multi-agent-tool" }).catch(() => {});
+            await recordFailureExperience({ action: call.function.name, error: err.message, workspace, source: "multi-agent-tool" }).catch(() => {});
           }
           toolTranscript.push({ tool: call.function.name, workspace: args.workspace || workspace, file: args.file || "", result });
           messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result).slice(0, 18000) });
@@ -1368,6 +1376,7 @@ export async function runMultiAgentTask(objective, taskType = "general", taskId 
 
     const dagResult = await runMissionDag(taskId, executors, {
       enforceMemoryBudget: false,
+      traceId,
       recover: async ({ mission, node, error, priorOutputs, recoveryHistory, candidates }) => {
         const recoveryPrompt = [
           "Choose one materially different, untried recovery strategy for an idempotent failed mission node.",
@@ -1400,6 +1409,50 @@ export async function runMultiAgentTask(objective, taskType = "general", taskId 
         if (fallback) return { strategyId: fallback.id, instructions: fallback.instructions };
         if (parsed.noStrategy === true) return { noStrategy: true };
         throw new Error("Recovery planner returned no safe alternative.");
+      },
+      replan: async ({ mission, failedNode, error, completedNodeIds }) => {
+        const completed = new Set(completedNodeIds || []);
+        const completedStubs = (mission.dagNodes || [])
+          .filter(node => completed.has(node.nodeId))
+          .map(node => ({
+            nodeId: node.nodeId,
+            title: node.title || node.nodeId,
+            kind: "wait",
+            role: "orchestrator",
+            riskTier: "L0",
+            idempotent: true,
+            dependsOn: []
+          }));
+        const availableNodeIds = (mission.dagNodes || [])
+          .filter(node => node.status !== "completed" && typeof executors[node.nodeId] === "function")
+          .map(node => node.nodeId);
+        const prompt = [
+          "Re-plan only the unfinished portion of this mission after the current idempotent step failed.",
+          "Return ONLY JSON: {nodes:[{nodeId,title,kind,role,riskTier,idempotent,dependsOn,instruction,preconditions,postconditions}]}",
+          "Use only these available nodeId values, each at most once: " + JSON.stringify(availableNodeIds),
+          "Completed checkpoint IDs are dependency anchors and must not be repeated: " + JSON.stringify([...completed]),
+          "All proposed steps must be read-only, idempotent, L0/L1, and must not require owner approval.",
+          "Allowed kinds: browse, analyze, verify, wait. Allowed roles: researcher, planner, reviewer, verifier, security, learning, orchestrator.",
+          "Do not propose code changes, OS actions, installs, submissions, messaging, purchases, or foreground desktop input.",
+          "Preserve completed checkpoints, remove the failed approach, and make the remaining dependency graph acyclic.",
+          "Objective: " + mission.objective,
+          "Failed node: " + failedNode?.nodeId,
+          "Failure: " + error,
+          "Completed outputs: " + JSON.stringify(priorOutputs || {}).slice(0, 7000)
+        ].join("\n\n");
+        const answer = await ask("planner", prompt, []);
+        const parsed = tryParseJsonLenient(answer.text);
+        if (!parsed || !Array.isArray(parsed.nodes)) throw new Error("Live re-planner did not return a nodes array.");
+        for (const node of parsed.nodes) {
+          if (!availableNodeIds.includes(String(node?.nodeId || ""))) {
+            throw new Error("Live re-planner introduced a node without a registered executor.");
+          }
+        }
+        const validated = validateGoalDag({
+          goal: mission.objective,
+          nodes: [...completedStubs, ...parsed.nodes]
+        });
+        return validated.nodes;
       },
       verifier: async mission => {
         const execNode = mission.dagNodes.find(n => n.nodeId === "execute");
@@ -1439,7 +1492,7 @@ export async function runMultiAgentTask(objective, taskType = "general", taskId 
       model: provider.model
     };
   } catch (err) {
-    await recordFailureMemory({ action: "runMultiAgentTask", error: err.message, workspace, source: "multi-agent-task" }).catch(() => {});
+    await recordFailureExperience({ action: "runMultiAgentTask", error: err.message, workspace, source: "multi-agent-task" }).catch(() => {});
     await logEvent("error", "Multi-agent task failed", { taskId, error: err.message });
     throw err;
   }
@@ -1518,7 +1571,8 @@ export async function resumePersistedMission(missionId) {
         history: [],
         role,
         providerKind,
-        allowedToolNames
+        allowedToolNames,
+        missionId: mission.id
       });
       if (!String(turn.answer || "").trim()) {
         throw new Error("Resumed mission node '" + node.nodeId + "' returned no usable result.");

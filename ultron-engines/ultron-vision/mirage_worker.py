@@ -26,6 +26,17 @@ def main() -> int:
     if not os.path.isfile(image):
         print(json.dumps({"ok": False, "error": "image_not_found"}))
         return 2
+    # The default ULTRON deployment is a single-local-Brain deployment.
+    # Mirage is an auxiliary model and must never download itself implicitly.
+    if os.environ.get("ULTRON_ENABLE_AUXILIARY_VISION_MODEL") != "1":
+        print(json.dumps({"ok": False, "error": "auxiliary_vision_model_disabled", "detail": "Use the configured Brain Model/UI Automation path, or explicitly enable the optional Mirage model."}))
+        return 5
+
+    cached_weights = _find_cached_mirage_weights()
+    if not cached_weights and os.environ.get("ULTRON_ALLOW_AUXILIARY_MODEL_DOWNLOAD") != "1":
+        print(json.dumps({"ok": False, "error": "auxiliary_vision_model_not_cached", "detail": "No cached Mirage weights found. A separate model download requires explicit ULTRON_ALLOW_AUXILIARY_MODEL_DOWNLOAD=1."}))
+        return 6
+
     started = time.perf_counter()
     try:
         cached_weights = _find_cached_mirage_weights()

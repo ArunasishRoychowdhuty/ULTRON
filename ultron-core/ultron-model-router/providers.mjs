@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import os from "node:os";
 import { readJson, writeJson } from "../ultron-memory/store.mjs";
 import { discoverLocalServer, normalizeOpenAIBase, probeOpenAIBase, assessLocalModelFit } from "../../ultron-engines/ultron-local-llm/probe.mjs";
+import { resolveSpecialistProfile, SPECIALIST_MODEL_ROLES } from "./specialist-roles.mjs";
 
 const revealCache = new Map();
 
@@ -12,55 +13,27 @@ function modelMatchesList(availableModels, candidate) {
 }
 
 /**
- * Choose between configured local `fastModel` (quick tool calling / coding)
- * and `analysisModel` (Bengali/Indic multilingual + deep reasoning/planning)
- * while preserving single-model behavior when dual roles are not configured.
+ * Select one canonical local Brain Model. Fast/deep are reasoning modes
+ * over the same weights; no task role selects or downloads another model.
  */
-export function selectLocalModelForTask({ text = "", kind = "chat", taskType = "", local = {}, availableModels = null } = {}) {
-  const primary = String(local?.model || "").trim();
-  const fastModel = String(local?.fastModel || "").trim();
-  const analysisModel = String(local?.analysisModel || "").trim();
-  const hasList = Array.isArray(availableModels) && availableModels.length > 0;
-  const pickFirstAvailable = (candidates) => {
-    const clean = candidates.filter(Boolean);
-    if (!clean.length) return "";
-    if (!hasList) return clean[0];
-    return clean.find(c => modelMatchesList(availableModels, c)) || clean[0];
-  };
-
-  if (!fastModel && !analysisModel) {
-    return { model: primary, role: "primary", reasoningMode: "default", reason: "single_configured_model" };
-  }
-
+export function selectLocalModelForTask({ text = "", kind = "chat", taskType = "", local = {} } = {}) {
+  // One downloaded local brain is selected for every task. "fast" and
+  // "analysis" are reasoning modes, not separate model IDs.
+  const model = String(local?.model || local?.fastModel || local?.analysisModel || "").trim();
   const prompt = String(text || "").trim();
-  const normKind = String(kind || "chat").trim().toLowerCase();
+  const normKind = String(kind || "").trim().toLowerCase();
   const normTaskType = String(taskType || "").trim().toLowerCase();
-  const explicitFast = /\bminicpm\b/i.test(prompt);
-  const explicitAnalysis = /\bqwen\b/i.test(prompt);
-  const hasIndicScript = /[\u0980-\u0DFF]/u.test(prompt);
   const deepKind = ["research", "analysis", "deep_research", "architecture_review", "planning"].includes(normKind)
     || ["research", "analysis", "deep_research", "architecture_review"].includes(normTaskType);
   const deepPrompt = /\b(analy[sz]e|analysis|deep\s*dive|explain|why|compare|comparison|architect|architecture|plan|planning|strategy|research|summarize|summary|pros\s+and\s+cons|root\s+cause|think\s+deeply|step[\s-]by[\s-]step|reason)\b/i.test(prompt)
     || /(বিশ্লেষণ|বিস্তারিত\s*(বিশ্লেষণ|ব্যাখ্যা|পর্যালোচনা)|তুলনা|তুলনামূলক|গভীরভাবে|কারণ\s*নির্ণয়|কারণ\s*নির্ণয়|রুট\s*কজ|স্থাপত্য|আর্কিটেকচার|পরিকল্পনা|গবেষণা|ধাপে\s*ধাপে|প্রমাণসহ|যুক্তি\s*দিয়ে|যুক্তি\s*দিয়ে|ডিজাইন\s*রিভিউ)/u.test(prompt);
-
-  // Bengali/Indic input is not, by itself, a deep-reasoning task. Fast model
-  // handles ordinary Bangla commands, hardware checks and tool execution.
-  const useAnalysis = !explicitFast && (explicitAnalysis || deepKind || deepPrompt);
-  const preferredOrder = useAnalysis
-    ? [analysisModel, primary, fastModel]
-    : [fastModel, primary, analysisModel];
-  const chosen = pickFirstAvailable(preferredOrder);
-  const actualRole = (chosen && chosen === analysisModel)
-    ? "analysis"
-    : ((chosen && chosen === fastModel) ? "fast" : "primary");
-  const reasoningMode = (useAnalysis && (deepKind || deepPrompt || explicitAnalysis)) ? "low" : "none";
-  const reason = explicitFast ? "explicit_fast_model"
-    : explicitAnalysis ? "explicit_analysis_model"
-    : (deepKind || deepPrompt) ? "deep_analysis_or_reasoning"
-    : hasIndicScript ? "bengali_fast_command"
-    : "fast_tool_or_chat";
-
-  return { model: chosen, role: actualRole, reasoningMode, reason };
+  const deep = deepKind || deepPrompt;
+  return {
+    model,
+    role: deep ? "analysis" : "fast",
+    reasoningMode: deep ? "low" : "none",
+    reason: deep ? "single_model_deep_reasoning" : "single_model_fast_tool"
+  };
 }
 
 function runPowerShell(script, input) {
@@ -96,15 +69,19 @@ async function reveal(encrypted) {
 export async function getPublicProviderConfig() {
   const cfg = await readJson("providers.json", {});
   const localCfg = cfg.local || {};
-  const hasLocalModel = Boolean(localCfg.model || localCfg.fastModel || localCfg.analysisModel);
+  const singleBrainModel = String(localCfg.model || localCfg.fastModel || localCfg.analysisModel || "").trim();
+  const hasLocalModel = Boolean(singleBrainModel);
   return {
     mode: cfg.mode || "hybrid",
     cloud: { apiBase: cfg.cloud?.apiBase || "", model: cfg.cloud?.model || "", configured: Boolean(cfg.cloud?.model && cfg.cloud?.apiBase && (cfg.cloud?.apiKeyEncrypted || process.env.ULTRON_CLOUD_API_KEY)) },
     local: {
       apiBase: localCfg.apiBase || "",
-      model: localCfg.model || "",
-      ...(localCfg.fastModel ? { fastModel: localCfg.fastModel } : {}),
-      ...(localCfg.analysisModel ? { analysisModel: localCfg.analysisModel } : {}),
+      model: singleBrainModel,
+      singleBrainModel: true,
+      specialists: Object.fromEntries(Object.keys(SPECIALIST_MODEL_ROLES).map(role => {
+        const profile = resolveSpecialistProfile(role, localCfg);
+        return [role, { model: profile.model, provider: profile.provider, configured: profile.configured, source: profile.source }];
+      })),
       configured: Boolean(hasLocalModel && localCfg.apiBase)
     }
   };
@@ -121,10 +98,14 @@ export async function getProviderReadiness({ probeLocal = true, timeoutMs = 1500
     fitsRam: null,
     generationVerified: false
   };
+  const singleModel = pub.local.model || "";
   const modelIds = {
-    primary: pub.local.model || "",
-    fast: pub.local.fastModel || pub.local.model || "",
-    analysis: pub.local.analysisModel || ""
+    primary: singleModel,
+    fast: singleModel,
+    planner: singleModel,
+    deep: singleModel,
+    vision: singleModel,
+    engineer: singleModel
   };
   const modelReadiness = {};
   if (pub.local.configured && probeLocal) {
@@ -159,31 +140,30 @@ export async function getProviderReadiness({ probeLocal = true, timeoutMs = 1500
 
 export async function saveProviderConfig(input) {
   const current = await readJson("providers.json", {});
-  const next = { mode: ["hybrid","cloud","local"].includes(input.mode) ? input.mode : (current.mode || "hybrid") };
-  for (const key of ["cloud","local"]) {
+  const next = { mode: ["hybrid", "cloud", "local"].includes(input.mode) ? input.mode : (current.mode || "hybrid") };
+
+  for (const key of ["cloud", "local"]) {
     const hasSrc = Object.hasOwn(input, key) && input[key] && typeof input[key] === "object";
     const src = hasSrc ? input[key] : {};
     const old = current[key] || {};
     const apiBase = Object.hasOwn(src, "apiBase") ? String(src.apiBase ?? "").trim() : (old.apiBase || "");
-    const model = Object.hasOwn(src, "model") ? String(src.model ?? "").trim() : (old.model || "");
+    const model = Object.hasOwn(src, "model")
+      ? String(src.model ?? "").trim()
+      : String(old.model || old.fastModel || old.analysisModel || "").trim();
     let apiKeyEncrypted = old.apiKeyEncrypted || "";
     if (src.clearApiKey === true) {
       apiKeyEncrypted = "";
     } else if (Object.hasOwn(src, "apiKey") && String(src.apiKey ?? "").trim()) {
       apiKeyEncrypted = await protect(String(src.apiKey).trim());
     }
-    const extraLocal = key === "local"
-      ? {
-          ...(Object.hasOwn(src, "fastModel")
-            ? (String(src.fastModel ?? "").trim() ? { fastModel: String(src.fastModel).trim() } : {})
-            : (old.fastModel ? { fastModel: old.fastModel } : {})),
-          ...(Object.hasOwn(src, "analysisModel")
-            ? (String(src.analysisModel ?? "").trim() ? { analysisModel: String(src.analysisModel).trim() } : {})
-            : (old.analysisModel ? { analysisModel: old.analysisModel } : {}))
-        }
-      : {};
-    next[key] = { apiBase, model, ...extraLocal, apiKeyEncrypted };
+
+    // Persist one canonical local brain model. Legacy fast/analysis and
+    // per-specialist model overrides are intentionally not carried forward.
+    next[key] = key === "local"
+      ? { apiBase, model, apiKeyEncrypted }
+      : { apiBase, model, apiKeyEncrypted };
   }
+
   await writeJson("providers.json", next);
   revealCache.clear();
   return getPublicProviderConfig();
@@ -225,7 +205,7 @@ export async function unloadOllamaModels(apiBase, apiKey = "", keepModel = "", o
   const payload = await listResponse.json().catch(() => ({}));
   const loaded = (payload.models || []).map(item => String(item?.name || item?.model || "")).filter(Boolean);
   const keep = String(keepModel || "").trim();
-  const targets = loaded.filter(name => name !== keep);
+  const targets = loaded.filter(name => !modelMatchesList([name], keep));
   const unloaded = [];
   const failures = [];
 
@@ -286,8 +266,13 @@ export async function resolveProvider(kind = "chat", options = {}) {
   const cfg = await readJson("providers.json", {});
   const local = cfg.local || {}, cloud = cfg.cloud || {};
   const mode = cfg.mode || "hybrid";
-  const order = mode === "local" ? [local] : mode === "cloud" ? [cloud] :
-    (["chat","private"].includes(kind) ? [local, cloud] : [cloud, local]);
+  const specialistProfile = options.specialistRole
+    ? resolveSpecialistProfile(options.specialistRole, local)
+    : null;
+  const order = specialistProfile?.provider === "local" ? [local, cloud]
+    : specialistProfile?.provider === "cloud" ? [cloud, local]
+    : mode === "local" ? [local] : mode === "cloud" ? [cloud] :
+      (["chat","private"].includes(kind) ? [local, cloud] : [cloud, local]);
   const shouldProbeLocal = options.probeLocal !== false;
   const shouldAutoDiscover = options.autoDiscover === true || process.env.ULTRON_LOCAL_AUTO_DISCOVER === "1";
   const localErrors = [];
@@ -296,18 +281,18 @@ export async function resolveProvider(kind = "chat", options = {}) {
     if (p === cloud) {
       if (p.model && p.apiBase) {
         const apiKey = process.env.ULTRON_CLOUD_API_KEY || await reveal(p.apiKeyEncrypted);
-        if (apiKey) return { apiBase: p.apiBase, model: p.model, apiKey, provider: "cloud" };
+        if (apiKey) return { apiBase: p.apiBase, model: specialistProfile?.model && specialistProfile.provider === "cloud" ? specialistProfile.model : p.model, apiKey, provider: "cloud", ...(specialistProfile ? { specialistRole: specialistProfile.role } : {}) };
       }
       continue;
     }
 
     const apiKey = process.env.ULTRON_LOCAL_API_KEY || await reveal(p.apiKeyEncrypted) || "ollama";
-    const selection = selectLocalModelForTask({
-      text: options.text || "",
-      kind,
-      taskType: options.taskType || "",
-      local: p
+    const baseSelection = selectLocalModelForTask({
+      text: options.text || "", kind, taskType: options.taskType || "", local: p
     });
+    const selection = specialistProfile?.model && p === local && specialistProfile.provider !== "cloud"
+      ? { ...baseSelection, model: specialistProfile.model, role: specialistProfile.role, reason: "configured_specialist_role" }
+      : baseSelection;
     if (selection.model && p.apiBase) {
       let normalizedBase;
       try {
@@ -324,7 +309,8 @@ export async function resolveProvider(kind = "chat", options = {}) {
           provider: "local",
           selectedRole: selection.role,
           reasoningMode: selection.reasoningMode,
-          routingReason: selection.reason
+          routingReason: selection.reason,
+          ...(specialistProfile ? { specialistRole: specialistProfile.role } : {})
         };
       }
       const probe = await probeLocalModel(normalizedBase, selection.model, { apiKey, timeoutMs: options.timeoutMs });
@@ -348,28 +334,20 @@ export async function resolveProvider(kind = "chat", options = {}) {
           continue;
         }
       }
-      // Avoid swapping a warm analysis model back to the fast role for ordinary turns.
-      // With MAX_LOADED_MODELS=1 this reuses the already resident model for the
-      // KEEP_ALIVE window, reducing repeated 5-15 second load/unload cycles.
-      if ((probe.serverType === "ollama" || options.forceWarmModelReuse === true) &&
-          finalSelection.role !== "analysis" && local.analysisModel &&
-          local.analysisModel !== finalSelection.model) {
-        const loadedModels = await getLoadedOllamaModels(normalizedBase, apiKey, options.timeoutMs || 1500);
-        const warmAnalysisModel = loadedModels.find(name => modelMatchesList([name], local.analysisModel));
-        if (warmAnalysisModel) {
-          finalSelection = {
-            ...finalSelection,
-            model: warmAnalysisModel,
-            role: "analysis",
-            reasoningMode: "none",
-            reason: "reuse_warm_analysis_model"
-          };
-        }
-      }
-
       // Validate the selected model's actual on-disk size before asking Ollama
       // to load it. A configured analysis model can be much larger than the
       // machine's safe budget even when the primary model fits.
+      let modelLifecycle = null;
+      if (probe.serverType === "ollama") {
+        modelLifecycle = await unloadOllamaModels(normalizedBase, apiKey, finalSelection.model, {
+          timeoutMs: options.timeoutMs
+        }).catch(error => ({ ok: false, unloaded: [], failedToUnload: ["unknown"], error: error.message }));
+        if (!modelLifecycle.ok) {
+          localErrors.push("Could not enforce the single-resident-model policy: " + String(modelLifecycle.error || modelLifecycle.failedToUnload?.join(", ") || "model unload failed"));
+          continue;
+        }
+      }
+
       let modelFit = await assessLocalModelFit(normalizedBase, finalSelection.model, {
         timeoutMs: options.timeoutMs,
         maxSafeModelMB: options.maxSafeModelMB,
@@ -378,89 +356,16 @@ export async function resolveProvider(kind = "chat", options = {}) {
         apiKey
       }).catch(() => ({ hardwareFit: "unknown", fitsRam: null, modelSizeMB: null }));
 
-      let modelLifecycle = null;
-      if (modelFit.fitsRam === false && probe.serverType === "ollama") {
-        // Free the previous model before judging the next one; otherwise
-        // RAM checks incorrectly reject every model swap on a 1-model host.
-        modelLifecycle = await freeOtherOllamaModels(normalizedBase, apiKey, finalSelection.model, {
-          timeoutMs: options.timeoutMs
-        }).catch(error => ({ ok: false, unloaded: [], error: error.message }));
-        if (modelLifecycle.unloaded?.length) {
-          modelFit = await assessLocalModelFit(normalizedBase, finalSelection.model, {
-            timeoutMs: options.timeoutMs,
-            maxSafeModelMB: options.maxSafeModelMB,
-            reserveMemoryMB: options.reserveMemoryMB,
-            apiKey
-          }).catch(() => ({ hardwareFit: "unknown", fitsRam: null, modelSizeMB: null }));
-        }
-      }
-
       if (modelFit.fitsRam === false) {
-        const candidates = [...new Set([local.fastModel, local.model, local.analysisModel]
-          .map(x => String(x || "").trim())
-          .filter(x => x && x !== finalSelection.model))];
-        let safeFallback = null;
-        for (const candidate of candidates) {
-          if (probe.models?.length && !modelMatchesList(probe.models, candidate)) continue;
-          const candidateFit = await assessLocalModelFit(normalizedBase, candidate, {
-            timeoutMs: options.timeoutMs,
-            maxSafeModelMB: options.maxSafeModelMB,
-            availableMemoryMB: options.availableMemoryMB,
-            reserveMemoryMB: options.reserveMemoryMB,
-            apiKey
-          }).catch(() => ({ hardwareFit: "unknown", fitsRam: null, modelSizeMB: null }));
-          if (candidateFit.fitsRam === true) {
-            safeFallback = { model: candidate, fit: candidateFit, discovered: false };
-            break;
-          }
-        }
-        if (!safeFallback && options.allowDiscoveredFallback !== false && Array.isArray(probe.models)) {
-          const extraCandidates = probe.models
-            .map(x => String(x || "").trim())
-            .filter(x => x && x !== finalSelection.model && !candidates.includes(x));
-          const fittingDiscovered = [];
-          for (const candidate of extraCandidates) {
-            const candidateFit = await assessLocalModelFit(normalizedBase, candidate, {
-              timeoutMs: options.timeoutMs,
-              maxSafeModelMB: options.maxSafeModelMB,
-              availableMemoryMB: options.availableMemoryMB,
-              reserveMemoryMB: options.reserveMemoryMB,
-              apiKey
-            }).catch(() => ({ hardwareFit: "unknown", fitsRam: null, modelSizeMB: null }));
-            if (candidateFit.fitsRam === true) {
-              fittingDiscovered.push({ model: candidate, fit: candidateFit, discovered: true });
-            }
-          }
-          fittingDiscovered.sort((a, b) => Number(b.fit?.modelSizeMB || 0) - Number(a.fit?.modelSizeMB || 0));
-          if (fittingDiscovered.length) safeFallback = fittingDiscovered[0];
-        }
-        if (!safeFallback) {
-          const fitReason = modelFit.hardwareFit === "insufficient_free_ram"
-            ? "does not fit currently available free RAM ("
-              + (modelFit.availableMemoryMB ?? "unknown") + " MB free; "
-              + (modelFit.modelSizeMB ?? "unknown") + " MB model plus "
-              + (modelFit.reserveMemoryMB ?? "unknown") + " MB reserve required)"
-            : "exceeds the configured hardware model-size limit ("
-              + (modelFit.modelSizeMB ?? "unknown") + " MB model; "
-              + (modelFit.maxSafeModelMB ?? "unknown") + " MB limit)";
-          localErrors.push(
-            "Local model " + finalSelection.model + " " + fitReason
-            + ", and no configured fallback has a verified safe memory budget."
-          );
-          continue;
-        }
-        const fallbackRole = safeFallback.discovered
-          ? "fast"
-          : (safeFallback.model === local.fastModel
-            ? "fast"
-            : (safeFallback.model === local.model ? "primary" : "analysis"));
-        finalSelection = {
-          model: safeFallback.model,
-          role: fallbackRole,
-          reasoningMode: "none",
-          reason: safeFallback.discovered ? "low_ram_discovered_fallback" : "oversized_model_safe_fallback"
-        };
-        modelFit = safeFallback.fit;
+        const fitReason = modelFit.hardwareFit === "insufficient_free_ram"
+          ? "does not fit currently available free RAM (" + (modelFit.availableMemoryMB ?? "unknown") +
+            " MB free; " + (modelFit.modelSizeMB ?? "unknown") + " MB model plus " +
+            (modelFit.reserveMemoryMB ?? "unknown") + " MB reserve required)"
+          : "exceeds the configured hardware model-size limit (" + (modelFit.modelSizeMB ?? "unknown") +
+            " MB model; " + (modelFit.maxSafeModelMB ?? "unknown") + " MB limit)";
+        localErrors.push("The configured single brain model " + finalSelection.model + " " + fitReason +
+          ". ULTRON will not silently switch to or download another model.");
+        continue;
       }
 
       return {
@@ -479,7 +384,7 @@ export async function resolveProvider(kind = "chat", options = {}) {
 
     if (shouldAutoDiscover) {
       const disc = await discoverLocalServer({ timeoutMs: options.timeoutMs });
-      const discoveredModel = p.model || disc.models?.[0] || "";
+      const discoveredModel = String(p.model || "").trim();
       if (disc.found && discoveredModel) {
         return { apiBase: disc.apiBase, model: discoveredModel, apiKey, provider: "local", autoDiscovered: true, probe: disc };
       }

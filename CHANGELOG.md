@@ -1,3 +1,65 @@
+## 2026-12-05 — Idempotent legacy memory migration and immutable backup
+
+- The first SQLite bootstrap/snapshot now preserves the pre-migration `memory.json` as `memory.json.pre-sqlite-backup` using a temporary copy, SHA-256 equality check and atomic no-overwrite publication. Existing backup files are never replaced automatically.
+- Legacy records missing IDs now receive deterministic SHA-256-derived IDs based on their normalized content and timestamps. Repeated startup imports no longer create duplicate rows for the same id-less record.
+- Added regression coverage for stable-ID preservation, id-less-row idempotence, exact backup bytes, snapshot refresh and backup immutability.
+- The legacy JSON remains a compatibility snapshot; this change does not delete or disable it and does not claim a full backup/restore procedure for the entire ULTRON data directory.
+
+## 2026-12-05 — Process-stop postcondition verification
+
+- Added an independent PID-existence probe after `windows_processes action=stop`. The verifier uses signal 0 solely as an existence check; it never sends a termination signal. A process still present, invalid PID or permission/other probe error remains unverified/failed.
+- Dry-run stop operations remain not-applicable.
+- Added regression coverage that starts a disposable test child, confirms the PID exists, terminates the child, and independently confirms the PID is absent.
+
+## 2026-12-05 — WinGet install postcondition verification
+
+- Added a separate postcondition query after a WinGet install. The verifier re-queries the exact package ID using `winget list --exact --id` and records only the package ID, version/source and query success in evidence.
+- A successful installer exit code alone is no longer sufficient for the execution contract to mark an install verified; a missing exact package record or failed inventory query produces a failed postcondition.
+- Dry-run installs remain not-applicable/unverified and never claim a package was installed.
+- Tests cover exact package match, missing package, inventory command failure, dry-run and unsafe package ID rejection.
+
+## 2026-12-05 — Mission trace correlation and telemetry privacy hardening
+
+- Persisted-mission node turns now pass the mission ID through `runAssistantTurn` to each `executeTool` invocation, allowing operation records to be grouped by mission as well as assistant-turn trace.
+- Operational telemetry records a bounded `tool:action` label where applicable and stores only a safe error code. Raw error messages, precondition detail strings and tool arguments are not copied into the graph record, avoiding accidental storage of paths or user-provided argument content.
+- Corrected absent duration handling to preserve `null` rather than coerce it to zero. Regression tests verify mission correlation, unverified status, elapsed duration and absence of raw argument/error text.
+
+## 2026-12-05 — Operational trace telemetry
+
+- The shared execution contract now writes a privacy-minimized operation record to the System Brain Graph for precondition failures, execution failures, interrupted dispatched actions, verification errors, verified results and unverified results.
+- Records include a unique operation ID, shared trace ID, mission ID when supplied by the caller, tool name, status, idempotency classification, verification summary and elapsed duration. Raw tool arguments and file contents are not written to this telemetry record.
+- Graph operational history keeps the latest 100 records. Persistence failures are fail-open for tool execution and do not turn a successful tool into an execution failure; the telemetry gap is silently non-fatal.
+- Added regression coverage that a regular `executeTool` call exposes a trace ID and persists the matching trace/status in the operational graph. Full mission propagation and live native component heartbeat coverage remain incomplete.
+
+## 2026-12-05 — Filesystem postcondition verification and Ollama fixture correction
+
+- Added a tool-specific postcondition verifier for bounded Windows user-file mutations (mkdir, copy, move, rename and Recycle Bin trash) in Desktop/Downloads/Documents. The verifier independently checks observable filesystem state and emits evidence through the shared execution contract.
+- Copy verification checks source/destination presence, top-level object type and file size; it explicitly does not claim byte-for-byte/hash equality. Recycle Bin verification confirms the original path is absent and the adapter reported a Recycle Bin action; it does not enumerate Recycle Bin contents. Dry-run and read-only operations remain unverified/not-applicable rather than being called completed mutations.
+- Added focused temporary-filesystem tests for success, mismatch, move/rename, trash source absence, dry-run and read-only handling. Integrated the tests into `npm test`, `npm run test:v2` and syntax checks.
+- Fixed the warm-model reuse test fixture to mimic an Ollama-native endpoint accurately: `/v1/models` returns 404 and `/api/tags` identifies Ollama, activating the model lifecycle branch. The previous fixture looked like a generic OpenAI-compatible API, so `modelLifecycle` correctly remained null and the test's direct `.unloaded` read failed. This change does not add another local model; it verifies stale-resident unloading while preserving one canonical Brain Model.
+- CI validation for these new changes is pending; current hosted Windows runner and Linux OSMesa jobs must pass before this can be marked validated.
+
+## 2026-12-05 — Native Fast Path policy, CI hardware isolation and scope correction
+
+- **Windows voice CI:** Updated `ultron-tests/voice-capture.test.mjs` so the physical WinMM microphone probe runs only when the hosted Windows runner enumerates a real input device. A runner with zero physical devices reports an explicit hardware-probe skip while still executing Bengali/English transcript normalization, wake-word routing, voice state, transcript recording and dry-run speech checks. This avoids treating missing CI hardware as a product regression; owner-host microphone acceptance remains required.
+- **Native execution strategy:** Documented the existing C++20 Windows Native Engine as ULTRON's typed low-level fast path. Prefer native Win32/COM/UIA/WASAPI/SetupAPI/Media Foundation APIs over shell subprocesses for supported OS operations. Assembly/SIMD is restricted to measured CPU-bound hot loops with runtime feature detection, portable C++ fallback and equivalence tests; it is not a hardware-access or privilege shortcut.
+- **Single-Brain documentation:** Corrected architecture wording so Tier 1/Tier 2 are fast/deep reasoning modes over one local Brain Model, not separate local model downloads. An explicitly configured cloud provider remains a separate hybrid-mode option.
+- **Owner scope:** Telegram/WhatsApp full integration and remote messaging approvals are explicitly deferred. All other V2 roadmap work remains in scope.
+- **Validation status at edit time:** The previous Windows CI run failed at the physical-microphone-presence assertion because the hosted runner enumerated zero devices. Re-run CI is required to validate this test correction. Linux MuJoCo, Windows native C++20 tests, Python voice/vision/Antigravity tests and PowerShell parsing passed in that run; Windows JavaScript suite had not passed yet.
+
+## 2026-12-03 — ULTRON V2 foundation upgrade (branch: ultron-v2)
+
+- Added a unified Memory Gateway facade over the existing five-tier SQLite/FTS5 store, with confidence, verification-state and provenance metadata plus local entity-relation triples. Existing Ollama-embedding JSON vectors remain optional; no `sqlite-vec` dependency was added.
+- Routed assistant context retrieval, mission/assistant failure and episodic experience writes, owner profile updates, learned cloud guidance and memory tools through the gateway facade.
+- Added configurable `fast`, `planner`, `deep`, `vision` and `engineer` specialist model profiles. Profiles reuse configured local/cloud endpoints and preserve provider readiness/model-fit checks; no model weights were downloaded or hardcoded.
+- Added a schema-constrained Goal DAG validator (bounded node count, allowed roles/kinds/risk tiers, dependency validation and cycle rejection), with opt-in model planning via `ULTRON_DYNAMIC_DAG_PLANNER=1` and deterministic fallback.
+- Added a shared tool execution contract with trace IDs, conservative idempotency classification, optional pre/postcondition callbacks, evidence fields and cancellation-after-dispatch reconciliation errors. Existing array tool return shapes are preserved.
+- Propagated assistant-turn trace IDs into tool execution. Full mission/native/worker telemetry correlation is still pending.
+- Added focused V2 tests and `npm run test:v2`; included the new checks in the main test pipeline.
+- Updated README and architecture docs to correct the live Tier 0/1/2 `/api/chat` route and added a 14-item V2 implementation/status roadmap.
+- Validation: `npm run check` passed; `npm run test:v2` passed in the local working environment. Full `npm test` on this Linux environment is blocked by the existing `self-test.mjs` SetupAPI Windows hardware-driver assertion (other tests also require Windows DPAPI, native Windows binaries or a configured local model/browser). Windows CI must verify those paths.
+- Not yet implemented: independent parallel agent processes, OmniParser/UI-TARS runtime, background virtual desktop, speculative UI batching, script skill synthesis, OS-level sandbox, LoRA/GRPO training, complete trace/heartbeat telemetry, Telegram/WhatsApp connectors, full-duplex voice and real interactive desktop acceptance. See the V2 roadmap for details.
+
 # ULTRON Change Log
 
 All dates use Asia/Kolkata unless noted. Entries record the reason and result, not just the file names.
@@ -417,3 +479,48 @@ No provider credentials, model choice, Windows privilege level, kill-switch stat
 - After restart, Control Center health endpoint returned `ok=true`; watchdog was running. Direct registry check found `desktop_app_control` registered; app list returned 14 profiles; live Explorer inspection at HWND 592676 returned 23 UIA nodes.
 - Logs: `ultron-logs/archive/2d-app-control-capture-build.log`, `2d-app-control-native-test-final.log`, `2d-app-control-npm-test-final.log`, `hybrid-hostagent-final.log`.
 - No model/provider configuration was changed. No 3D/game-specific intelligence was added in this phase.
+
+
+## 2026-12-05 — ULTRON V2 single-brain alignment and CI repair
+
+- Fixed the malformed specialist-provider object closure in `providers.mjs` that caused the Windows Node syntax check to fail.
+- Made the MuJoCo Windows-only backend guard test skip on non-Windows runners; the latest Linux MuJoCo CI job passed after this change.
+- Corrected the Memory Gateway duplicate export detected by the next Windows CI run.
+- Removed the provisional async worker-actor implementation and restored the single sequential Mission Supervisor budget (`maxSubagents: 1`). Parallel local LLM worker execution is intentionally not part of the 8 GB single-brain target.
+- Standardized local specialist roles to one canonical Brain Model. Fast/deep are prompt/reasoning modes over the same model. Removed separate fast/analysis model inputs from Control Center settings, removed per-role local model overrides from the persisted provider configuration, and disabled automatic switching/download fallback when the selected model does not fit.
+- Reused Ollama's existing `OLLAMA_MAX_LOADED_MODELS=1` and `OLLAMA_NUM_PARALLEL=1` startup limits; added stale resident model reconciliation before local inference.
+- Added a validated live remaining-DAG re-planning hook for safe idempotent L0/L1 analysis work. It remains a prototype until failure-injection tests and real acceptance pass.
+- Excluded background PiP/virtual desktop by owner decision. ULTRON continues to operate in the logged-in interactive Windows session through one Desktop Actor.
+- Updated README, local LLM guide, full operator architecture, owner agent contract and V2 roadmap to reflect the single-brain design.
+- Validation status at commit time: CI caught and led to fixes for the provider syntax issue and duplicate export; final integrated test suite is still pending. Do not report V2 as complete until the Windows build, JavaScript/Python/native suites and real desktop acceptance pass.
+
+
+## 2026-12-05 — Windows native build and DPAPI CI diagnosis
+
+- The Windows CI run after the WASAPI UUID change compiled all native C++20 targets and passed the native C++ test executable. The Linux OSMesa MuJoCo suite also passed.
+- The Windows run passed Python compile and Antigravity integration tests. The JavaScript suite passed the single-brain specialist and live re-planner tests, then stopped in the DPAPI integration test because the hosted runner could not load `Microsoft.PowerShell.Security`.
+- Updated the DPAPI integration test to report an explicit SKIP when that PowerShell security module is unavailable. Production secret storage remains Windows DPAPI-only; no plaintext fallback was added. The owner's actual Windows installation must still run and pass the DPAPI round-trip test.
+- Next validation must rerun the full Windows CI after this test adjustment; do not mark the suite green until the new run completes.
+
+
+## 2026-12-05 — Single-Brain operating constitution and modality policy
+
+- Added a versioned ULTRON Operating Constitution and applied it to the primary assistant and sequential specialist mission turns. It defines stable identity, decision priorities, observe-plan-act-verify checkpoints, permission boundaries, evidence handling, recovery and verified learning. It describes an engineering policy/state model, not consciousness.
+- Updated assistant memory context to expose memory verification state and confidence, filter rejected/superseded records, and include related memory triples as context rather than authorization.
+- Disabled default Ollama embedding-model selection. FTS5 plus bilingual lexical/character n-gram retrieval and SQLite relationship triples remain the default; vector embeddings require an explicitly configured embedding model.
+- Disabled default Mirage auxiliary vision inference/download. Cached auxiliary use and first-time download require separate explicit environment opt-ins.
+- Disabled default faster-whisper STT model loading/download. Windows SAPI fallback remains for supported English modes; Bengali/mixed-language local Whisper STT requires explicit `ULTRON_ENABLE_AUXILIARY_STT_MODEL=1`.
+- Updated Control Center and native desktop UI messaging so all local roles clearly share one Brain Model and optional modality-specific model downloads are identified as auxiliary.
+- Added Windows CI regression coverage for Mirage and Whisper no-download defaults. CI results are pending; real interactive Windows acceptance and owner-host DPAPI round-trip remain required.
+
+## 2026-12-05 — Persistent Highest-privilege startup policy
+
+- Replaced the optional startup privilege selector with a single owner-session policy: the `ULTRON-AI` and `ULTRON-AI-Restart` scheduled tasks are registered for the same interactive Windows user at `RunLevel Highest`.
+- Startup registration requests standard Windows UAC consent when it is not already elevated, preserves the original caller SID, and refuses to register ULTRON under a different administrator account.
+- Registration and launch both require the same owner account to belong to the local Administrators group; Highest alone cannot elevate a standard account. The launcher validates both startup and restart tasks for the same user SID, `Interactive` logon type and `Highest` run level before using them.
+- Guarded restart now validates the same-user SID and Highest restart task, verifies that the restarted API becomes freshly healthy, and uses a same-SID UAC fallback when the persistent restart task is invalid.
+- Added `launch-ultron.ps1`: it verifies task identity, `Highest` run level and start action; repairs a missing/misconfigured task through the normal UAC flow; then launches ULTRON through the elevated scheduled task or current elevated owner session.
+- Updated `ULTRON.bat` to use the verified launcher and added `verify-admin-startup.ps1` to inspect both tasks and the separate LocalSystem Broker service.
+- Added `admin-startup-policy.test.mjs` and integrated it into `npm run check`, `npm test` and `npm run test:v2`. The regression test also asserts the privileged Broker allowlist and owner-confirmation gate remain present.
+- UAC, secure desktop and explicit owner confirmation remain enabled. A standard Windows account is not promoted; the same owner account must already be a member of Administrators. The separate LocalSystem Broker remains independently installed and narrowly allowlisted.
+- Updated README, Windows install guide and Bengali quick-start guide. Hosted CI and live owner-PC verification are pending; no claim is made that the user's scheduled tasks or Broker have already been changed.

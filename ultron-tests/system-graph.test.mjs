@@ -22,7 +22,35 @@ assert.ok(svg.includes("ULTRON BRAIN"), "SVG should identify the ULTRON brain");
 for (const name of ["system_graph_status", "system_graph_search", "system_graph_rebuild"]) {
   assert.ok(toolDefinitions.some(x => x.function?.name === name), name + " should be registered");
 }
-const toolSearch = await executeTool("system_graph_search", { query: "Control Center API", limit: 5 });
+const traceId = "system-graph-test-trace";
+const missionId = "system-graph-test-mission";
+const toolSearch = await executeTool(
+  "system_graph_search",
+  { query: "Control Center API", limit: 5 },
+  { traceId, missionId }
+);
 assert.ok(Array.isArray(toolSearch), "agent tool should return search results");
+assert.ok(toolSearch.execution?.traceId, "tool execution should expose a trace identifier");
+const latestGraphStatus = await getSystemGraphStatus();
+const latestOperation = latestGraphStatus.operationalState.recentOperations[0];
+assert.equal(latestOperation.traceId, traceId);
+assert.equal(latestOperation.missionId, missionId);
+assert.equal(latestOperation.toolName, "system_graph_search");
+assert.equal(latestOperation.status, "unverified");
+assert.equal(latestOperation.verification.postconditionVerified, false);
+assert.equal(typeof latestOperation.durationMs, "number");
+
+const privateMarker = "SHOULD_NOT_APPEAR_IN_TRACE";
+await assert.rejects(() => executeTool(
+  "unknown_tool_for_trace_test",
+  { secretLikeArgument: privateMarker },
+  { traceId: "system-graph-error-trace" }
+));
+const failedTrace = (await getSystemGraphStatus()).operationalState.recentOperations[0];
+assert.equal(failedTrace.traceId, "system-graph-error-trace");
+assert.equal(failedTrace.status, "execution_failed");
+assert.equal(failedTrace.errorCode, "operation_error");
+assert.equal(failedTrace.error, undefined);
+assert.equal(JSON.stringify(failedTrace).includes(privateMarker), false);
 
 console.log("ULTRON system graph tests passed:", JSON.stringify(status.stats));

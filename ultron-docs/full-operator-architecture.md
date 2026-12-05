@@ -54,19 +54,23 @@ Do not create a replacement project or move vendor-managed runtime files.
 - Mission creation, status, history, task evidence, approvals, rollback, settings and logs.
 - Local loopback binding; no public exposure by default.
 
-### 3.2 Intelligence plane
-- Main LLM via cloud or optional small local model.
-- Planner, researcher, engineer, Windows operator, system operator, recovery, security, memory and verifier roles.
-- Provider selection based on task type, data sensitivity, cost and resource budget.
+### 3.2 Intelligence plane — single Brain Model
+- One canonical local Brain Model is configured and used for every local reasoning role. Do not download or route to separate fast, planner, vision, coding or analysis models.
+- `fast`, `planner`, `deep`, `vision` and `engineer` are logical cognitive modes: distinct prompts, tool permissions, context budgets and reasoning effort over the same model weights.
+- Tier 0 deterministic macros handle eligible tasks without invoking the model. Tier 1 and Tier 2 differ in reasoning depth, not model identity.
+- On the 8 GB host, keep one local model resident and one generation slot. Serialize model inference and mission role turns; do not build a parallel LLM worker swarm.
+- An explicitly configured Cloud provider may be used as a separate service, but it is not another downloaded local brain and must follow the selected privacy/provider mode.
 - All model output is untrusted until validated by schemas and policy.
 
 ### 3.3 Mission plane
 - Goal parser and acceptance criteria.
-- Task DAG scheduler with dependencies.
+- Task DAG scheduler with dependencies and safe remaining-plan re-planning.
+- One sequential reasoning/mission executor; the DAG expresses dependency and recovery order, not a requirement for parallel LLM agents.
 - Idempotency and retry metadata.
 - Persistent state transitions and checkpoints.
-- Deadline, token, memory, concurrency and retry budgets.
+- Deadline, token, memory, single-inference and retry budgets.
 - Resume after app crash or Windows restart.
+- Independent read-only I/O may be batched only when it does not create concurrent local model inference or competing desktop input.
 
 ### 3.4 Policy plane
 - L0-L5 tier classifier.
@@ -85,7 +89,13 @@ Do not create a replacement project or move vendor-managed runtime files.
 - Browser adapter.
 - One desktop input lock and one action queue.
 
-### 3.6 Learning plane
+### 3.6 Agent operating constitution (“mentality”)
+- Maintain one versioned, owner-approved operating constitution: identity, mission, priorities, privacy rules, permission tiers, uncertainty policy, recovery style and learning limits.
+- Maintain explicit runtime state: active goal, current plan, observed Windows/app state, confidence, constraints, pending approvals and checkpoint.
+- The model proposes interpretations and plans; deterministic policy, mission state and verification govern what ULTRON may execute.
+- “Mentality” means stable decision policy and persistent working state; it is not a claim of consciousness or human-like feelings.
+
+### 3.7 Learning plane
 - Personal, episodic, semantic, procedural, failure memory.
 - Workflow distillation.
 - Sandboxed skill proposal and benchmark.

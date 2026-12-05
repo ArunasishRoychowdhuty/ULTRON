@@ -358,8 +358,6 @@ function renderSettings() {
   const p = state.data?.providers; if (!p) return;
   $("#provider-mode").value = p.mode || "hybrid"; $("#cloud-base").value = p.cloud.apiBase || ""; $("#cloud-model").value = p.cloud.model || "";
   $("#local-base").value = p.local.apiBase || ""; $("#local-model").value = p.local.model || "";
-  $("#local-fast-model").value = p.local.fastModel || p.local.model || "";
-  $("#local-analysis-model").value = p.local.analysisModel || "";
   $("#cloud-state").textContent = p.cloud.configured ? "CONFIGURED" : "NOT SET"; $("#cloud-state").classList.toggle("ready", p.cloud.configured);
   $("#local-state").textContent = p.local.configured ? "CONFIGURED" : "OPTIONAL"; $("#local-state").classList.toggle("ready", p.local.configured);
 }
@@ -780,7 +778,7 @@ if (probeLocalBtn) {
           const free = Number.isFinite(Number(m.availableMemoryMB)) ? Math.round(Number(m.availableMemoryMB)) + " MB free" : "free RAM unknown";
           return '<div class="hardware-detail"><span>' + esc(label + " · " + (m.model || "not configured")) + '</span><strong>' + esc(status + " · " + size + " · " + free) + '</strong></div>';
         };
-        readinessEl.innerHTML = renderRole("FAST / TOOL", roleReadiness.fast) + renderRole("ANALYSIS / REASONING", roleReadiness.analysis);
+        readinessEl.innerHTML = renderRole("SINGLE SHARED BRAIN", roleReadiness.primary);
       }
       if (disc.found && disc.apiBase) {
         $("#local-base").value = disc.apiBase;
@@ -1103,7 +1101,7 @@ $("#create-skill-btn").addEventListener("click", async () => {
 });
 $("#save-settings-btn").addEventListener("click", async () => {
   const b = $("#save-settings-btn"); b.disabled = true; b.textContent = "Saving…";
-  try { await api("/api/providers", { method: "POST", body: JSON.stringify({ mode: $("#provider-mode").value, cloud: { apiBase: $("#cloud-base").value, model: $("#cloud-model").value, apiKey: $("#cloud-key").value }, local: { apiBase: $("#local-base").value, model: $("#local-model").value, fastModel: $("#local-fast-model").value, analysisModel: $("#local-analysis-model").value, apiKey: $("#local-key").value } }) }); $("#cloud-key").value = ""; $("#local-key").value = ""; $("#settings-result").textContent = "Saved. API keys are encrypted for this Windows user."; await refresh(); toast("Model settings saved."); }
+  try { await api("/api/providers", { method: "POST", body: JSON.stringify({ mode: $("#provider-mode").value, cloud: { apiBase: $("#cloud-base").value, model: $("#cloud-model").value, apiKey: $("#cloud-key").value }, local: { apiBase: $("#local-base").value, model: $("#local-model").value, apiKey: $("#local-key").value } }) }); $("#cloud-key").value = ""; $("#local-key").value = ""; $("#settings-result").textContent = "Saved. API keys are encrypted for this Windows user."; await refresh(); toast("Model settings saved."); }
   catch (e) { $("#settings-result").textContent = e.message; toast(e.message); } finally { b.disabled = false; b.textContent = "Save model settings"; }
 });
 $$("[data-app]").forEach(b => b.addEventListener("click", async () => { const r = $("#computer-result"); r.textContent = "Launching " + b.dataset.app + "…"; try { await api("/api/computer/launch", { method: "POST", body: JSON.stringify({ app: b.dataset.app }) }); r.textContent = b.dataset.app + " launch request sent."; toast("Application launched."); } catch (e) { r.textContent = e.message; toast(e.message); } }));
@@ -1526,7 +1524,7 @@ function connectVoiceSse() {
   es.onopen = () => {
     voiceState.sseConnected = true;
     if (voiceState.mode === "always_on" || voiceState.mode === "standby") {
-      setVoicePipeline(voiceState.daemonReady ? "listening" : "starting", voiceState.daemonReady ? "Local voice stream connected." : "Voice stream connected. Loading speech model...");
+      setVoicePipeline(voiceState.daemonReady ? "listening" : "starting", d.modelStatus === "disabled_auxiliary_model" ? "Mic active. Auxiliary Whisper download is disabled; Windows SAPI fallback is available for supported languages." : (voiceState.daemonReady ? "Local voice stream connected." : "Voice stream connected. Starting microphone..."));
     }
   };
   es.addEventListener("level", e => {
@@ -1538,22 +1536,25 @@ function connectVoiceSse() {
   es.addEventListener("status", e => {
     try {
       const d = JSON.parse(e.data);
-      voiceState.daemonReady = d.modelStatus === "ready";
+      voiceState.daemonReady = d.modelStatus === "ready" || d.modelStatus === "disabled_auxiliary_model";
       if (d.activeDevice?.name) {
         const badge = $("#voice-hw-badge");
         if (badge) badge.textContent = "Mic | " + d.activeDevice.name;
       }
       if (voiceState.mode === "always_on" || voiceState.mode === "standby") {
-        setVoicePipeline(voiceState.daemonReady ? "listening" : "starting", voiceState.daemonReady ? "Local microphone connected and ready." : "Waiting for local speech model.");
+        setVoicePipeline(voiceState.daemonReady ? "listening" : "starting", d.modelStatus === "disabled_auxiliary_model" ? "Microphone active. Whisper is disabled by the one-model policy; English Windows SAPI fallback is available." : (voiceState.daemonReady ? "Local microphone connected and ready." : "Starting microphone..."));
       }
     } catch {}
   });
   es.addEventListener("model_status", e => {
     try {
       const d = JSON.parse(e.data);
-      if (d.status === "ready") {
+      if (d.status === "disabled_auxiliary_model") {
         voiceState.daemonReady = true;
-        setVoicePipeline("listening", "Local Whisper " + (d.model || "base") + " is ready. Speak in Bengali or English.");
+        setVoicePipeline("listening", "Auxiliary Whisper STT is disabled to keep one local Brain Model. Windows SAPI fallback supports English; Bengali STT needs explicit auxiliary-model opt-in.");
+      } else if (d.status === "ready") {
+        voiceState.daemonReady = true;
+        setVoicePipeline("listening", "Optional Whisper " + (d.model || "tiny") + " STT model is ready. Speak in Bengali or English.");
       } else if (d.status === "loading") {
         voiceState.daemonReady = false;
         setVoicePipeline("starting", "Loading local speech model " + (d.model || "") + "...");
@@ -1584,7 +1585,7 @@ function connectVoiceSse() {
       if (!key || (key === voiceState.lastFinalKey && (Date.now() - voiceState.lastFinalAt) < 1600)) return;
       voiceState.lastFinalKey = key;
       voiceState.lastFinalAt = Date.now();
-      setVoicePipeline("captured", "Speech recognized by local Whisper. Delivering to the AI brain...");
+      setVoicePipeline("captured", "Speech transcription received. Delivering to the single Brain Model...");
       applyVoiceEntry(entry).catch(error => setVoicePipeline("error", String(error?.message || error)));
     } catch (error) {
       setVoicePipeline("error", String(error?.message || error));
@@ -1640,7 +1641,7 @@ async function setVoiceMode(mode, { persist = true } = {}) {
   } else if (next === "muted") {
     setVoicePipeline("muted", "Microphone is disabled. Tap the core to resume.");
   } else {
-    setVoicePipeline("starting", "Starting Windows microphone and local Whisper...");
+    setVoicePipeline("starting", "Starting Windows microphone; auxiliary Whisper STT is disabled by default...");
   }
 
   try {
@@ -1649,7 +1650,7 @@ async function setVoiceMode(mode, { persist = true } = {}) {
       body: JSON.stringify({
         mode: next,
         language: voiceState.language,
-        whisperModel: "base",
+        whisperModel: "tiny",
         autoSend: voiceState.autoSend,
         useHardwareDaemon: next === "always_on" || next === "standby"
       })
@@ -1659,7 +1660,9 @@ async function setVoiceMode(mode, { persist = true } = {}) {
       connectVoiceSse();
       await refreshWindowsMicInfo();
       setVoicePipeline(voiceState.daemonReady ? "listening" : "starting",
-        voiceState.daemonReady ? "Local Whisper ready. Speak in Bengali, English or mixed language." : "Microphone started. Waiting for speech model to load...");
+        status.modelStatus === "disabled_auxiliary_model"
+          ? "Microphone started. Windows SAPI fallback is available for English; auxiliary Whisper STT is disabled."
+          : (voiceState.daemonReady ? "Optional Whisper STT ready." : "Microphone started. Initializing speech input..."));
     }
   } catch (error) {
     voiceState.mode = "off";
@@ -1946,9 +1949,10 @@ $("#embed-backfill-btn")?.addEventListener("click", async () => {
   if (btn) { btn.disabled = true; btn.textContent = "Indexing…"; }
   try {
     const r = await api("/api/memory/embed-backfill", { method: "POST", body: JSON.stringify({ limit: 50 }) });
-    toast("Vector memory indexed: " + (r.totalEmbedded || 0) + " records (" + (r.model || "all-minilm") + ").");
+    if (r.disabled) toast("FTS5-only memory is active. Set ULTRON_EMBED_MODEL explicitly to enable a separate embedding model.");
+    else toast("Optional vector memory indexed: " + (r.totalEmbedded || 0) + " records (" + (r.model || "configured embedding model") + ").");
   } catch (e) { toast(e.message); } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "Index Vector Memory (all-minilm)"; }
+    if (btn) { btn.disabled = false; btn.textContent = "Vector Embeddings (optional second model)"; }
   }
 });
 

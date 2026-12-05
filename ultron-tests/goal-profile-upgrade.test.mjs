@@ -87,7 +87,7 @@ try {
   assert.ok(browserOpenDef?.function?.parameters?.properties?.visible, "browser_open should expose visible flag");
   assert.ok(browserOpenDef?.function?.parameters?.properties?.persistentProfile, "browser_open should expose persistentProfile flag");
 
-  // 6. True Vector Embeddings (all-minilm via Ollama) + Autopilot Scheduled Mission tick
+  // 6. Vector retrieval can be tested with supplied embeddings without downloading a second model
   const vecMem = await addMemoryRecord({
     text: "Dedicated Ryzen laptop runs ULTRON autonomous desktop workflows",
     category: "project",
@@ -95,11 +95,12 @@ try {
     source: "unit-test"
   });
   try {
-    const up = await upsertMemoryEmbedding(vecMem.id, vecMem.text);
-    assert.equal(up.ok, true, "Ollama all-minilm embedding should succeed");
-    assert.ok(up.dims >= 128, "all-minilm should return dense vector dimensions");
-    const vecSearch = await searchMemoryHybridVector("automated computer assistant on Ryzen hardware", { limit: 5 });
-    assert.equal(vecSearch.vectorUsed, true, "Hybrid vector search should use dense embeddings");
+    const testVector = Array.from({ length: 128 }, (_, index) => index === 7 ? 1 : 0);
+    const up = await upsertMemoryEmbedding(vecMem.id, vecMem.text, { model: "synthetic-test-embedding", vector: testVector });
+    assert.equal(up.ok, true, "Supplied test embedding should be stored without downloading a model");
+    assert.equal(up.dims, 128);
+    const vecSearch = await searchMemoryHybridVector("automated computer assistant on Ryzen hardware", { limit: 5, model: "synthetic-test-embedding", queryVector: testVector });
+    assert.equal(vecSearch.vectorUsed, true, "Hybrid vector search should use explicitly supplied embeddings");
     assert.ok(vecSearch.items.some(x => x.id === vecMem.id), "Dense vector search should recall semantically similar memory");
   } finally {
     await deleteMemoryRecord(vecMem.id);

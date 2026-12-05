@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 
 const tmpDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "ultron-local-llm-test-"));
 process.env.ULTRON_DATA_DIR = tmpDataDir;
+process.env.ULTRON_CLOUD_API_KEY = "MOCK-KEY";
 
 const { ensureStore, readJson } = await import("../ultron-core/ultron-memory/store.mjs");
 const { closeMemoryDb } = await import("../ultron-core/ultron-memory/memory-db.mjs");
@@ -128,7 +129,7 @@ try {
     await saveProviderConfig({
       mode: "hybrid",
       local: { apiBase: `http://127.0.0.1:${closedPort}/v1`, model: "qwen2.5:1.5b" },
-      cloud: { apiBase: mockModelsSrv.base, model: "gpt-fallback", apiKey: "MOCK-KEY" }
+      cloud: { apiBase: mockModelsSrv.base, model: "gpt-fallback", apiKey: "" }
     });
     const resolvedFallback = await resolveProvider("chat", { timeoutMs: 600 });
     assert.equal(resolvedFallback.provider, "cloud");
@@ -137,7 +138,7 @@ try {
     await saveProviderConfig({
       mode: "hybrid",
       local: { apiBase: fourOhFourSrv.base, model: "qwen2.5:1.5b" },
-      cloud: { apiBase: mockModelsSrv.base, model: "gpt-fallback", apiKey: "MOCK-KEY" }
+      cloud: { apiBase: mockModelsSrv.base, model: "gpt-fallback", apiKey: "" }
     });
     const resolved404Fallback = await resolveProvider("chat", { timeoutMs: 600 });
     assert.equal(resolved404Fallback.provider, "cloud");
@@ -145,7 +146,7 @@ try {
     await saveProviderConfig({
       mode: "hybrid",
       local: { apiBase: mockModelsSrv.base, model: "nonexistent-local-model" },
-      cloud: { apiBase: mockModelsSrv.base, model: "gpt-fallback", apiKey: "MOCK-KEY" }
+      cloud: { apiBase: mockModelsSrv.base, model: "gpt-fallback", apiKey: "" }
     });
     const resolvedMissingModelFallback = await resolveProvider("chat", { timeoutMs: 600 });
     assert.equal(resolvedMissingModelFallback.provider, "cloud");
@@ -154,14 +155,14 @@ try {
     await saveProviderConfig({
       mode: "local",
       local: { apiBase: `http://127.0.0.1:${closedPort}/v1`, model: "qwen2.5:1.5b" },
-      cloud: { apiBase: mockModelsSrv.base, model: "gpt-fallback", apiKey: "MOCK-KEY" }
+      cloud: { apiBase: mockModelsSrv.base, model: "gpt-fallback", apiKey: "" }
     });
     await assert.rejects(() => resolveProvider("chat", { timeoutMs: 600 }), /not ready/i);
 
     await saveProviderConfig({
       mode: "local",
       local: { apiBase: fourOhFourSrv.base, model: "qwen2.5:1.5b" },
-      cloud: { apiBase: mockModelsSrv.base, model: "gpt-fallback", apiKey: "MOCK-KEY" }
+      cloud: { apiBase: mockModelsSrv.base, model: "gpt-fallback", apiKey: "" }
     });
     await assert.rejects(() => resolveProvider("chat", { timeoutMs: 600 }), /not ready/i);
 
@@ -435,7 +436,7 @@ try {
     fitSrv.server.close();
   }
 
-  // 11. Dual-model automatic routing: fastModel (tool calling) vs analysisModel (Bengali / deep analysis)
+  // 11. Single-brain routing: logical fast/deep modes use the same downloaded model
   const fastChoice = selectLocalModelForTask({
     text: "Check my PC RAM status",
     kind: "chat",
@@ -468,7 +469,7 @@ try {
     kind: "chat",
     local: { model: "openbmb/minicpm5-2b:latest", fastModel: "openbmb/minicpm5-2b:latest", analysisModel: "qwen3.5:2b-q4_K_M" }
   });
-  assert.equal(bengaliChoice.model, "qwen3.5:2b-q4_K_M");
+  assert.equal(bengaliChoice.model, "openbmb/minicpm5-2b:latest");
   assert.equal(bengaliChoice.role, "analysis");
 
   const deepChoice = selectLocalModelForTask({
@@ -476,7 +477,7 @@ try {
     kind: "research",
     local: { model: "openbmb/minicpm5-2b:latest", fastModel: "openbmb/minicpm5-2b:latest", analysisModel: "qwen3.5:2b-q4_K_M" }
   });
-  assert.equal(deepChoice.model, "qwen3.5:2b-q4_K_M");
+  assert.equal(deepChoice.model, "openbmb/minicpm5-2b:latest");
   assert.equal(deepChoice.role, "analysis");
   assert.equal(deepChoice.reasoningMode, "low");
 
@@ -521,8 +522,8 @@ try {
       maxSafeModelMB: 2000, availableMemoryMB: 3000, reserveMemoryMB: 512
     });
     assert.equal(safeBengaliRoute.model, "openbmb/minicpm5-2b:latest");
-    assert.equal(safeBengaliRoute.selectedRole, "fast");
-    assert.equal(safeBengaliRoute.routingReason, "oversized_model_safe_fallback");
+    assert.equal(safeBengaliRoute.selectedRole, "analysis");
+    assert.equal(safeBengaliRoute.routingReason, "single_model_deep_reasoning");
     assert.equal(safeBengaliRoute.modelFit.fitsRam, true);
     const longOperationalRoute = await resolveProvider("chat", {
       text: "Current PC telemetry request; ".repeat(12),
@@ -567,7 +568,7 @@ try {
     assert.equal(rFast.model, "openbmb/minicpm5-2b:latest");
     assert.equal(rFast.routing.role, "fast");
     const rAnalysis = await runAssistantTurn({ text: "আমার ল্যাপটপের মেমরি কেন কম তা বিস্তারিত analyze করো", providerKind: "research" });
-    assert.equal(rAnalysis.model, "qwen3.5:2b-q4_K_M");
+    assert.equal(rAnalysis.model, "openbmb/minicpm5-2b:latest");
     assert.equal(rAnalysis.routing.role, "analysis");
     assert.equal(dualSeen[0].effort, "none");
     assert.equal(dualSeen[1].effort, "low");
@@ -575,7 +576,7 @@ try {
     dualSrv.server.close();
   }
 
-  // 12. Loaded Ollama /api/ps avoids double-counting RAM + discovered low-RAM fallback
+  // 12. Loaded Ollama /api/ps is reconciled; a single brain that no longer fits fails closed
   let psModels = [{ name: "openbmb/minicpm5-2b:latest", size: 1500 * 1024 * 1024 }];
   const psFallbackSrv = await startMockServer(async (req, res) => {
     if (req.url === "/v1/models") {
@@ -601,6 +602,13 @@ try {
       res.end(JSON.stringify({ models: psModels }));
       return;
     }
+    if (req.method === "POST" && req.url === "/api/generate") {
+      for await (const _chunk of req) {}
+      psModels = [];
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ done: true }));
+      return;
+    }
     res.writeHead(404).end();
   });
   try {
@@ -620,25 +628,26 @@ try {
       },
       cloud: { apiBase: "", model: "", apiKey: "" }
     });
-    const warmFallback = await resolveProvider("chat", {
-      text: "hello",
-      maxSafeModelMB: 3100, availableMemoryMB: 900, reserveMemoryMB: 512
-    });
-    assert.equal(warmFallback.model, "openbmb/minicpm5-2b:latest");
-    assert.equal(warmFallback.routingReason, "low_ram_discovered_fallback");
+    await assert.rejects(
+      resolveProvider("chat", {
+        text: "hello",
+        maxSafeModelMB: 3100, availableMemoryMB: 900, reserveMemoryMB: 512
+      }),
+      /configured single brain model .* does not fit currently available free RAM/i
+    );
     psModels = [];
-    const coldFallback = await resolveProvider("chat", {
-      text: "hello",
-      maxSafeModelMB: 3100, availableMemoryMB: 900, reserveMemoryMB: 512
-    });
-    assert.equal(coldFallback.model, "smollm2:135m");
-    assert.equal(coldFallback.routingReason, "low_ram_discovered_fallback");
-    assert.equal(coldFallback.modelFit.fitsRam, true);
+    await assert.rejects(
+      resolveProvider("chat", {
+        text: "hello",
+        maxSafeModelMB: 3100, availableMemoryMB: 900, reserveMemoryMB: 512
+      }),
+      /will not silently switch to or download another model/i
+    );
   } finally {
     psFallbackSrv.server.close();
   }
 
-  console.log("PASS: ultron-engines/ultron-local-llm, providers.mjs local probe/fallback/dual-routing, agents.mjs JSON/XML tool-call fallback, and multi-agent local pipeline.");
+  console.log("PASS: ultron-engines/ultron-local-llm, providers.mjs local probe/single-brain-routing, agents.mjs JSON/XML tool-call fallback, and multi-agent local pipeline.");
 } finally {
   closeMemoryDb();
   await fs.rm(tmpDataDir, { recursive: true, force: true }).catch(() => {});

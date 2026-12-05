@@ -7,10 +7,11 @@ ULTRON is the product and the project identity. Its dashboard, orchestration cor
 ## System modules
 
 - **Control Center (`ultron-apps/`)** — local HTTP dashboard (`:8765`) plus native lightweight Python desktop overlay (`ultron-desktop-ui`) for chat, tasks, memory, skills, model settings and owner-approved file proposals.
-- **Core Orchestrator (`ultron-core/`)** — primary live chat/tool orchestrator (`ultron-orchestrator/agents.mjs` invoked by `POST /api/chat`), Model Router, persistent 5-tier SQLite+FTS5 memory, mission supervisor, bounded Windows desktop control and unified tools.
+- **Core Orchestrator (`ultron-core/`)** — primary live chat/tool orchestrator with five logical specialist roles backed by one shared Brain Model, persistent 5-tier SQLite+FTS5 memory, unified Memory Gateway, schema-validated goal DAG planning, mission supervisor, bounded Windows desktop control and unified tools.
 - **2D Desktop App Control (`ultron-core/ultron-app-adapters/desktop-control.mjs`)** — universal HWND-targeted, UIA-first control for registered apps and other visible Windows windows; bounded keyboard/mouse fallback and post-action state checks.
 - **Assistant Runtime (`ultron-engines/ultron-assistant-runtime/`)** — separately installed Hermes CLI runtime synchronized with ULTRON memory/skills and MCP; it is a separate companion runtime, not the Control Center's default `POST /api/chat` engine.
-- **Local LLM Engine (`ultron-engines/ultron-local-llm/`)** — local server probe/profile helpers; the Tier 0 → Tier 1 → Tier 2 hybrid streamer (`hybrid-streamer.mjs`) is currently an experimental library helper and is not active in default Control Center chat.
+- **Local LLM Engine (`ultron-engines/ultron-local-llm/`)** — local server probe/profile helpers for one configured local Brain Model. Tier 0 deterministic macros run without an LLM; Tier 1 fast/tool and Tier 2 deep reasoning are modes of the same model, selected by role prompts and reasoning budgets. Ollama is configured for one loaded model and one generation slot (`OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_NUM_PARALLEL=1`). The optional C++ GGUF streamer is a bounded file pre-warming/header utility, not a replacement inference engine.
+- **Windows Native Engine (`ultron-engines/ultron-windows-native/`)** — C++20 user-mode fast path for Win32 window/input, UI Automation, audio, camera and hardware inventory APIs. Typed native APIs are preferred over shell spawning for low-level OS operations. Assembly is not used as a shortcut to hardware access; it is considered only for profiled CPU-bound kernels when a benchmark-backed SIMD/assembly implementation beats the portable C++ path.
 - **ULTRON Engineering Engine (`ultron-engines/ultron-code-engine/`)** — specialist coding/research runtime behind a ULTRON-owned local stdio MCP bridge (`mcp-server.mjs`). It supports read-only inspection and sandboxed change proposals that are staged for owner approval.
 - **Integrations** — MCP and messaging connector slots. Telegram and WhatsApp are documentation placeholders and are not connected.
 - **Skills** — reusable ULTRON workflows and the engineering delegation policy.
@@ -24,10 +25,16 @@ Requirements: Windows 10/11 and Node.js 22 or later.
 Set-Location "$env:USERPROFILE\ULTRON"
 npm run check
 npm run self-test
-.\ultron-scripts\start-ultron.ps1
+.\ultron-scripts\launch-ultron.ps1
 ```
 
-Open **http://127.0.0.1:8765**. The Control Center listens on loopback only.
+The launcher registers and verifies a per-user **Interactive / Highest** logon task through the normal Windows UAC consent flow when needed. Subsequent logons start ULTRON with the highest token available to that same Windows account, without asking for UAC consent on every logon. Open **http://127.0.0.1:8765**. The Control Center listens on loopback only.
+
+Verify the persistent startup configuration:
+
+```powershell
+.\ultron-scripts\verify-admin-startup.ps1
+```
 
 To run in the foreground:
 
@@ -53,7 +60,7 @@ To stop ULTRON and its watchdog with verified process checks:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\ultron-scripts\stop-ultron.ps1
 ```
 
-These commands use a process-scoped execution-policy override; they do not change the machine-wide PowerShell policy. Keep the Control Center running as the normal user. The separate Privileged OS Broker retains its own protected service boundary.
+These commands use a process-scoped execution-policy override; they do not change the machine-wide PowerShell policy. ULTRON's Control Center and Desktop Companion run in the logged-in owner's interactive session with the **Highest available token** when the owner's Windows account is a member of Administrators. The separately installed Privileged OS Broker remains a protected LocalSystem service with a narrow typed action allowlist. UAC, secure desktop protections and explicit owner confirmation for privileged mutations remain enabled; this is not unrestricted SYSTEM access.
 
 ## First-time setup
 
@@ -61,7 +68,7 @@ These commands use a process-scoped execution-policy override; they do not chang
 2. Configure the assistant runtime locally with its own setup/login command. Never paste API keys into chat or commit them to this repository.
 3. Register the engineering bridge with the assistant runtime using the steps in [MCP integration](ultron-integrations/ultron-mcp/README.md).
 4. Install the ULTRON engineering skill using [the skill guide](ultron-skills/engineering/SKILL.md).
-5. Keep Telegram and WhatsApp marked disconnected until their credentials and privacy policies are configured.
+5. Telegram and WhatsApp integrations are intentionally excluded from this V2 scope and remain disconnected.
 
 ## Safe engineering workflow
 
@@ -115,6 +122,12 @@ The target PC has a Ryzen 5 5500U, 8 GB RAM and integrated Radeon graphics. Use 
 - The messenger connectors are not configured.
 - 24/7 availability requires a powered-on PC, an active Windows session, a configured model provider and a separately verified gateway/startup setup.
 - This is a local single-user prototype, not a hardened public or multi-user service.
+
+## ULTRON V2 upgrade foundations
+
+The `ultron-v2` branch adds a unified Memory Gateway (metadata and relationship triples), configurable fast/planner/deep/vision/engineer model roles, schema-constrained DAG validation with deterministic fallback, and a shared tool execution/evidence contract with trace IDs. Model-generated planning is opt-in (`ULTRON_DYNAMIC_DAG_PLANNER=1`). These are foundations, not a claim that every planned V2 capability is complete.
+
+Read [ULTRON V2 Master Upgrade Roadmap](ultron-docs/roadmaps/ULTRON-V2-MASTER-UPGRADE.md) for the per-item implementation status and acceptance gates. Run `npm run test:v2` for the focused cross-platform V2 checks.
 
 ## ULTRON Full Operator architecture
 

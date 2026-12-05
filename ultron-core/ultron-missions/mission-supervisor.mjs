@@ -6,12 +6,11 @@ import { DATA_ROOT, updateJson, logEvent } from "../ultron-memory/store.mjs";
 import {
   getMemoryDb,
   appendAuditEntry,
-  recordEpisodicMemory,
-  recordFailureMemory,
   acquireMissionLease,
   renewMissionLease,
   releaseMissionLease
 } from "../ultron-memory/memory-db.mjs";
+import { recordEpisodicExperience, recordFailureExperience } from "../ultron-memory/memory-gateway.mjs";
 import { getRecoveryStrategyCandidates, registerLearnedRecoveryStrategy, recordRecoveryOutcome } from "../ultron-orchestrator/adaptive-recovery.mjs";
 
 const activeAbortControllers = new Map();
@@ -184,6 +183,8 @@ export function createMission({
       idempotent: Boolean(n.idempotent),
       preconditions: Array.isArray(n.preconditions) ? n.preconditions : [],
       postconditions: Array.isArray(n.postconditions) ? n.postconditions : [],
+      riskTier: String(n.riskTier || riskTier || "L1"),
+      approvalRequired: n.approvalRequired === true,
       output: null
     };
     insertNode.run(
@@ -436,6 +437,99 @@ export async function cancelMission(missionId, reason = "Cancelled by owner.") {
   return updated;
 }
 
+
+function applyReplannedDag(missionId, mission, proposedNodes) {
+  if (!Array.isArray(proposedNodes) || proposedNodes.length < 1 || proposedNodes.length > 12) {
+    throw new Error("Re-planned DAG must contain between 1 and 12 nodes.");
+  }
+  const completed = new Map((mission?.dagNodes || [])
+    .filter(node => node.status === "completed")
+    .map(node => [node.nodeId, node]));
+  const allowedRoles = new Set(["planner", "researcher", "reviewer", "verifier", "security", "learning", "orchestrator"]);
+  const ids = new Set(completed.keys());
+  const pending = [];
+
+  for (const raw of proposedNodes) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new Error("Re-planned DAG contains an invalid node.");
+    }
+    const nodeId = String(raw.nodeId || "").trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(nodeId)) {
+      throw new Error("Re-planned DAG contains an invalid node ID.");
+    }
+    if (completed.has(nodeId)) continue;
+    if (ids.has(nodeId)) throw new Error("Re-planned DAG contains a duplicate node ID: " + nodeId);
+    ids.add(nodeId);
+    const role = String(raw.role || "").toLowerCase();
+    const riskTier = String(raw.riskTier || "L1").toUpperCase();
+    const dependsOn = Array.isArray(raw.dependsOn) ? [...new Set(raw.dependsOn.map(String))] : [];
+    if (!allowedRoles.has(role)) throw new Error("Re-planned node role is not eligible for automatic execution: " + role);
+    if (raw.idempotent !== true || !["L0", "L1"].includes(riskTier) || raw.approvalRequired === true) {
+      throw new Error("Automatic re-planning only accepts idempotent L0/L1 analysis tasks.");
+    }
+    pending.push({
+      nodeId,
+      title: String(raw.title || nodeId).trim().slice(0, 140),
+      role,
+      riskTier,
+      dependsOn,
+      preconditions: Array.isArray(raw.preconditions) ? raw.preconditions.map(String).slice(0, 10) : [],
+      postconditions: Array.isArray(raw.postconditions) ? raw.postconditions.map(String).slice(0, 10) : []
+    });
+  }
+
+  if (!pending.length) throw new Error("Re-planner returned no remaining executable nodes.");
+  for (const node of pending) {
+    for (const dependency of node.dependsOn) {
+      if (!ids.has(dependency)) throw new Error("Re-planned node '" + node.nodeId + "' depends on unknown node '" + dependency + "'.");
+      if (dependency === node.nodeId) throw new Error("Re-planned node cannot depend on itself.");
+    }
+  }
+
+  const indegree = new Map(pending.map(node => [node.nodeId, node.dependsOn.filter(dep => !completed.has(dep)).length]));
+  const queue = pending.filter(node => indegree.get(node.nodeId) === 0).map(node => node.nodeId);
+  let visited = 0;
+  while (queue.length) {
+    const id = queue.shift();
+    visited++;
+    for (const node of pending) {
+      if (!node.dependsOn.includes(id)) continue;
+      const next = indegree.get(node.nodeId) - 1;
+      indegree.set(node.nodeId, next);
+      if (next === 0) queue.push(node.nodeId);
+    }
+  }
+  if (visited !== pending.length) throw new Error("Re-planned DAG contains a dependency cycle.");
+
+  const db = getMemoryDb();
+  db.prepare("DELETE FROM task_dag WHERE task_id = ? AND status <> 'completed'").run(String(missionId));
+  const insert = db.prepare(
+    "INSERT INTO task_dag (task_id, node_id, title, role, depends_on, status, checkpoint_json, attempts, updated_at) " +
+    "VALUES (?, ?, ?, ?, ?, 'pending', ?, 0, ?)"
+  );
+  const now = nowIso();
+  for (const node of pending) {
+    insert.run(
+      String(missionId),
+      node.nodeId,
+      node.title,
+      node.role,
+      JSON.stringify(node.dependsOn),
+      JSON.stringify({
+        idempotent: true,
+        preconditions: node.preconditions,
+        postconditions: node.postconditions,
+        riskTier: node.riskTier,
+        approvalRequired: false,
+        output: null,
+        replanned: true
+      }),
+      now
+    );
+  }
+  return { inserted: pending.length, retainedCompleted: completed.size, nodeIds: pending.map(node => node.nodeId) };
+}
+
 /**
  * Executes or resumes a persistent Task DAG mission with checkpointing, idempotency protection,
  * budget enforcement, cooperative cancellation, persistent single-runner lease, and verification.
@@ -587,7 +681,7 @@ export async function runMissionDag(missionId, executors = {}, options = {}) {
           actor: "mission-supervisor",
           detail: { missionId, executed, skipped }
         });
-        await recordEpisodicMemory({
+        await recordEpisodicExperience({
           summary: `Mission '${current.objective.slice(0, 180)}' completed (${nodes.length} DAG nodes, ${skipped.length} resumed from checkpoint).`,
           workspace: current.workspace,
           source: "mission-supervisor",
@@ -685,7 +779,7 @@ export async function runMissionDag(missionId, executors = {}, options = {}) {
         await recordRecoveryOutcome({ strategyId: activeStrategyId, category: node.role, success: false, missionId, nodeId: node.nodeId, error: msg }).catch(() => {});
         let m = updateMissionStatus(missionId, "interrupted", { error: msg });
         await syncMissionToTasksJson(m);
-        await recordFailureMemory({
+        await recordFailureExperience({
           action: `mission_node:${node.nodeId}`,
           error: msg,
           workspace: current.workspace,
@@ -773,6 +867,59 @@ export async function runMissionDag(missionId, executors = {}, options = {}) {
             }
           } catch (recoveryError) {
             await logEvent("error", "Adaptive recovery planner failed", { missionId, nodeId: node.nodeId, error: recoveryError?.message || String(recoveryError) });
+          }
+        }
+
+
+        if (typeof options.replan === "function" && nodeAllowsRetry &&
+            attempts <= budgets.maxRetries && elapsedAfterFailure < budgets.maxRuntimeSeconds) {
+          try {
+            const replanned = await options.replan({
+              mission: getMission(missionId),
+              failedNode: latestNode,
+              error: msg,
+              priorOutputs,
+              completedNodeIds: [...(getMission(missionId)?.dagNodes || [])
+                .filter(item => item.status === "completed").map(item => item.nodeId)],
+              abortSignal: controller.signal,
+              traceId: options.traceId || ""
+            });
+            if (isMissionCancelled()) {
+              const cm = getMission(missionId);
+              await syncMissionToTasksJson(cm);
+              return { status: "cancelled", mission: cm, executed, skipped };
+            }
+            const planNodes = Array.isArray(replanned) ? replanned : replanned?.nodes;
+            const replanResult = applyReplannedDag(missionId, getMission(missionId), planNodes);
+            m = updateMissionStatus(missionId, "running", {
+              error: "",
+              evidence: {
+                ...(getMission(missionId)?.evidence || {}),
+                latestReplan: {
+                  failedNodeId: node.nodeId,
+                  inserted: replanResult.inserted,
+                  retainedCompleted: replanResult.retainedCompleted,
+                  nodeIds: replanResult.nodeIds,
+                  traceId: options.traceId || "",
+                  at: nowIso()
+                }
+              }
+            });
+            appendAuditEntry({
+              trustTier: current.riskTier,
+              action: "mission_remaining_dag_replanned",
+              actor: "mission-replanner",
+              detail: { missionId, failedNodeId: node.nodeId, ...replanResult, traceId: options.traceId || "" }
+            });
+            await syncMissionToTasksJson(m);
+            await logEvent("learning", "ULTRON replanned the remaining mission DAG", {
+              missionId, failedNodeId: node.nodeId, inserted: replanResult.inserted, traceId: options.traceId || ""
+            });
+            continue;
+          } catch (replanError) {
+            await logEvent("error", "Live mission re-planner rejected or failed", {
+              missionId, failedNodeId: node.nodeId, error: replanError?.message || String(replanError)
+            });
           }
         }
 

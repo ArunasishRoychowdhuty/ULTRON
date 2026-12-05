@@ -1,3 +1,13 @@
+## 2026-12-05 — ULTRON V2 continuation checkpoint
+
+- Working branch: `ultron-v2`; latest recorded branch commit before this checkpoint update is `a1c09606aacb94ee5e514d698165dc9a7bf9022d`. Draft PR #1 remains open against `main`; `main` has not been modified or merged.
+- Owner scope: Telegram/WhatsApp full integration and all messaging/remote-approval workflows are excluded from this V2 work. Continue other roadmap items. One local Brain Model, one loaded model and one generation slot remain mandatory; no local model swarm, background PiP or hidden desktop.
+- Native execution design: retain C++20 typed Windows API execution as the general fast path. Assembly/SIMD is permitted only for benchmark-proven CPU-bound kernels with feature detection, portable fallback and correctness tests; it is not a hardware/privilege bypass.
+- Added independent filesystem postcondition checks for `windows_user_files` mkdir/copy/move/rename/trash. Copy check compares presence/type/size but not content hashes; trash verification checks source-path absence and does not enumerate Recycle Bin contents. Other tool families still require verifiers.
+- Fixed hosted Windows CI microphone test assumptions: physical mic probe runs only when a device is enumerated; deterministic voice routing/state checks continue regardless. Corrected Ollama lifecycle fixture so the mock exposes a true Ollama-native `/api/tags` fallback and activates the stale-model unload branch.
+- Latest Actions run at this checkpoint: `47488960592` was in progress (Windows and Linux jobs); do not describe CI as green until both jobs finish successfully.
+- Actual owner Windows desktop remains Offline through Remote Desktop Commander. Interactive app installation, image editing/gameplay/browser acceptance, device-specific microphone checks and owner-host DPAPI roundtrip remain unverified. Keep PR #1 Draft and do not merge until CI and owner-host acceptance gates pass.
+
 
 
 ## Deployment status — 2026-11-30
@@ -54,3 +64,16 @@
 - ULTRON Control Center restarted normally at 127.0.0.1:8765; health endpoint returned ok=true and watchdog was started. Model/provider settings were not changed.
 - Detailed instructions: `ultron-docs/2d-app-control.md`. Backups: `ultron-backups/before-2d-app-control-20261201/` and `ultron-backups/before-capture-verification-fix-20261201/`.
 - 3D/game-specific Vision Brain remains a later phase; this phase focused on general 2D Windows GUI interaction.
+
+## 2026-12-05 — Persistent Administrator startup policy
+
+- Owner requirement: ULTRON must retain Administrator-level capability across normal Windows logons, without requiring a manual "Run as administrator" action each time.
+- V2 now registers `ULTRON-AI` and `ULTRON-AI-Restart` per-user scheduled tasks as `Interactive / Highest`. The registering owner account must already belong to the local Administrators group; Task Scheduler's Highest option does not promote a standard account.
+- Registration uses the normal Windows UAC elevation flow, preserves the caller SID and refuses to register tasks under a different administrator account. UAC and secure desktop remain enabled.
+- `launch-ultron.ps1` verifies the main and restart task's user SID, interactive logon type, Highest run level and start action before launching. It repairs missing/misconfigured tasks by invoking the registration flow.
+- `restart-ultron.ps1` verifies the same-user Highest restart task, rejects alternate-user elevation and checks for a freshly healthy Control Center after restart.
+- `verify-admin-startup.ps1` reports task identity/run level and checks whether the separate Privileged Broker is installed as LocalSystem/Automatic/Running. Broker installation remains a separate one-time Admin step after native C++20 build.
+- Privileged Broker operations remain narrowly typed and allowlisted; mutating operations require explicit owner confirmation. This is not unrestricted SYSTEM execution.
+- Added static policy regression coverage in `ultron-tests/admin-startup-policy.test.mjs`; wired into `npm run check`, `npm test` and `npm run test:v2`. Updated README, Windows install guide, Bengali quick-start and changelog.
+- This supersedes the earlier Limited-startup preference: the current owner decision is persistent `Highest` startup for the same admin owner account. It does not mean the user's Windows machine has already been reconfigured.
+- The user's Remote Desktop Commander device remains Offline. Actual scheduled-task registration, live elevated process token, Broker service state, UAC same-account behavior and owner-PC end-to-end acceptance remain unverified pending local installation. Keep PR #1 Draft and do not merge until CI and owner-host verification pass.

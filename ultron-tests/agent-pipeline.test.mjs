@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 
 const tmpDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "ultron-pipeline-test-"));
 process.env.ULTRON_DATA_DIR = tmpDataDir;
+process.env.ULTRON_CLOUD_API_KEY = "MOCK-ONLY";
 
 const { saveProviderConfig } = await import("../ultron-core/ultron-model-router/providers.mjs");
 const { ensureStore, readJson } = await import("../ultron-core/ultron-memory/store.mjs");
@@ -101,7 +102,7 @@ let proposalId=null;
 try{
   await saveProviderConfig({
     mode:"cloud",
-    cloud:{apiBase:"http://127.0.0.1:"+port+"/v1",model:"mock-model",apiKey:"MOCK-ONLY"},
+    cloud:{apiBase:"http://127.0.0.1:"+port+"/v1",model:"mock-model",apiKey:""},
     local:{apiBase:"http://127.0.0.1:11434/v1",model:"",apiKey:""}
   });
   const result=await runMultiAgentTask(

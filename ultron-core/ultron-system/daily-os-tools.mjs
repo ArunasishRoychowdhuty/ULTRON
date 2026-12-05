@@ -1261,22 +1261,59 @@ export async function manageWingetApps({
   }
 }
 
+/**
+ * Independently re-check an exact package ID through WinGet's installed-package
+ * inventory. The runner parameter exists for deterministic tests; production
+ * uses the same typed executable wrapper as other WinGet operations.
+ */
+export async function verifyWingetPackageInstalled(id, { runner = runTypedExe } = {}) {
+  const cleanId = String(id || "").trim();
+  if (!SAFE_WINGET_ID_RE.test(cleanId)) {
+    throw new Error("A valid exact WinGet package ID is required for postcondition verification.");
+  }
+  const result = await runner("winget.exe", [
+    "list", "--exact", "--id", cleanId,
+    "--accept-source-agreements", "--disable-interactivity"
+  ], 20000);
+  const rows = parseWingetTable(String(result?.stdout || ""));
+  const installedRecord = rows.find(row => String(row.id || "").toLowerCase() === cleanId.toLowerCase()) || null;
+  const commandSucceeded = Number(result?.code) === 0;
+  const installed = Boolean(commandSucceeded && installedRecord);
+  return {
+    ok: installed,
+    name: "winget_exact_package_id_present",
+    detail: installed
+      ? "The exact package ID is present in the current WinGet installed-package inventory."
+      : commandSucceeded
+        ? "WinGet inventory completed, but the exact package ID was not found."
+        : "WinGet installed-package inventory could not be queried.",
+    evidence: {
+      type: "windows_package_inventory",
+      packageId: cleanId,
+      commandSucceeded,
+      installed,
+      version: installedRecord?.version || null,
+      source: installedRecord?.source || null
+    }
+  };
+}
+
 const CLI_ANYTHING_ROOT = path.join(APP_ROOT, "ultron-integrations", "CLI-Anything");
 const CLI_HUB_EXE = path.join(APP_ROOT, ".venv", "Scripts", "cli-hub.exe");
 const CLI_HUB_PYTHON = path.join(APP_ROOT, ".venv", "Scripts", "python.exe");
 const SAFE_CLI_HUB_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const CLI_HUB_ENV = Object.freeze({ CLI_HUB_NO_ANALYTICS: "1", PYTHONUTF8: "1" });
 
-async function listLocalCliAnythingHarnesses(query = "", limit = 50) {
-  if (!fsSync.existsSync(CLI_ANYTHING_ROOT)) return [];
-  const entries = await fsp.readdir(CLI_ANYTHING_ROOT, { withFileTypes: true });
+async function listLocalCliAnythingHarnesses(query = "", limit = 50, integrationRoot = CLI_ANYTHING_ROOT) {
+  if (!fsSync.existsSync(integrationRoot)) return [];
+  const entries = await fsp.readdir(integrationRoot, { withFileTypes: true });
   const needle = String(query || "").trim().toLowerCase();
   const maxItems = Math.max(1, Math.min(200, Math.round(Number(limit) || 50)));
   const found = [];
   for (const ent of entries) {
     if (!ent.isDirectory() || ent.name.startsWith(".")) continue;
     if (needle && !ent.name.toLowerCase().includes(needle)) continue;
-    const harnessDir = path.join(CLI_ANYTHING_ROOT, ent.name, "agent-harness");
+    const harnessDir = path.join(integrationRoot, ent.name, "agent-harness");
     const hasPkg = fsSync.existsSync(path.join(harnessDir, "setup.py")) || fsSync.existsSync(path.join(harnessDir, "pyproject.toml"));
     if (!hasPkg) continue;
     found.push({ name: ent.name, harnessDir });
@@ -1294,6 +1331,10 @@ export async function manageCliAnythingHub({
   name = "",
   limit = 25,
   dryRun = false
+} = {}, {
+  integrationRoot = CLI_ANYTHING_ROOT,
+  cliHubExe = CLI_HUB_EXE,
+  cliHubPython = CLI_HUB_PYTHON
 } = {}) {
   const act = String(action || "status").trim().toLowerCase();
   const validActions = new Set(["status", "local_harnesses", "list", "search", "info", "install"]);
@@ -1302,20 +1343,20 @@ export async function manageCliAnythingHub({
   }
 
   if (act === "status") {
-    const repoExists = fsSync.existsSync(CLI_ANYTHING_ROOT);
-    const cliHubInstalled = fsSync.existsSync(CLI_HUB_EXE);
-    const harnesses = await listLocalCliAnythingHarnesses("", 200);
+    const repoExists = fsSync.existsSync(integrationRoot);
+    const cliHubInstalled = fsSync.existsSync(cliHubExe);
+    const harnesses = await listLocalCliAnythingHarnesses("", 200, integrationRoot);
     let version = "";
     if (cliHubInstalled) {
-      const verRes = await runTypedExe(CLI_HUB_EXE, ["--version"], 8000, CLI_HUB_ENV).catch(() => ({ code: 1, stdout: "" }));
+      const verRes = await runTypedExe(cliHubExe, ["--version"], 8000, CLI_HUB_ENV).catch(() => ({ code: 1, stdout: "" }));
       if (verRes.code === 0) version = verRes.stdout;
     }
     return {
       ok: repoExists && cliHubInstalled,
       action: act,
-      repoPath: CLI_ANYTHING_ROOT,
+      repoPath: integrationRoot,
       repoExists,
-      cliHubExe: CLI_HUB_EXE,
+      cliHubExe: cliHubExe,
       cliHubInstalled,
       version,
       localHarnessCount: harnesses.length
@@ -1323,7 +1364,7 @@ export async function manageCliAnythingHub({
   }
 
   if (act === "local_harnesses") {
-    const harnesses = await listLocalCliAnythingHarnesses(query, limit);
+    const harnesses = await listLocalCliAnythingHarnesses(query, limit, integrationRoot);
     return { ok: true, action: act, count: harnesses.length, harnesses };
   }
 
@@ -1336,9 +1377,9 @@ export async function manageCliAnythingHub({
       throw new Error("cli-hub query contains disallowed characters.");
     }
     const maxItems = Math.max(1, Math.min(100, Math.round(Number(limit) || 25)));
-    if (fsSync.existsSync(CLI_HUB_EXE)) {
+    if (fsSync.existsSync(cliHubExe)) {
       const args = act === "search" ? ["search", cleanQuery, "--json"] : ["list", "--json"];
-      const res = await runTypedExe(CLI_HUB_EXE, args, 20000, CLI_HUB_ENV).catch(() => ({ code: 1, stdout: "" }));
+      const res = await runTypedExe(cliHubExe, args, 20000, CLI_HUB_ENV).catch(() => ({ code: 1, stdout: "" }));
       const parsed = parseJsonOutput(res.stdout, null);
       if (Array.isArray(parsed)) {
         const filtered = (act === "list" && cleanQuery)
@@ -1347,7 +1388,7 @@ export async function manageCliAnythingHub({
         return { ok: true, action: act, source: "cli-hub", count: Math.min(filtered.length, maxItems), items: filtered.slice(0, maxItems) };
       }
     }
-    const regPath = path.join(CLI_ANYTHING_ROOT, "registry.json");
+    const regPath = path.join(integrationRoot, "registry.json");
     if (!fsSync.existsSync(regPath)) {
       throw new Error("Neither cli-hub nor local CLI-Anything registry.json is available.");
     }
@@ -1366,16 +1407,16 @@ export async function manageCliAnythingHub({
   }
 
   if (act === "info") {
-    const harnessDir = path.join(CLI_ANYTHING_ROOT, cleanName, "agent-harness");
+    const harnessDir = path.join(integrationRoot, cleanName, "agent-harness");
     const hasLocalHarness = fsSync.existsSync(path.join(harnessDir, "setup.py")) || fsSync.existsSync(path.join(harnessDir, "pyproject.toml"));
     const skillCandidates = [
-      path.join(CLI_ANYTHING_ROOT, "skills", `cli-anything-${cleanName}`, "SKILL.md"),
-      path.join(CLI_ANYTHING_ROOT, cleanName, "SKILL.md")
+      path.join(integrationRoot, "skills", `cli-anything-${cleanName}`, "SKILL.md"),
+      path.join(integrationRoot, cleanName, "SKILL.md")
     ];
     const localSkillPath = skillCandidates.find(p => fsSync.existsSync(p)) || "";
     let cliHubInfo = "";
-    if (fsSync.existsSync(CLI_HUB_EXE)) {
-      const res = await runTypedExe(CLI_HUB_EXE, ["info", cleanName], 15000, CLI_HUB_ENV).catch(() => ({ code: 1, stdout: "" }));
+    if (fsSync.existsSync(cliHubExe)) {
+      const res = await runTypedExe(cliHubExe, ["info", cleanName], 15000, CLI_HUB_ENV).catch(() => ({ code: 1, stdout: "" }));
       if (res.code === 0) cliHubInfo = res.stdout.slice(0, 4000);
     }
     return {
@@ -1391,19 +1432,19 @@ export async function manageCliAnythingHub({
 
   // install: strictly from verified local cloned harness inside CLI-Anything (never arbitrary URLs or shell pipes)
   assertKillSwitchInactive("cli-anything harness installation");
-  const harnessDir = path.resolve(CLI_ANYTHING_ROOT, cleanName, "agent-harness");
-  await assertNoSymlinkPath(CLI_ANYTHING_ROOT, harnessDir);
+  const harnessDir = path.resolve(integrationRoot, cleanName, "agent-harness");
+  await assertNoSymlinkPath(integrationRoot, harnessDir);
   if (!fsSync.existsSync(path.join(harnessDir, "setup.py")) && !fsSync.existsSync(path.join(harnessDir, "pyproject.toml"))) {
     throw new Error(`No local CLI-Anything harness found for '${cleanName}' under ultron-integrations/CLI-Anything.`);
   }
-  if (!fsSync.existsSync(CLI_HUB_PYTHON)) {
-    throw new Error("ULTRON Python virtualenv executable not found: " + CLI_HUB_PYTHON);
+  if (!fsSync.existsSync(cliHubPython)) {
+    throw new Error("ULTRON Python virtualenv executable not found: " + cliHubPython);
   }
   const args = ["-m", "pip", "install", "--no-build-isolation", "-e", harnessDir];
   if (dryRun) {
-    return { ok: true, dryRun: true, action: act, name: cleanName, harnessDir, python: CLI_HUB_PYTHON, args };
+    return { ok: true, dryRun: true, action: act, name: cleanName, harnessDir, python: cliHubPython, args };
   }
-  const res = await runTypedExe(CLI_HUB_PYTHON, args, 120000, CLI_HUB_ENV);
+  const res = await runTypedExe(cliHubPython, args, 120000, CLI_HUB_ENV);
   appendAuditEntry({
     trustTier: "L2",
     action: "cli_anything_install",

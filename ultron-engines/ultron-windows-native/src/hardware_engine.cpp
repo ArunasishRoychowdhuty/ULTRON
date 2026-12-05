@@ -417,7 +417,7 @@ std::string list_audio_endpoints_json(const std::string& flow) {
   }
 
   ComPtr<IMMDeviceEnumerator> enumerator;
-  HRESULT hr = CoCreateInstance(CLSID_MMDeviceEnumerator, nullptr, CLSCTX_ALL, IID_IMMDeviceEnumerator,
+  HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
                                 reinterpret_cast<void**>(enumerator.put()));
   if (FAILED(hr) || !enumerator) {
     return "{\"ok\":false,\"backend\":\"wasapi\",\"endpoints\":[],\"error\":\"IMMDeviceEnumerator failed: " + hex_hr(hr) + "\"}";
@@ -478,7 +478,7 @@ std::string list_audio_endpoints_json(const std::string& flow) {
 
     std::string devFlow = "unknown";
     ComPtr<IMMEndpoint> ep;
-    if (SUCCEEDED(dev->QueryInterface(IID_IMMEndpoint, reinterpret_cast<void**>(ep.put()))) && ep) {
+    if (SUCCEEDED(dev->QueryInterface(__uuidof(IMMEndpoint), reinterpret_cast<void**>(ep.put()))) && ep) {
       EDataFlow df = eAll;
       if (SUCCEEDED(ep->GetDataFlow(&df))) {
         devFlow = (df == eCapture) ? "capture" : (df == eRender ? "render" : "all");
@@ -490,7 +490,7 @@ std::string list_audio_endpoints_json(const std::string& flow) {
     int bitsPerSample = 0;
     if (state == DEVICE_STATE_ACTIVE) {
       ComPtr<IAudioClient> audioClient;
-      if (SUCCEEDED(dev->Activate(IID_IAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(audioClient.put()))) && audioClient) {
+      if (SUCCEEDED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(audioClient.put()))) && audioClient) {
         WAVEFORMATEX* mixFmt = nullptr;
         if (SUCCEEDED(audioClient->GetMixFormat(&mixFmt)) && mixFmt) {
           sampleRate = static_cast<int>(mixFmt->nSamplesPerSec);
@@ -531,7 +531,7 @@ std::string capture_wasapi_mic_json(int deviceIndex, int durationMs, const std::
   }
 
   ComPtr<IMMDeviceEnumerator> enumerator;
-  HRESULT hr = CoCreateInstance(CLSID_MMDeviceEnumerator, nullptr, CLSCTX_ALL, IID_IMMDeviceEnumerator,
+  HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
                                 reinterpret_cast<void**>(enumerator.put()));
   if (FAILED(hr) || !enumerator) {
     return "{\"ok\":false,\"backend\":\"wasapi\",\"error\":\"IMMDeviceEnumerator failed: " + hex_hr(hr) + "\"}";
@@ -566,7 +566,7 @@ std::string capture_wasapi_mic_json(int deviceIndex, int durationMs, const std::
   }
 
   ComPtr<IAudioClient> audioClient;
-  hr = device->Activate(IID_IAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(audioClient.put()));
+  hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(audioClient.put()));
   if (FAILED(hr) || !audioClient) {
     return "{\"ok\":false,\"backend\":\"wasapi\",\"deviceName\":" + json_escape(deviceName) +
            ",\"error\":\"IAudioClient activation failed (" + hex_hr(hr) + ")\"}";
@@ -611,7 +611,7 @@ std::string capture_wasapi_mic_json(int deviceIndex, int durationMs, const std::
   }
 
   ComPtr<IAudioCaptureClient> captureClient;
-  hr = audioClient->GetService(IID_IAudioCaptureClient, reinterpret_cast<void**>(captureClient.put()));
+  hr = audioClient->GetService(__uuidof(IAudioCaptureClient), reinterpret_cast<void**>(captureClient.put()));
   if (FAILED(hr) || !captureClient) {
     CoTaskMemFree(mixFmt);
     return "{\"ok\":false,\"backend\":\"wasapi\",\"deviceName\":" + json_escape(deviceName) +
@@ -737,7 +737,7 @@ std::string control_wasapi_volume_json(const std::string& action, double level, 
   }
 
   ComPtr<IMMDeviceEnumerator> enumerator;
-  HRESULT hr = CoCreateInstance(CLSID_MMDeviceEnumerator, nullptr, CLSCTX_ALL, IID_IMMDeviceEnumerator,
+  HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
                                 reinterpret_cast<void**>(enumerator.put()));
   if (FAILED(hr) || !enumerator) {
     return "{\"ok\":false,\"backend\":\"wasapi\",\"error\":\"IMMDeviceEnumerator failed: " + hex_hr(hr) + "\"}";
@@ -750,7 +750,7 @@ std::string control_wasapi_volume_json(const std::string& action, double level, 
   }
 
   ComPtr<IAudioEndpointVolume> epVol;
-  hr = device->Activate(IID_IAudioEndpointVolume, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(epVol.put()));
+  hr = device->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(epVol.put()));
   if (FAILED(hr) || !epVol) {
     return "{\"ok\":false,\"backend\":\"wasapi\",\"error\":\"IAudioEndpointVolume activation failed (" + hex_hr(hr) + ")\"}";
   }

@@ -62,7 +62,7 @@ jobs:
         if: ${{ steps.python-deps.outcome == 'success' }}
         shell: pwsh
         run: |
-          .\.venv\Scripts\python.exe -m compileall -q ultron-engines/ultron-antigravity-engine/ultron_agy ultron-engines/ultron-mujoco-engine
+          .\.venv\Scripts\python.exe -m compileall -q ultron-engines/ultron-antigravity-engine/ultron_agy ultron-engines/ultron-mujoco-engine ultron-engines/ultron-vision ultron-engines/ultron-voice-engine
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Configure and build native C++20 targets
@@ -104,7 +104,7 @@ jobs:
         id: python-tests
         shell: pwsh
         run: |
-          .\.venv\Scripts\python.exe -m pytest -v ultron-engines/ultron-antigravity-engine/tests --junitxml=artifacts/python-tests.xml
+          .\.venv\Scripts\python.exe -m pytest -v ultron-engines/ultron-antigravity-engine/tests ultron-engines/ultron-vision/tests ultron-engines/ultron-voice-engine/tests --junitxml=artifacts/python-tests.xml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run native Windows C++20 tests

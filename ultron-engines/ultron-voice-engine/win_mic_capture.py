@@ -230,7 +230,9 @@ HALLUCINATION_TEXTS = {
 
 def _get_whisper_model(model_size: str | None = None):
     global _whisper_model, _whisper_model_name
-    target = (model_size or os.environ.get("ULTRON_WHISPER_MODEL", "base")).strip() or "base"
+    if os.environ.get("ULTRON_ENABLE_AUXILIARY_STT_MODEL") != "1":
+        raise RuntimeError("Auxiliary Whisper STT model is disabled by the single-Brain default.")
+    target = (model_size or os.environ.get("ULTRON_WHISPER_MODEL", "tiny")).strip() or "tiny"
     if target not in ("tiny", "base", "small"):
         target = "base"
     with _whisper_lock:
@@ -398,7 +400,7 @@ class AlwaysOnVoiceDaemon:
         self.lock = threading.Lock()
         self.mode = "off"  # off | standby | always_on | muted
         self.language = "auto"
-        self.whisper_model = os.environ.get("ULTRON_WHISPER_MODEL", "base")
+        self.whisper_model = os.environ.get("ULTRON_WHISPER_MODEL", "tiny")
         self.device = select_builtin_device(None)
         self.running = True
         self.stream: WinMicStream | None = None
@@ -411,6 +413,9 @@ class AlwaysOnVoiceDaemon:
             sys.stdout.flush()
 
     def _warmup_whisper_async(self, model_size: str) -> None:
+        if os.environ.get("ULTRON_ENABLE_AUXILIARY_STT_MODEL") != "1":
+            self.emit({"event": "model_status", "status": "disabled_auxiliary_model", "model": model_size})
+            return
         with self.lock:
             if self._warming:
                 return
