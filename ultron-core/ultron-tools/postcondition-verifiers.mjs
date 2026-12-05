@@ -101,6 +101,51 @@ export async function verifyWindowsUserFileMutation({ args = {}, result = {} } =
   };
 }
 
+/**
+ * Independently checks that a stopped process PID no longer exists. Signal 0
+ * is an existence probe only; it does not send a termination signal.
+ */
+export function verifyProcessPidAbsent(pidValue) {
+  const pid = Number(pidValue);
+  if (!Number.isInteger(pid) || pid <= 4) {
+    return {
+      ok: false,
+      name: "process_pid_absent",
+      detail: "A safe process ID was not available for independent verification.",
+      evidence: { type: "process_existence_probe", pid: null, processAbsent: false }
+    };
+  }
+  try {
+    process.kill(pid, 0);
+    return {
+      ok: false,
+      name: "process_pid_absent",
+      detail: "The target PID still exists after the stop operation.",
+      evidence: { type: "process_existence_probe", pid, processAbsent: false }
+    };
+  } catch (error) {
+    if (error?.code === "ESRCH") {
+      return {
+        ok: true,
+        name: "process_pid_absent",
+        detail: "The target PID no longer exists after the stop operation.",
+        evidence: { type: "process_existence_probe", pid, processAbsent: true }
+      };
+    }
+    return {
+      ok: false,
+      name: "process_pid_absent",
+      detail: "The process-existence probe could not confirm that the PID is absent.",
+      evidence: {
+        type: "process_existence_probe",
+        pid,
+        processAbsent: null,
+        errorCode: /^[A-Za-z0-9_.-]{1,48}$/.test(String(error?.code || "")) ? error.code : "probe_error"
+      }
+    };
+  }
+}
+
 export async function verifyToolPostcondition(toolName, context = {}) {
   if (toolName === "windows_user_files") {
     return verifyWindowsUserFileMutation(context);
@@ -108,6 +153,10 @@ export async function verifyToolPostcondition(toolName, context = {}) {
   if (toolName === "windows_winget" && String(context.args?.action || "").toLowerCase() === "install") {
     if (context.args?.dryRun === true || context.result?.dryRun === true) return null;
     return verifyWingetPackageInstalled(context.args?.id, { runner: context.runner });
+  }
+  if (toolName === "windows_processes" && String(context.args?.action || "").toLowerCase() === "stop") {
+    if (context.args?.dryRun === true || context.result?.dryRun === true) return null;
+    return verifyProcessPidAbsent(context.result?.pid ?? context.result?.target?.pid ?? context.args?.pid);
   }
   return null;
 }
