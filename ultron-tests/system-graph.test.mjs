@@ -25,6 +25,11 @@ for (const name of ["system_graph_status", "system_graph_search", "system_graph_
 }
 const toolSearch = await executeTool("system_graph_search", { query: "Control Center API", limit: 5 });
 assert.ok(Array.isArray(toolSearch), "agent tool should return search results");
+assert.ok(toolSearch.execution?.traceId, "tool execution should expose a trace identifier");
+const autoTraceState = await getSystemGraphStatus();
+assert.equal(autoTraceState.operationalState.recentOperations[0].traceId, toolSearch.execution.traceId);
+assert.equal(autoTraceState.operationalState.recentOperations[0].toolName, "system_graph_search");
+assert.equal(autoTraceState.operationalState.recentOperations[0].status, "unverified");
 const traceId = "system-graph-test-trace";
 await updateSystemGraphOperationalState({
   operation: {
