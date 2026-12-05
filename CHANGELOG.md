@@ -512,3 +512,13 @@ No provider credentials, model choice, Windows privilege level, kill-switch stat
 - Disabled default faster-whisper STT model loading/download. Windows SAPI fallback remains for supported English modes; Bengali/mixed-language local Whisper STT requires explicit `ULTRON_ENABLE_AUXILIARY_STT_MODEL=1`.
 - Updated Control Center and native desktop UI messaging so all local roles clearly share one Brain Model and optional modality-specific model downloads are identified as auxiliary.
 - Added Windows CI regression coverage for Mirage and Whisper no-download defaults. CI results are pending; real interactive Windows acceptance and owner-host DPAPI round-trip remain required.
+
+## 2026-12-05 — Persistent Highest-privilege startup policy
+
+- Replaced the optional startup privilege selector with a single owner-session policy: the `ULTRON-AI` and `ULTRON-AI-Restart` scheduled tasks are registered for the same interactive Windows user at `RunLevel Highest`.
+- Startup registration requests standard Windows UAC consent when it is not already elevated, preserves the original caller SID, and refuses to register ULTRON under a different administrator account.
+- Added `launch-ultron.ps1`: it verifies task identity, `Highest` run level and start action; repairs a missing/misconfigured task through the normal UAC flow; then launches ULTRON through the elevated scheduled task or current elevated owner session.
+- Updated `ULTRON.bat` to use the verified launcher and added `verify-admin-startup.ps1` to inspect both tasks and the separate LocalSystem Broker service.
+- Added `admin-startup-policy.test.mjs` and integrated it into `npm run check`, `npm test` and `npm run test:v2`. The regression test also asserts the privileged Broker allowlist and owner-confirmation gate remain present.
+- UAC, secure desktop and explicit owner confirmation remain enabled. A standard Windows account is not promoted; the same owner account must already be a member of Administrators. The separate LocalSystem Broker remains independently installed and narrowly allowlisted.
+- Updated README, Windows install guide and Bengali quick-start guide. Hosted CI and live owner-PC verification are pending; no claim is made that the user's scheduled tasks or Broker have already been changed.
