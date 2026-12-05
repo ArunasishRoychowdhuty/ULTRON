@@ -18,27 +18,39 @@ function normalizeCheck(value, fallbackName) {
   return { ok: null, name: fallbackName, status: "not_supplied" };
 }
 
+function traceActionName(toolName, args) {
+  const base = String(toolName || "unknown_tool").slice(0, 80);
+  const subAction = String(args?.action || "").trim().toLowerCase();
+  return /^[a-z0-9_-]{1,48}$/.test(subAction)
+    ? (base + ":" + subAction).slice(0, 120)
+    : base;
+}
+
+function safeErrorCode(error) {
+  const candidate = String(error?.code || "operation_error");
+  return /^[A-Za-z0-9_.-]{1,48}$/.test(candidate) ? candidate : "operation_error";
+}
+
 async function recordExecutionTrace({
-  traceId, operationId = randomUUID(), toolName, status, verification,
-  idempotency, missionId = null, startedAt = null, finishedAt = new Date().toISOString(), error = ""
+  traceId, operationId = randomUUID(), toolName, action = "", status, verification,
+  idempotency, missionId = null, startedAt = null, finishedAt = new Date().toISOString(), errorCode = ""
 } = {}) {
-  const durationMs = startedAt
-    ? Math.max(0, Date.parse(finishedAt) - Date.parse(startedAt))
-    : null;
+  const elapsed = startedAt ? Date.parse(finishedAt) - Date.parse(startedAt) : null;
+  const durationMs = Number.isFinite(elapsed) ? Math.max(0, elapsed) : null;
   await updateSystemGraphOperationalState({
     operation: {
       operationId,
       traceId: String(traceId || "").slice(0, 128),
       missionId: missionId ? String(missionId).slice(0, 128) : null,
       toolName: String(toolName || "").slice(0, 120),
-      action: String(toolName || "").slice(0, 120),
+      action: String(action || toolName || "").slice(0, 120),
       status: String(status || "unknown").slice(0, 32),
       idempotency: String(idempotency || "unknown").slice(0, 32),
       verification: verification || null,
       startedAt,
       finishedAt,
       durationMs,
-      error: error ? String(error).replace(/[\\r\\n]+/g, " ").slice(0, 240) : ""
+      errorCode: /^[A-Za-z0-9_.-]{1,48}$/.test(String(errorCode || "")) ? String(errorCode) : ""
     }
   }).catch(() => {});
 }
@@ -66,8 +78,8 @@ export async function executeWithContract({
     error.code = "ULTRON_PRECONDITION_FAILED";
     error.execution = { traceId, contractVersion: EXECUTION_CONTRACT_VERSION, idempotency: idem, precondition: before };
     await recordExecutionTrace({
-      traceId, toolName, status: "precondition_failed", idempotency: idem, missionId,
-      verification: { status: "precondition_failed", precondition: before }
+      traceId, toolName, action: traceActionName(toolName, args), status: "precondition_failed", idempotency: idem, missionId,
+      verification: { status: "precondition_failed" }
     });
     throw error;
   }
@@ -77,8 +89,8 @@ export async function executeWithContract({
     result = await execute(args, { signal, traceId });
   } catch (error) {
     await recordExecutionTrace({
-      traceId, toolName, status: "execution_failed", idempotency: idem, missionId, startedAt,
-      verification: { status: "execution_failed" }, error: error?.message || error
+      traceId, toolName, action: traceActionName(toolName, args), status: "execution_failed", idempotency: idem, missionId, startedAt,
+      verification: { status: "execution_failed" }, errorCode: safeErrorCode(error)
     });
     throw error;
   }
@@ -87,7 +99,7 @@ export async function executeWithContract({
     error.code = "ULTRON_EXECUTION_INTERRUPTED";
     error.execution = { traceId, contractVersion: EXECUTION_CONTRACT_VERSION, idempotency: idem, dispatched: true, result };
     await recordExecutionTrace({
-      traceId, toolName, status: "interrupted", idempotency: idem, missionId, startedAt,
+      traceId, toolName, action: traceActionName(toolName, args), status: "interrupted", idempotency: idem, missionId, startedAt,
       verification: { status: "interrupted", postconditionChecked: false }
     });
     throw error;
@@ -99,9 +111,9 @@ export async function executeWithContract({
       : normalizeCheck(null, "postcondition");
   } catch (error) {
     await recordExecutionTrace({
-      traceId, toolName, status: "verification_error", idempotency: idem, missionId, startedAt,
+      traceId, toolName, action: traceActionName(toolName, args), status: "verification_error", idempotency: idem, missionId, startedAt,
       verification: { status: "verification_error", postconditionChecked: true },
-      error: error?.message || error
+      errorCode: safeErrorCode(error)
     });
     throw error;
   }
@@ -131,7 +143,7 @@ export async function executeWithContract({
       : []
   };
   await recordExecutionTrace({
-    traceId, toolName, status: verificationStatus, idempotency: idem, missionId, startedAt, finishedAt,
+    traceId, toolName, action: traceActionName(toolName, args), status: verificationStatus, idempotency: idem, missionId, startedAt, finishedAt,
     verification: {
       status: verificationStatus,
       postconditionVerified: post.ok === true,
