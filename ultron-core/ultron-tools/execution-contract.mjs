@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { updateSystemGraphOperationalState } from "../ultron-knowledge/system-graph.mjs";
 
 export const EXECUTION_CONTRACT_VERSION = 1;
 
@@ -17,6 +18,31 @@ function normalizeCheck(value, fallbackName) {
   return { ok: null, name: fallbackName, status: "not_supplied" };
 }
 
+async function recordExecutionTrace({
+  traceId, operationId = randomUUID(), toolName, status, verification,
+  idempotency, missionId = null, startedAt = null, finishedAt = new Date().toISOString(), error = ""
+} = {}) {
+  const durationMs = startedAt
+    ? Math.max(0, Date.parse(finishedAt) - Date.parse(startedAt))
+    : null;
+  await updateSystemGraphOperationalState({
+    operation: {
+      operationId,
+      traceId: String(traceId || "").slice(0, 128),
+      missionId: missionId ? String(missionId).slice(0, 128) : null,
+      toolName: String(toolName || "").slice(0, 120),
+      action: String(toolName || "").slice(0, 120),
+      status: String(status || "unknown").slice(0, 32),
+      idempotency: String(idempotency || "unknown").slice(0, 32),
+      verification: verification || null,
+      startedAt,
+      finishedAt,
+      durationMs,
+      error: error ? String(error).replace(/[\\r\\n]+/g, " ").slice(0, 240) : ""
+    }
+  }).catch(() => {});
+}
+
 export async function executeWithContract({
   toolName,
   args = {},
@@ -26,7 +52,8 @@ export async function executeWithContract({
   evidence = null,
   idempotency = null,
   signal = null,
-  traceId = randomUUID()
+  traceId = randomUUID(),
+  missionId = null
 } = {}) {
   if (typeof execute !== "function") throw new TypeError("Execution contract requires an execute function.");
   if (signal?.aborted) throw signal.reason || new Error("Execution cancelled before tool dispatch.");
@@ -38,42 +65,80 @@ export async function executeWithContract({
     const error = new Error(`Tool '${toolName}' precondition failed: ${before.reason || "not satisfied"}`);
     error.code = "ULTRON_PRECONDITION_FAILED";
     error.execution = { traceId, contractVersion: EXECUTION_CONTRACT_VERSION, idempotency: idem, precondition: before };
+    await recordExecutionTrace({
+      traceId, toolName, status: "precondition_failed", idempotency: idem, missionId,
+      verification: { status: "precondition_failed", precondition: before }
+    });
     throw error;
   }
   const startedAt = new Date().toISOString();
-  const result = await execute(args, { signal, traceId });
+  let result;
+  try {
+    result = await execute(args, { signal, traceId });
+  } catch (error) {
+    await recordExecutionTrace({
+      traceId, toolName, status: "execution_failed", idempotency: idem, missionId, startedAt,
+      verification: { status: "execution_failed" }, error: error?.message || error
+    });
+    throw error;
+  }
   if (signal?.aborted) {
     const error = new Error("Execution was cancelled after dispatch; external state must be reconciled before retry.");
     error.code = "ULTRON_EXECUTION_INTERRUPTED";
     error.execution = { traceId, contractVersion: EXECUTION_CONTRACT_VERSION, idempotency: idem, dispatched: true, result };
+    await recordExecutionTrace({
+      traceId, toolName, status: "interrupted", idempotency: idem, missionId, startedAt,
+      verification: { status: "interrupted", postconditionChecked: false }
+    });
     throw error;
   }
-  const post = postcondition
-    ? normalizeCheck(await postcondition({ toolName, args, result, signal }), "postcondition")
-    : normalizeCheck(null, "postcondition");
+  let post;
+  try {
+    post = postcondition
+      ? normalizeCheck(await postcondition({ toolName, args, result, signal }), "postcondition")
+      : normalizeCheck(null, "postcondition");
+  } catch (error) {
+    await recordExecutionTrace({
+      traceId, toolName, status: "verification_error", idempotency: idem, missionId, startedAt,
+      verification: { status: "verification_error", postconditionChecked: true },
+      error: error?.message || error
+    });
+    throw error;
+  }
   const capturedEvidence = evidence
     ? await evidence({ toolName, args, result, signal })
     : (post.evidence ?? (result && typeof result === "object" ? result.evidence ?? null : null));
   const succeeded = !(result && typeof result === "object" && (result.ok === false || result.error));
+  const finishedAt = new Date().toISOString();
+  const verificationStatus = !succeeded ? "execution_failed" : post.ok === true ? "verified" : "unverified";
   const execution = {
     contractVersion: EXECUTION_CONTRACT_VERSION,
     traceId,
     toolName: String(toolName || ""),
     idempotency: idem,
     startedAt,
-    finishedAt: new Date().toISOString(),
+    finishedAt,
     precondition: before,
     postcondition: post,
     postconditionVerified: post.ok === true,
     executionReportedSuccess: succeeded,
     evidence: capturedEvidence,
     evidenceStatus: capturedEvidence ? "captured" : "not_available",
-    verificationStatus: !succeeded ? "execution_failed" : post.ok === true ? "verified" : "unverified",
+    verificationStatus,
     claimableSuccess: succeeded && post.ok === true,
     warnings: succeeded && post.ok !== true
       ? ["Execution returned without an independently satisfied postcondition; do not report the action as verified."]
       : []
   };
+  await recordExecutionTrace({
+    traceId, toolName, status: verificationStatus, idempotency: idem, missionId, startedAt, finishedAt,
+    verification: {
+      status: verificationStatus,
+      postconditionVerified: post.ok === true,
+      evidenceStatus: capturedEvidence ? "captured" : "not_available",
+      postconditionName: String(post.name || "").slice(0, 100)
+    }
+  });
   if (Array.isArray(result)) {
     Object.defineProperty(result, "execution", { value: execution, enumerable: false, configurable: true });
     return result;
