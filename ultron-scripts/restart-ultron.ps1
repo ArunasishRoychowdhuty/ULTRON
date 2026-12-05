@@ -1,28 +1,72 @@
 [CmdletBinding()]
-param([int]$Port = 8765)
+param(
+  [int]$Port = 8765,
+  [string]$ExpectedUserSid = ""
+)
 
 $ErrorActionPreference = "Stop"
-$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$currentSid = $identity.User.Value
+if (-not [string]::IsNullOrWhiteSpace($ExpectedUserSid) -and $currentSid -ne $ExpectedUserSid) {
+  throw "Elevation changed the Windows user identity. ULTRON restart was refused for a different account."
+}
+$belongsToAdministrators = @($identity.Groups | Where-Object { $_.Value -eq "S-1-5-32-544" }).Count -gt 0
+if (-not $belongsToAdministrators) {
+  throw "The current Windows account is not a member of Administrators; an elevated ULTRON restart cannot be persisted for this user."
+}
+$isAdmin = ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole(
+  [Security.Principal.WindowsBuiltInRole]::Administrator
+)
+
+function Convert-TaskUserToSid([string]$UserId) {
+  if ([string]::IsNullOrWhiteSpace($UserId)) { return $null }
+  try {
+    if ($UserId -match '^S-1-') { return ([Security.Principal.SecurityIdentifier]::new($UserId)).Value }
+    return ([Security.Principal.NTAccount]::new($UserId)).Translate([Security.Principal.SecurityIdentifier]).Value
+  } catch {
+    return $null
+  }
+}
+
 if (-not $isAdmin) {
   $restartTask = Get-ScheduledTask -TaskName "ULTRON-AI-Restart" -ErrorAction SilentlyContinue
-  if ($restartTask -and $Port -eq 8765) {
+  $restartTaskSid = if ($restartTask) { Convert-TaskUserToSid ([string]$restartTask.Principal.UserId) } else { $null }
+  $restartTaskIsValid = $restartTask -and
+    $restartTask.Principal.RunLevel.ToString() -eq "Highest" -and
+    $restartTaskSid -eq $currentSid
+
+  if ($restartTaskIsValid -and $Port -eq 8765) {
     Start-ScheduledTask -TaskName "ULTRON-AI-Restart"
-    Write-Host "Triggered elevated ULTRON-AI-Restart task (Admin / Highest). Waiting for health..." -ForegroundColor Cyan
+    Write-Host "Triggered verified same-user ULTRON-AI-Restart task (Interactive / Highest). Waiting for health..." -ForegroundColor Cyan
+    $restartVerified = $false
     for ($i = 0; $i -lt 30; $i++) {
       Start-Sleep -Seconds 1
       try {
         $h = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 2
         if ($h -and $h.ok -eq $true -and $h.uptimeSeconds -lt 25) {
-          Write-Host "ULTRON restarted with Admin privileges (uptime=$($h.uptimeSeconds)s)." -ForegroundColor Green
-          exit 0
+          $restartVerified = $true
+          break
         }
       } catch {}
     }
+    if (-not $restartVerified) {
+      throw "The scheduled restart task did not produce a freshly healthy ULTRON instance. Inspect Task Scheduler and ultron-logs."
+    }
+    Write-Host "ULTRON restarted with the verified Highest task." -ForegroundColor Green
     exit 0
   }
-  Write-Host "Elevating restart-ultron.ps1 to Administrator so ULTRON keeps High integrity..." -ForegroundColor Yellow
-  Start-Process -FilePath "powershell.exe" -Verb RunAs -Wait -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath, "-Port", "$Port")
-  exit $LASTEXITCODE
+
+  Write-Host "No valid same-user Highest restart task was found. Requesting normal Windows UAC elevation..." -ForegroundColor Yellow
+  $argumentLine = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Port {1} -ExpectedUserSid "{2}"' -f $PSCommandPath, $Port, $currentSid
+  try {
+    $elevated = Start-Process -FilePath "powershell.exe" -Verb RunAs -Wait -PassThru -ArgumentList $argumentLine
+  } catch {
+    throw "Administrator consent was cancelled or elevation failed. ULTRON was not restarted. $($_.Exception.Message)"
+  }
+  if ($elevated.ExitCode -ne 0) {
+    throw "Elevated ULTRON restart failed with exit code $($elevated.ExitCode)."
+  }
+  exit 0
 }
 
 $root = Split-Path -Parent $PSScriptRoot
