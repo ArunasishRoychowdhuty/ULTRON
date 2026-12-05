@@ -41,11 +41,15 @@ foreach ($name in @($TaskName, "$TaskName-Restart")) {
 
   $taskSid = ConvertTo-Sid ([string]$task.Principal.UserId)
   $runLevel = $task.Principal.RunLevel.ToString()
+  $logonType = $task.Principal.LogonType.ToString()
   if ($taskSid -ne $currentSid) {
     Write-Host "[FAIL] $name is registered to a different Windows user ($($task.Principal.UserId))." -ForegroundColor Red
     $failed = $true
   } elseif ($runLevel -ne "Highest") {
     Write-Host "[FAIL] $name RunLevel is $runLevel; expected Highest." -ForegroundColor Red
+    $failed = $true
+  } elseif ($logonType -ne "Interactive") {
+    Write-Host "[FAIL] $name LogonType is $logonType; expected Interactive." -ForegroundColor Red
     $failed = $true
   } else {
     Write-Host "[OK] $name = $currentName / Interactive / Highest." -ForegroundColor Green
