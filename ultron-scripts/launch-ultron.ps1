@@ -43,8 +43,16 @@ function Get-VerifiedStartupTask {
     $_.Arguments -like '*start-ultron.ps1*' -and $_.Arguments -like '*-WithWatchdog*'
   }).Count -gt 0
   if ($task.Principal.RunLevel.ToString() -ne "Highest") { return $null }
+  if ($task.Principal.LogonType.ToString() -ne "Interactive") { return $null }
   if ($taskSid -ne $currentSid) { return $null }
   if (-not $hasStartAction) { return $null }
+
+  $restartTask = Get-ScheduledTask -TaskName "$taskName-Restart" -ErrorAction SilentlyContinue
+  if (-not $restartTask) { return $null }
+  $restartSid = Convert-TaskUserToSid ([string]$restartTask.Principal.UserId)
+  if ($restartTask.Principal.RunLevel.ToString() -ne "Highest") { return $null }
+  if ($restartTask.Principal.LogonType.ToString() -ne "Interactive") { return $null }
+  if ($restartSid -ne $currentSid) { return $null }
   return $task
 }
 
