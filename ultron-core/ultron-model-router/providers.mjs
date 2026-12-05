@@ -357,23 +357,6 @@ export async function resolveProvider(kind = "chat", options = {}) {
         apiKey
       }).catch(() => ({ hardwareFit: "unknown", fitsRam: null, modelSizeMB: null }));
 
-      let modelLifecycle = null;
-      if (modelFit.fitsRam === false && probe.serverType === "ollama") {
-        // Free the previous model before judging the next one; otherwise
-        // RAM checks incorrectly reject every model swap on a 1-model host.
-        modelLifecycle = await freeOtherOllamaModels(normalizedBase, apiKey, finalSelection.model, {
-          timeoutMs: options.timeoutMs
-        }).catch(error => ({ ok: false, unloaded: [], error: error.message }));
-        if (modelLifecycle.unloaded?.length) {
-          modelFit = await assessLocalModelFit(normalizedBase, finalSelection.model, {
-            timeoutMs: options.timeoutMs,
-            maxSafeModelMB: options.maxSafeModelMB,
-            reserveMemoryMB: options.reserveMemoryMB,
-            apiKey
-          }).catch(() => ({ hardwareFit: "unknown", fitsRam: null, modelSizeMB: null }));
-        }
-      }
-
       if (modelFit.fitsRam === false) {
         const fitReason = modelFit.hardwareFit === "insufficient_free_ram"
           ? "does not fit currently available free RAM (" + (modelFit.availableMemoryMB ?? "unknown") +
