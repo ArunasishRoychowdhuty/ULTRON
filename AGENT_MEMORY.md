@@ -3,7 +3,7 @@
 **Document type:** Owner-level project memory for every ULTRON agent and engineering session  
 **Product:** ULTRON — Full Autonomous Windows Operator  
 **Target:** Existing Windows 11 laptop and the existing `C:\Users\archa\ULTRON` repository  
-**Last reviewed:** 2026-11-30  
+**Last reviewed:** 2026-12-05  
 **Status:** Target architecture and implementation contract; not a claim that every capability is already implemented.
 
 ---
@@ -40,6 +40,10 @@ The intended user experience is:
 - Do not claim a capability, credential, test, gateway, startup job, or runtime is working unless it was tested and the result was observed.
 - Do not fabricate model credentials, API access, administrator approval, network connectivity, or test results.
 - Do not silently expand scope, overwrite user data, or alter this memory contract without recording the reason and validation in CHANGELOG.md.
+- **V2 scope decision (2026-12-05):** Full Telegram/WhatsApp integration, message delivery, bot workflows, remote approvals and messenger pairing are excluded from this upgrade. Continue all other feasible V2 work; keep messaging connectors disconnected placeholders. Local voice is independent of messaging.
+- **Native execution policy:** Prefer typed, documented Windows APIs (Win32, COM/UI Automation, WASAPI, SetupAPI, Media Foundation) through the C++20 native engine over shell subprocesses for supported OS operations. Assembly does not bypass Windows user/kernel protection and must never be treated as a direct-hardware or privilege shortcut. Consider x86-64 assembly/SIMD only inside a profiled CPU-bound kernel when end-to-end benchmarks prove improvement, with runtime feature detection, portable C++ fallback and equivalence tests.
+- **Single-Brain invariant:** Keep one canonical downloaded local Brain Model, one resident local model and one generation slot. Specialist roles are prompts/reasoning/tool modes over the same weights. Do not add a local model swarm, background PiP/hidden desktop or parallel desktop actors.
+- **Verification invariant:** Tool execution success is not verified success. Only a tool-specific independent postcondition may set `claimableSuccess=true`; incomplete verifiers must remain explicitly unverified.
 
 ## 3. Full capability map
 
