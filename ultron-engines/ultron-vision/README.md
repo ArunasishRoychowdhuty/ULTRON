@@ -3,6 +3,15 @@
 This adapter adds optional local visual perception using Cactus Compute's Mirage model.
 It does not replace Windows UI Automation (UIA), the C++ native engine, or the configured text model.
 
+## Single-Brain deployment policy
+
+The default ULTRON deployment uses one local Brain Model. Mirage is a separate auxiliary vision model and is **disabled by default**. It must not download itself when ULTRON first inspects a screen.
+
+- The Brain Model and Windows UI Automation remain the default perception path.
+- Mirage can be used only when `ULTRON_ENABLE_AUXILIARY_VISION_MODEL=1` is explicitly set.
+- If Mirage weights are not already cached, a download additionally requires `ULTRON_ALLOW_AUXILIARY_MODEL_DOWNLOAD=1`.
+- Without those flags, the worker returns an explicit disabled/not-cached status and does not contact a model hub.
+
 ## Install (inside the existing ULTRON virtual environment)
 
 ```powershell
