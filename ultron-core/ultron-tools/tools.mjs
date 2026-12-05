@@ -832,7 +832,7 @@ export async function executeTool(name, args = {}, contractOptions = {}) {
     toolName: name, args,
     execute: normalizedArgs => executeToolRaw(name, normalizedArgs),
     precondition: contractOptions.precondition,
-    postcondition: contractOptions.postcondition || (name === "windows_user_files"
+    postcondition: contractOptions.postcondition || (["windows_user_files", "windows_winget"].includes(name)
       ? context => verifyToolPostcondition(name, context)
       : null),
     evidence: contractOptions.evidence,
