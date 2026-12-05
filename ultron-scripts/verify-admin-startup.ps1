@@ -8,6 +8,7 @@ $currentName = $identity.Name
 $isElevated = ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole(
   [Security.Principal.WindowsBuiltInRole]::Administrator
 )
+$belongsToAdministrators = @($identity.Groups | Where-Object { $_.Value -eq "S-1-5-32-544" }).Count -gt 0
 
 function ConvertTo-Sid([string]$UserId) {
   if ([string]::IsNullOrWhiteSpace($UserId)) { return $null }
@@ -23,6 +24,12 @@ $failed = $false
 Write-Host "ULTRON persistent Administrator startup verification" -ForegroundColor Cyan
 Write-Host "Current Windows user: $currentName"
 Write-Host ("Current shell token: " + $(if ($isElevated) { "Elevated" } else { "Not elevated (this is normal when checking from a standard shell)" }))
+if (-not $belongsToAdministrators) {
+  Write-Host "[FAIL] Current Windows account is not a member of Administrators; Highest task cannot provide an Administrator token." -ForegroundColor Red
+  $failed = $true
+} else {
+  Write-Host "[OK] Current Windows account belongs to Administrators." -ForegroundColor Green
+}
 
 foreach ($name in @($TaskName, "$TaskName-Restart")) {
   $task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
