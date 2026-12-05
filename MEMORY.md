@@ -64,3 +64,16 @@
 - ULTRON Control Center restarted normally at 127.0.0.1:8765; health endpoint returned ok=true and watchdog was started. Model/provider settings were not changed.
 - Detailed instructions: `ultron-docs/2d-app-control.md`. Backups: `ultron-backups/before-2d-app-control-20261201/` and `ultron-backups/before-capture-verification-fix-20261201/`.
 - 3D/game-specific Vision Brain remains a later phase; this phase focused on general 2D Windows GUI interaction.
+
+## 2026-12-05 — Persistent Administrator startup policy
+
+- Owner requirement: ULTRON must retain Administrator-level capability across normal Windows logons, without requiring a manual "Run as administrator" action each time.
+- V2 now registers `ULTRON-AI` and `ULTRON-AI-Restart` per-user scheduled tasks as `Interactive / Highest`. The registering owner account must already belong to the local Administrators group; Task Scheduler's Highest option does not promote a standard account.
+- Registration uses the normal Windows UAC elevation flow, preserves the caller SID and refuses to register tasks under a different administrator account. UAC and secure desktop remain enabled.
+- `launch-ultron.ps1` verifies the main and restart task's user SID, interactive logon type, Highest run level and start action before launching. It repairs missing/misconfigured tasks by invoking the registration flow.
+- `restart-ultron.ps1` verifies the same-user Highest restart task, rejects alternate-user elevation and checks for a freshly healthy Control Center after restart.
+- `verify-admin-startup.ps1` reports task identity/run level and checks whether the separate Privileged Broker is installed as LocalSystem/Automatic/Running. Broker installation remains a separate one-time Admin step after native C++20 build.
+- Privileged Broker operations remain narrowly typed and allowlisted; mutating operations require explicit owner confirmation. This is not unrestricted SYSTEM execution.
+- Added static policy regression coverage in `ultron-tests/admin-startup-policy.test.mjs`; wired into `npm run check`, `npm test` and `npm run test:v2`. Updated README, Windows install guide, Bengali quick-start and changelog.
+- This supersedes the earlier Limited-startup preference: the current owner decision is persistent `Highest` startup for the same admin owner account. It does not mean the user's Windows machine has already been reconfigured.
+- The user's Remote Desktop Commander device remains Offline. Actual scheduled-task registration, live elevated process token, Broker service state, UAC same-account behavior and owner-PC end-to-end acceptance remain unverified pending local installation. Keep PR #1 Draft and do not merge until CI and owner-host verification pass.
