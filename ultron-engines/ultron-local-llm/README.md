@@ -27,6 +27,7 @@ winget install --id ggml.llamacpp --scope user --accept-source-agreements --acce
 - `start-ollama.ps1` sets `OLLAMA_MAX_LOADED_MODELS=1` and `OLLAMA_NUM_PARALLEL=1`; the provider router also unloads stale resident models before local inference.
 - If the selected model does not fit, ULTRON stops and reports the resource failure. It does not silently swap to or download another model.
 - Tier 0 deterministic macros remain zero-LLM. Deeper planning/research is a reasoning mode, not a second model.
+- Memory defaults to SQLite FTS5 and relationship triples. Embedding retrieval is disabled unless the owner explicitly sets `ULTRON_EMBED_MODEL`; the default must not pull `all-minilm` or another second model.
 
 ## Exports
 
