@@ -5,7 +5,8 @@ import {
   buildAgentSystemPrompt
 } from "../ultron-core/ultron-orchestrator/agent-constitution.mjs";
 
-assert.equal(AGENT_CONSTITUTION_VERSION, "1.0.0");
+assert.equal(AGENT_CONSTITUTION_VERSION, "1.0.1");
+assert.ok(AGENT_CONSTITUTION.length <= 2700, "Operating constitution should stay compact for 8 GB local-model context budgets.");
 for (const required of [
   "one canonical memory system",
   "observe current state",
