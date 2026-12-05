@@ -12,6 +12,11 @@ if ($TaskName -notmatch '^[A-Za-z0-9_. -]{1,64}$') {
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $currentSid = $identity.User.Value
+$administratorsSid = "S-1-5-32-544"
+$belongsToAdministrators = @($identity.Groups | Where-Object { $_.Value -eq $administratorsSid }).Count -gt 0
+if (-not $belongsToAdministrators) {
+  throw "The ULTRON owner account must be a member of the local Windows Administrators group. Highest scheduled-task run level cannot promote a standard account."
+}
 if (-not [string]::IsNullOrWhiteSpace($ExpectedUserSid) -and $currentSid -ne $ExpectedUserSid) {
   throw "Elevation changed the Windows user identity. ULTRON startup was not registered for a different account. Sign in with the Windows account that owns the ULTRON desktop."
 }
