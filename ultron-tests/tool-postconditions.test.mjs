@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { verifyWindowsUserFileMutation } from "../ultron-core/ultron-tools/postcondition-verifiers.mjs";
+import { verifyWindowsUserFileMutation, verifyToolPostcondition } from "../ultron-core/ultron-tools/postcondition-verifiers.mjs";
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "ultron-postconditions-"));
 try {
@@ -58,6 +58,53 @@ try {
   });
   assert.equal(trashCheck.ok, true);
   assert.equal(trashCheck.evidence.recycleBinContentsEnumerated, false);
+
+  const installed = await verifyToolPostcondition("windows_winget", {
+    args: { action: "install", id: "VideoLAN.VLC" },
+    result: { ok: true, action: "install", id: "VideoLAN.VLC" },
+    runner: async (exe, args) => {
+      assert.equal(exe, "winget.exe");
+      assert.deepEqual(args.slice(0, 4), ["list", "--exact", "--id", "VideoLAN.VLC"]);
+      return { code: 0, stdout: [
+        "Name             Id           Version Source",
+        "---------------------------------------------",
+        "VLC media player VideoLAN.VLC 3.0.21   winget"
+      ].join("\\n") };
+    }
+  });
+  assert.equal(installed.ok, true);
+  assert.equal(installed.evidence.packageId, "VideoLAN.VLC");
+  assert.equal(installed.evidence.version, "3.0.21");
+
+  const notInstalled = await verifyToolPostcondition("windows_winget", {
+    args: { action: "install", id: "VideoLAN.VLC" },
+    result: { ok: true, action: "install", id: "VideoLAN.VLC" },
+    runner: async () => ({ code: 0, stdout: "No installed package matched the input criteria." })
+  });
+  assert.equal(notInstalled.ok, false);
+  assert.equal(notInstalled.evidence.installed, false);
+
+  const unavailableInventory = await verifyToolPostcondition("windows_winget", {
+    args: { action: "install", id: "VideoLAN.VLC" },
+    result: { ok: true, action: "install", id: "VideoLAN.VLC" },
+    runner: async () => ({ code: 1, stdout: "", stderr: "no source" })
+  });
+  assert.equal(unavailableInventory.ok, false);
+  assert.equal(unavailableInventory.evidence.commandSucceeded, false);
+
+  const dryWinget = await verifyToolPostcondition("windows_winget", {
+    args: { action: "install", id: "VideoLAN.VLC", dryRun: true },
+    result: { ok: true, dryRun: true }
+  });
+  assert.equal(dryWinget, null);
+
+  await assert.rejects(
+    () => verifyToolPostcondition("windows_winget", {
+      args: { action: "install", id: "bad && command" },
+      result: { ok: true }
+    }),
+    /valid exact WinGet package ID/i
+  );
 
   const dryRun = await verifyWindowsUserFileMutation({
     args: { action: "mkdir", dryRun: true },
