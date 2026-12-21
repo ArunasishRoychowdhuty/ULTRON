@@ -1,0 +1,28 @@
+name: ULTRON Linux CI
+
+on:
+  push:
+    branches: ["main", "ultron-v2"]
+  pull_request:
+    branches: ["main", "ultron-v2"]
+
+jobs:
+  linux-verification:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Linux system & Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-gi gir1.2-atspi-2.0 pipewire-bin v4l-utils pciutils usbutils speech-dispatcher
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -r requirements.txt mujoco numpy
+      - name: Run ULTRON Linux test suite
+        run: npm run test:linux
