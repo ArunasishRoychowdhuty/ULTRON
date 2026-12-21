@@ -1,0 +1,14 @@
+{
+  "uuid": "ultron-compositor@ultron.ai",
+  "name": "ULTRON Compositor Bridge",
+  "description": "Direct Mutter/Wayland window, workspace, focus signal, and zero-dialog compositor screenshot bridge over D-Bus (org.ultron.Compositor) for ULTRON OS.",
+  "shell-version": [
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "version": 1,
+  "url": "https://ultron.local"
+}

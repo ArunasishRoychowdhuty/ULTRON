@@ -1,2 +1,0 @@
-# Optional local vision dependency for ULTRON Mirage adapter
-cactus-compute>=4.3.1

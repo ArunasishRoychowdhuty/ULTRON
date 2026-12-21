@@ -123,7 +123,8 @@ export async function classifyAgentIntentSmart(rawText = "", {
   activeAgent = null,
   useLlm = true,
   classifierFn = null,
-  timeoutMs = 4500
+  timeoutMs = 4500,
+  forceLlm = false
 } = {}) {
   const text = String(rawText || "").trim();
   const intent = classifyEcosystemIntent(text);
@@ -142,7 +143,7 @@ export async function classifyAgentIntentSmart(rawText = "", {
     };
   }
 
-  if (!intent.ambiguous && intent.confidence >= 0.85) {
+  if (!forceLlm && !intent.ambiguous && intent.confidence >= 0.85) {
     return {
       agentId: intent.primaryAgent,
       stage: "rule_domain",

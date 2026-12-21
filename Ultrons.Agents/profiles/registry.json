@@ -1,0 +1,27 @@
+{
+  "schemaVersion": "2.0.0",
+  "constitutionVersion": "1.1.0",
+  "policyPrecedence": "central_constitution_and_policy_always_override_agent_md",
+  "inheritanceAllowed": false,
+  "legacyAliases": {
+    "linux_agent": "computer",
+    "windows_agent": "computer",
+    "researcher": "research",
+    "engineer": "coding",
+    "reviewer": "verifier"
+  },
+  "agents": [
+    { "id": "planner", "path": "planner/AGENT.md" },
+    { "id": "web", "path": "web/AGENT.md" },
+    { "id": "computer", "path": "computer/AGENT.md" },
+    { "id": "coding", "path": "coding/AGENT.md" },
+    { "id": "system", "path": "system/AGENT.md" },
+    { "id": "research", "path": "research/AGENT.md" },
+    { "id": "daily", "path": "daily/AGENT.md" },
+    { "id": "vision", "path": "vision/AGENT.md" },
+    { "id": "memory", "path": "memory/AGENT.md" },
+    { "id": "verifier", "path": "verifier/AGENT.md" },
+    { "id": "recovery", "path": "recovery/AGENT.md" },
+    { "id": "orchestrator", "path": "orchestrator/AGENT.md" }
+  ]
+}

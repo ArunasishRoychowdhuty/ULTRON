@@ -23,7 +23,7 @@ import { createAgentHandoff, createHandoffResult } from "./agent-handoff.mjs";
 import { getAgentDefinition, getPrimaryAgentPolicy, resolveAgentRole, resolvePrimaryAgentId, canonicalizeToolName, LEGACY_ROLE_MAP } from "./agent-registry.mjs";
 import { listAgentSkills, matchSkillsForTurn, getDynamicAgentSkillPrompt } from "../../Ultrons.Agents/skill-macros/agent-skills.mjs";
 import { agentRuntimeManager } from "../runtime/agent-runtime-manager.mjs";
-import { PRIMARY_AGENT_IDS, buildAgentIdentityPrompt } from "./agent-identity.mjs";
+import { PRIMARY_AGENT_IDS, buildAgentIdentityPrompt, buildAgentPersonaPrompt } from "./agent-identity.mjs";
 import { getAgentTurnContextHistory } from "../runtime/conversation-store.mjs";
 import { getPrunedOsContext } from "../runtime/agent-event-bus.mjs";
 
@@ -1012,12 +1012,19 @@ function selectIntegratedCoreTools(compactAllowed, rolePolicySet = null) {
   });
 }
 
-export async function runAssistantTurn({ text, history = [], freshSession = false, role = "orchestrator", agentId = null, providerKind = "chat", allowedToolNames = null, strictRolePolicy = false, toolExecutor = executeTool, osSnapshot = null, onToken = null, traceId = randomUUID(), missionId = null, delegationDepth = 0, maxRounds = null, signal = null, priority = "interactive" }) {
+export async function runAssistantTurn({ text, history = [], freshSession = false, role = "orchestrator", agentId = null, providerKind = "chat", allowedToolNames = null, strictRolePolicy = false, toolExecutor = executeTool, osSnapshot = null, onToken = null, traceId = randomUUID(), missionId = null, delegationDepth = 0, maxRounds = null, signal = null, priority = "interactive", personaId = null, memoryScopeOverride = null, runtimeContext = "", centralBrainMode = false }) {
   if (signal?.aborted) throw signal.reason || new Error("Assistant turn cancelled before start.");
   const effectiveAgent = agentId ? String(agentId).trim().toUpperCase() : (strictRolePolicy ? resolvePrimaryAgentId(role) : null);
-  const spec = resolveRegistrySpec(effectiveAgent || role);
-  const canonicalRole = spec?.id || role;
-  const specialistRole = ({ planner: "planner", researcher: "deep", research: "deep", linux_agent: "vision", windows_agent: "vision", computer: "vision", engineer: "engineer", coding: "engineer", reviewer: "deep", verifier: "deep", recovery: "deep", learning: "deep", security: "deep", FRIDAY: "engineer", MAYA: "deep", JARVIS: "vision" })[effectiveAgent || role] || null;
+  const personaPolicy = centralBrainMode && personaId
+    ? getPrimaryAgentPolicy(personaId, { includeFastOsTools: false, centralBrainMode: true })
+    : null;
+  const spec = resolveRegistrySpec(centralBrainMode && personaId ? personaId : (effectiveAgent || role));
+  const canonicalRole = centralBrainMode ? "orchestrator" : (spec?.id || role);
+  const specialistRole = centralBrainMode ? null : ({ planner: "planner", researcher: "deep", research: "deep", linux_agent: "vision", windows_agent: "vision", computer: "vision", engineer: "engineer", coding: "engineer", reviewer: "deep", verifier: "deep", recovery: "deep", learning: "deep", security: "deep", FRIDAY: "engineer", MAYA: "deep", JARVIS: "vision" })[effectiveAgent || role] || null;
+  const personaAllowedTools = personaPolicy ? new Set(personaPolicy.allowedTools.map(canonicalizeToolName)) : null;
+  const centralRequestedTools = centralBrainMode && Array.isArray(allowedToolNames)
+    ? new Set(allowedToolNames.map(canonicalizeToolName))
+    : null;
   const provider = await resolveProvider(providerKind, { text, specialistRole, agentId: effectiveAgent || "" });
   const compact = provider.provider === "local";
   const selectedCompact = (compact && !Array.isArray(allowedToolNames)) ? selectCompactToolsForPrompt(text, history) : null;
@@ -1046,6 +1053,27 @@ export async function runAssistantTurn({ text, history = [], freshSession = fals
     const compactAllowed = new Set(selectedCompact.map(t => t?.function?.name).filter(Boolean));
     offeredTools = offeredTools.filter(core => Object.values(CORE_TOOL_MAPPINGS[core.function.name] || {}).some(([legacyName]) => compactAllowed.has(legacyName)));
   }
+  if (centralBrainMode) {
+    if (!personaPolicy || !personaAllowedTools) throw new Error("Central Brain persona has no registered tool policy.");
+    const personaOnlyTools = new Set(["delegate_agent_task", "send_agent_message", "request_memory_handoff"]);
+    const centralAllowedTools = new Set([...personaAllowedTools].filter(name =>
+      !personaOnlyTools.has(name) && (!centralRequestedTools || centralRequestedTools.has(name))
+    ));
+    if (compact) {
+      if (centralRequestedTools && centralRequestedTools.size === 0) {
+        offeredTools = [];
+      } else {
+        const suggestedCompact = new Set((selectedCompact || []).map(tool => canonicalizeToolName(tool?.function?.name || "")).filter(Boolean));
+        const compactAllowed = new Set([...suggestedCompact].filter(name => centralAllowedTools.has(name)));
+        const allowedForCompact = compactAllowed.size ? compactAllowed : centralAllowedTools;
+        offeredTools = allowedForCompact.size
+          ? selectIntegratedCoreTools(allowedForCompact, centralAllowedTools)
+          : [];
+      }
+    } else {
+      offeredTools = toolDefinitions.filter(tool => centralAllowedTools.has(canonicalizeToolName(tool?.function?.name || "")));
+    }
+  }
   const compactReadOnlyTools = new Set([
     "get_pc_status", "linux_processes", "linux_windows", "linux_system_inspect",
     "linux_power_status", "linux_installed_apps", "linux_serial_ports"
@@ -1054,7 +1082,13 @@ export async function runAssistantTurn({ text, history = [], freshSession = fals
     offeredTools.length === 0 ||
     (offeredTools.length > 0 && offeredTools.every(tool => compactReadOnlyTools.has(tool.function?.name)))
   );
-  const context = await buildContext(text, { compact, role: canonicalRole, memoryScope: spec?.memoryScope, agentId: effectiveAgent, skipHeavy: skipHeavyContext });
+  const context = await buildContext(text, {
+    compact,
+    role: canonicalRole,
+    memoryScope: memoryScopeOverride || spec?.memoryScope,
+    agentId: centralBrainMode ? personaId : effectiveAgent,
+    skipHeavy: skipHeavyContext
+  });
   const prunedOsSignals = skipHeavyContext ? [] : getPrunedOsContext({ maxItems: 6, minPriority: "normal" });
   const snapshot = skipHeavyContext ? null : (osSnapshot || await getCachedNativeOsSnapshot().catch(() => null));
   const liveOsContext = skipHeavyContext ? "" : (formatLiveOsContext(snapshot) + (prunedOsSignals.length
@@ -1068,9 +1102,24 @@ export async function runAssistantTurn({ text, history = [], freshSession = fals
     : (compact
       ? "ACTIVE MODE: NORMAL (APPROVAL REQUIRED) — Read freely; stage edits via propose_file_change and pause for mutating approvals."
       : "ACTIVE MODE: NORMAL (APPROVAL REQUIRED) — Run read-only inspection freely, stage workspace changes via propose_file_change for owner review, and inform the owner when mutating OS/shell/skill/input actions wait for approval.");
-  const roleSystemPrompt = compact ? buildCompactLocalSystemPrompt(effectiveAgent || role, offeredTools, text) : getRegistryRoleInstruction(effectiveAgent || role, false);
-  const identityPrompt = effectiveAgent ? buildAgentIdentityPrompt(effectiveAgent, { compact }) : "";
-  const system = buildAgentIdentitySafePrompt(roleSystemPrompt, identityPrompt, modeNote, liveOsContext, { compact });
+  const roleSystemPrompt = centralBrainMode
+    ? (compact
+      ? buildCompactLocalSystemPrompt(personaId || "ULTRON", offeredTools, text)
+      : (ROLE_PROMPTS[personaId] || ROLE_PROMPTS.ULTRON))
+    : (compact ? buildCompactLocalSystemPrompt(effectiveAgent || role, offeredTools, text) : getRegistryRoleInstruction(effectiveAgent || role, false));
+  const identityPrompt = personaId
+    ? buildAgentPersonaPrompt(personaId, { compact })
+    : (effectiveAgent ? buildAgentIdentityPrompt(effectiveAgent, { compact }) : "");
+  const centralContract = centralBrainMode ? [
+    "SHARED BRAIN, DISTINCT PERSONA CONTRACT: The same underlying model serves all five personas; this request is currently being handled by the selected persona, not by a cosmetic ULTRON style mode.",
+    `ACTIVE PERSONA: ${personaId || "ULTRON"}. Keep this persona's identity, voice, role and behaviour throughout the full response. Only speak as ULTRON when ULTRON is selected. Never narrate an internal switch from one persona to another.`,
+    "Each persona has its own identity prompt, skills, tool allowlist, execution budget and task context. Use only tools present in the active persona's allowlist. Never attempt another persona's restricted capabilities.",
+    "SHARED MEMORY: Every persona may search the same global Memory Gateway, including memories originally saved by another persona. Shared activity context includes each persona's recent conversation work and tool/task traces. Use that information to continue work and avoid duplication. When saving memory, preserve the author persona metadata and shared-persona tags.",
+    "Do not use peer delegation, agent messaging or memory handoff to simulate five independent LLMs. For cross-domain objectives, the central Brain plans the mission and runs sequential persona-specific steps through the same model, loading only the active step's capability pack.",
+    "Inspect supplied mission state. Continue a clearly matching existing mission rather than creating a duplicate. Use direct tools for simple bounded work; use a mission plan only for genuinely multi-step work.",
+    "Central Policy, kill-switch, owner approvals, privileged broker and non-bypassable destructive-operation protections always apply."
+  ].join(" ") : "";
+  const system = buildAgentIdentitySafePrompt(roleSystemPrompt, identityPrompt, [modeNote, centralContract, runtimeContext].filter(Boolean).join("\n\n"), liveOsContext, { compact });
   const effectiveHistory = freshSession
     ? (Array.isArray(history) ? history : [])
     : ((Array.isArray(history) && history.length)
@@ -1179,10 +1228,28 @@ export async function runAssistantTurn({ text, history = [], freshSession = fals
       try {
         resolved = resolveAssistantCall(call);
         parsedArgs = resolved.args;
-        const policyActorRole = effectiveAgent
-          ? `agent:${effectiveAgent}`
-          : ((canonicalRole === "orchestrator" && !Array.isArray(allowedToolNames) && !strictRolePolicy) ? "assistant" : canonicalRole);
-        result = await toolExecutor(resolved.toolName, parsedArgs, { traceId, missionId, actorRole: policyActorRole, enforceModeGate: true, delegationDepth, signal });
+        const resolvedToolName = canonicalizeToolName(resolved.toolName);
+        if (centralBrainMode && (
+          !personaAllowedTools?.has(resolvedToolName) ||
+          (centralRequestedTools && !centralRequestedTools.has(resolvedToolName)) ||
+          ["delegate_agent_task", "send_agent_message", "request_memory_handoff"].includes(resolvedToolName)
+        )) {
+          throw new Error(`Central Brain policy denied '${resolvedToolName}' for persona '${personaId}'.`);
+        }
+        const policyActorRole = centralBrainMode
+          ? `agent:${personaId}`
+          : (effectiveAgent
+            ? `agent:${effectiveAgent}`
+            : ((canonicalRole === "orchestrator" && !Array.isArray(allowedToolNames) && !strictRolePolicy) ? "assistant" : canonicalRole));
+        result = await toolExecutor(resolved.toolName, parsedArgs, {
+          traceId,
+          missionId,
+          actorRole: policyActorRole,
+          enforceModeGate: true,
+          delegationDepth,
+          signal,
+          ...(centralBrainMode ? { centralBrainMode: true, personaId } : {})
+        });
       } catch (err) {
         thrownError = err.message;
         result = { error: err.message };
@@ -1196,7 +1263,7 @@ export async function runAssistantTurn({ text, history = [], freshSession = fals
       try {
         recordTaskTrace({
           missionId: missionId || "",
-          agentId: canonicalRole,
+          agentId: centralBrainMode ? String(personaId || "ULTRON") : canonicalRole,
           taskId: traceId,
           toolCallId: String(call.id || resolved.toolName),
           riskLevel: result?.riskLevel || spec?.maxRiskLevel || "L0",

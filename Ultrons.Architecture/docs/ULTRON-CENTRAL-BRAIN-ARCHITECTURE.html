@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>ULTRON — Central Brain Architecture</title>
+<style>
+:root{--bg:#080d17;--p:#111b2c;--p2:#15243a;--line:#2b405d;--text:#edf4ff;--muted:#a8bad1;--cyan:#54d4e7;--blue:#71b9ff;--violet:#ba9cff;--green:#68d9ad;--amber:#f1c16d;--pink:#f58dbd;--red:#ff858c}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:radial-gradient(ellipse at 15% 0%,#142c47 0,transparent 33%),radial-gradient(ellipse at 94% 10%,#251944 0,transparent 29%),var(--bg);color:var(--text);font:15px/1.55 Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+header{position:sticky;top:0;z-index:9;background:#090f1ddd;border-bottom:1px solid #273b58;backdrop-filter:blur(14px);padding:21px clamp(16px,4vw,52px)}
+.head{max-width:1440px;margin:auto;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.brand{display:flex;align-items:center;gap:13px}.logo{width:46px;height:46px;display:grid;place-items:center;border-radius:15px;background:linear-gradient(145deg,#246078,#46356f);font-size:20px;font-weight:950;box-shadow:0 8px 26px #0006}
+h1{margin:0;font-size:clamp(23px,3vw,34px);line-height:1.1;letter-spacing:-.7px}.sub{font-size:12px;color:var(--muted);margin-top:6px}.pills{display:flex;gap:7px;flex-wrap:wrap}.pill{font-size:10px;letter-spacing:.5px;text-transform:uppercase;padding:6px 10px;border:1px solid #39516e;background:#111e30;border-radius:999px;color:#c6d5e8}
+main{max-width:1440px;margin:auto;padding:28px clamp(16px,4vw,52px) 60px}.intro{display:grid;grid-template-columns:1.25fr .75fr;gap:14px}.card{background:linear-gradient(145deg,#132139ed,#0f1929ed);border:1px solid var(--line);border-radius:18px;padding:19px;box-shadow:0 10px 28px #0002}.kicker{font-size:10px;text-transform:uppercase;letter-spacing:1.1px;font-weight:850;color:var(--cyan);margin-bottom:7px}h2{font-size:21px;margin:0 0 10px;letter-spacing:-.3px}h3{font-size:15px;margin:0 0 6px}p{margin:6px 0;color:#c6d4e5}.muted{color:var(--muted);font-size:12px}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.stat{background:#0c1727;border:1px solid #2a405d;padding:11px;border-radius:12px}.stat b{display:block;font-size:21px}.stat span{font-size:10px;color:var(--muted)}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:22px 0 30px}nav a{font-size:11px;color:#c9d9ed;text-decoration:none;background:#111e30;border:1px solid #314762;padding:7px 11px;border-radius:9px}nav a:hover{border-color:var(--cyan)}
+section{scroll-margin-top:105px;margin:36px 0 42px}.section-head{display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:14px}.section-head h2{font-size:23px;margin:0}.tag{font-size:10px;color:#c1d0e2;padding:4px 8px;border:1px solid #405976;border-radius:999px}
+.flow{max-width:1100px;margin:auto}.node{border:1px solid var(--line);background:linear-gradient(110deg,#14243a,#101a2b);border-radius:16px;padding:16px 18px;display:grid;grid-template-columns:62px minmax(0,1.2fr) minmax(230px,.8fr);gap:14px;align-items:center}.num{width:44px;height:44px;border-radius:13px;background:#1a3850;color:var(--cyan);border:1px solid #3a6c85;display:grid;place-items:center;font-weight:900}.node h3{font-size:16px}.node p{font-size:12px;margin:0}.node .meta{font-size:11px;color:var(--muted);border-left:1px solid #38506d;padding-left:13px}.arrow{height:30px;display:grid;place-items:center;color:#7292b9;font-size:22px}
+.brain{border:2px solid #439ac8;background:linear-gradient(145deg,#142e49,#1a1e3a 68%,#131c30);box-shadow:0 0 0 5px #408ac51c,0 15px 45px #0004;padding:21px}.brain .num{background:#194a61;border-color:#55bdd5;color:#fff}.brain h3{font-size:22px;color:#76dfff;letter-spacing:.4px}.brain .meta{border-color:#4583a2}
+.decision{border-color:#8b7040;background:linear-gradient(110deg,#30291a,#172033)}.decision .num{background:#46391e;border-color:#8b7040;color:var(--amber)}
+.execnode{border-color:#39766c;background:linear-gradient(110deg,#132c2c,#101e2d)}.execnode .num{background:#19493d;border-color:#4e9c81;color:var(--green)}
+.personas{display:grid;grid-template-columns:repeat(5,1fr);gap:9px;margin:12px 0}.persona{border:1px solid #40516d;background:#101d30;border-radius:13px;padding:12px;min-height:120px}.persona b{display:block;font-size:13px}.persona small{display:block;color:var(--muted);font-size:10px;margin-top:4px}.persona p{font-size:11px;margin-top:8px}.u{border-top:3px solid #ff7c86}.j{border-top:3px solid #59cbed}.m{border-top:3px solid #54d8d0}.f{border-top:3px solid #b49aff}.p{border-top:3px solid #f18cbd}
+.parallel{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:13px 0}.module{border:1px solid #3b5676;background:#101f34;border-radius:14px;padding:15px;min-height:150px}.module h3{font-size:14px}.module p{font-size:11px}.module .label{font-size:9px;color:var(--cyan);letter-spacing:.8px;text-transform:uppercase;font-weight:850}
+.memory{border-color:#3e8295}.memory h3{color:#70d8ed}.os{border-color:#4b759d}.os h3{color:#8bc2ff}.mission{border-color:#927543}.mission h3{color:#f2cd84}.drone{border-color:#8763a2;border-style:dashed}.drone h3{color:#d4adff}
+.split{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:10px 0}.branch{border:1px solid #405671;border-radius:13px;padding:14px;background:#101d30}.branch h3{font-size:13px}.branch p{font-size:11px}.direct{border-color:#4d8f7a}.direct h3{color:var(--green)}.resume{border-color:#54789c}.resume h3{color:var(--blue)}.create{border-color:#9a7c46}.create h3{color:var(--amber)}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}.list{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.item{background:#101e32;border:1px solid #2c4664;border-radius:10px;padding:10px;font-size:11px;color:#d0deef}.item b{display:block;font-size:12px;color:#eaf3ff;margin-bottom:3px}
+.notice{border-left:3px solid var(--amber);background:#211d14;color:#e3d3aa;padding:12px 15px;border-radius:0 12px 12px 0;font-size:11px;margin-top:13px}.good{border-left-color:var(--green);background:#11241f;color:#bfe6d4}
+.codegrid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.code{background:#0e1b2c;border:1px solid #2c425e;border-radius:10px;padding:10px 12px;font-size:11px;color:#ccd9ea}.code code{color:#82ddec;overflow-wrap:anywhere;font-size:10px}
+footer{border-top:1px solid #293d59;margin-top:42px;padding-top:18px;color:var(--muted);font-size:11px}
+@media(max-width:950px){.parallel{grid-template-columns:repeat(2,1fr)}.personas{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:700px){.intro,.cols{grid-template-columns:1fr}.node{grid-template-columns:48px 1fr}.node .meta{grid-column:2;border-left:0;border-top:1px solid #38506d;padding:9px 0 0}.split{grid-template-columns:1fr}.list{grid-template-columns:1fr}.personas{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:450px){.personas,.parallel{grid-template-columns:1fr}.stats{grid-template-columns:1fr}}
+@media print{body{background:#fff;color:#111}.card,.node,.persona,.module,.branch,.item,.code{background:#fff;color:#111;box-shadow:none;border-color:#aaa}p,.muted,.sub,footer{color:#333}header{position:static;background:#fff}nav{display:none}section{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header><div class="head">
+ <div class="brand"><div class="logo">U</div><div><h1>ULTRON — Central Brain Architecture</h1><div class="sub">Single decision-maker · Shared memory · Unified execution · Five dynamic personas</div></div></div>
+ <div class="pills"><span class="pill">One ULTRON Brain</span><span class="pill">One execution authority</span><span class="pill">5 distinct personas</span><span class="pill">Ubuntu OS + Drone bridge</span></div>
+</div></header>
+<main>
+<div class="intro">
+ <div class="card"><div class="kicker">Architecture principle</div><h2>One Brain owns the whole intelligence loop.</h2>
+ <p>Human input goes straight to ULTRON. ULTRON understands the intent, checks memory and live system state, decides whether action is needed, selects a task persona, checks mission state, and controls the shared execution system. No secondary agent brain makes independent decisions or owns a separate task pipeline.</p>
+ <p class="muted">The five personas are distinct identities with their own behaviour, skills and tool capabilities. One shared Brain/model routes and serves them; none needs a separate model instance.</p></div>
+ <div class="card"><div class="kicker">Core building blocks</div><div class="stats"><div class="stat"><b>1</b><span>central brain</span></div><div class="stat"><b>5</b><span>persona modes</span></div><div class="stat"><b>3</b><span>core connected systems</span></div></div><p class="muted" style="margin-top:12px">Main Memory · Execution System · Drone Brain Connection</p></div>
+</div>
+<nav><a href="#flow">01 · Central flow</a><a href="#personas">02 · Personas</a><a href="#memory">03 · Main memory</a><a href="#execution">04 · Execution system</a><a href="#drone">05 · Drone connection</a><a href="#code">06 · Code mapping</a></nav>
+
+<section id="flow">
+ <div class="section-head"><h2>01 — The central ULTRON workflow</h2><span class="tag">All decisions return to the same Brain</span></div>
+ <div class="flow">
+  <div class="node"><div class="num">01</div><div><h3>HUMAN INPUT</h3><p>Voice, text, keyboard, Control Center, desktop activity, or an external event.</p></div><div class="meta">Input adapters only capture and normalize. They do not decide the task.</div></div>
+  <div class="arrow">▼</div>
+  <div class="node brain"><div class="num">02</div><div><h3>ULTRON CENTRAL BRAIN</h3><p>Understand language and intent · reason about the goal · decide what should happen and what should not happen · own every plan and decision.</p></div><div class="meta">One canonical Brain Model + one central reasoning and decision loop. No independent JARVIS/MAYA/FRIDAY/PRERONA brains.</div></div>
+  <div class="arrow">▼</div>
+  <div class="node"><div class="num">03</div><div><h3>CONTEXT GATHERING — Brain asks its connected systems</h3><p>Retrieve relevant memory, current OS state, active mission state, and (when connected) drone telemetry.</p></div><div class="meta">These systems provide data and capabilities. ULTRON remains the decision-maker.</div></div>
+  <div class="parallel">
+   <div class="module memory"><div class="label">Core system 1</div><h3>Main Memory System</h3><p>Relevant facts, preferences, prior episodes, skills, mission history and verified outcomes.</p></div>
+   <div class="module os"><div class="label">Live context</div><h3>OS State & Awareness</h3><p>Processes, windows, active app, hardware, connectivity, files and available system capabilities.</p></div>
+   <div class="module mission"><div class="label">Mission state</div><h3>Mission Registry</h3><p>Active, paused, queued, completed or interrupted missions and their dependency state.</p></div>
+   <div class="module drone"><div class="label">Core system 3 · Planned</div><h3>Drone Brain Connection</h3><p>Drone status, mission context, command interface and telemetry. Integration not yet found in this repository.</p></div>
+  </div>
+  <div class="arrow">▼</div>
+  <div class="node"><div class="num">04</div><div><h3>INTENT & ACTION DECISION</h3><p>ULTRON decides: no action / answer only / direct OS action / continue a mission / create a new mission / ask for missing information.</p></div><div class="meta">Decision belongs to ULTRON Brain. Mission Engine and tools never independently reinterpret the owner's intent.</div></div>
+  <div class="arrow">▼</div>
+  <div class="node decision"><div class="num">05</div><div><h3>MISSION-STATE CHECK</h3><p>Does a relevant active mission already exist? Is the new request connected to it? Is there unfinished work to resume?</p></div><div class="meta">Check before starting another mission. Prevent duplicated work, conflicting desktop actions and forgotten tasks.</div></div>
+  <div class="split">
+   <div class="branch resume"><h3>YES — Mission exists</h3><p>Read its state, progress, blockers and dependencies. ULTRON updates, resumes, pauses or safely closes that mission.</p></div>
+   <div class="branch direct"><h3>NO — Simple action</h3><p>Skip mission creation. ULTRON calls the required OS/app capability directly through the shared Execution System.</p></div>
+   <div class="branch create"><h3>NO — Multi-step objective</h3><p>ULTRON creates a mission plan, defines ordered steps and success checks, then supervises execution itself.</p></div>
+  </div>
+  <div class="arrow">▼</div>
+  <div class="node"><div class="num">06</div><div><h3>MODEL-BASED PERSONA SELECTION</h3><p>The Brain classifies the request, chooses one persona, and loads that persona's identity, behaviour, skills and approved tools.</p></div><div class="meta">The selected persona speaks and acts as itself. The Brain remains the shared routing and decision infrastructure.</div></div>
+  <div class="personas">
+   <div class="persona u"><b>ULTRON</b><small>Default · Commander</small><p>Strategy, decisions, planning and verification.</p></div>
+   <div class="persona j"><b>JARVIS</b><small>System persona</small><p>OS, desktop, hardware and technical system workflows.</p></div>
+   <div class="persona m"><b>MAYA</b><small>Research persona</small><p>Web research, source evaluation and browser workflows.</p></div>
+   <div class="persona f"><b>FRIDAY</b><small>Engineering persona</small><p>Code, repository, debugging, build and test workflows.</p></div>
+   <div class="persona p"><b>PRERONA</b><small>Personal persona</small><p>Bengali/English conversation, routines and motivation.</p></div>
+  </div>
+  <div class="arrow">▼</div>
+  <div class="node execnode"><div class="num">07</div><div><h3>UNIFIED EXECUTION SYSTEM</h3><p>The selected persona uses its own approved capability pack through the shared tool registry, OS adapters, mission runner and (when built) drone connector.</p></div><div class="meta">The persona owns the user-facing interaction; the shared Brain and policy layer coordinate and authorize execution.</div></div>
+  <div class="arrow">▼</div>
+  <div class="node"><div class="num">08</div><div><h3>VERIFY → FEEDBACK → MEMORY</h3><p>Check the actual result, compare it with the goal, recover or re-plan if needed, store useful verified experience and report to the human.</p></div><div class="meta">The feedback returns to the ULTRON Brain. Memory stores evidence; it does not become another Brain.</div></div>
+  <div class="arrow">↺ <span class="muted">Context and verified results feed the next ULTRON decision</span></div>
+ </div>
+</section>
+
+<section id="personas">
+ <div class="section-head"><h2>02 — Five distinct personas, one shared Brain</h2><span class="tag">Model-based persona routing</span></div>
+ <div class="card">
+  <h3>Five distinct persona identities served by one shared Brain/model</h3>
+  <p>Every request first enters the ULTRON Brain. The same configured AI model understands the request type and selects the most suitable persona (unless the user explicitly addresses one). The selected persona then speaks and behaves as itself, using its own identity prompt, communication rules, skills, voice and policy-approved tools. The UI selection is a routing hint; a dedicated persona endpoint or explicit force flag is a deliberate lock. Tool permissions are checked again at execution time.</p>
+  <div class="notice good">One underlying model · five distinct identities · five separate capability packs · one shared memory · one policy-controlled execution system. Only the selected persona's skills and tool schemas are loaded for a turn.</div>
+  <div class="list">
+   <div class="item"><b>ULTRON — Mission Core</b>Planning, mission-state inspection, DAG supervision, verification, recovery and final synthesis.</div>
+   <div class="item"><b>JARVIS — Linux & Desktop Pack</b>Ubuntu system diagnostics, hardware, services, windows, accessibility controls and desktop applications.</div>
+   <div class="item"><b>MAYA — Research Pack</b>Web search, browser navigation, page evidence, documentation and citations. No local shell or host-control tools.</div>
+   <div class="item"><b>FRIDAY — Engineering Pack</b>Workspace files, source changes, Git, dependencies, builds and tests. No web-browser or desktop-input tools.</div>
+   <div class="item"><b>PRERONA — Personal Routine Pack</b>Conversation, personal memory, daily routines, schedules, personal files and app launching.</div>
+  </div>
+  <p class="muted">The Brain classifier uses the same underlying model and chooses the persona before the response turn. All five personas read and write one shared global Memory Gateway. Every saved memory keeps its author persona tag (for example, agent:maya or agent:friday), and the shared activity ledger records persona conversations, tool calls, task results and verification status. A persona can therefore see what another persona previously did.</p>
+  <p>For multi-step objectives, ULTRON creates and validates a mission DAG, then loads the required persona profile one step at a time. Example: ULTRON plans → MAYA gathers web evidence → FRIDAY inspects or changes code → ULTRON verifies and synthesizes. Every step uses the same configured model and shared policy-controlled execution boundary.</p>
+ </div>
+</section>
+
+<section id="memory">
+ <div class="section-head"><h2>03 — Main Memory System</h2><span class="tag">One memory service controlled by ULTRON</span></div>
+ <div class="cols">
+  <div class="card"><h3>Memory layers</h3><div class="list">
+   <div class="item"><b>Working Memory</b>Current task, active context, short-lived state.</div>
+   <div class="item"><b>Episodic Memory</b>What happened, when, and with what result.</div>
+   <div class="item"><b>Semantic Memory</b>Stable knowledge, entities, relationships and facts.</div>
+   <div class="item"><b>Procedural Memory</b>Verified skills, workflows and reusable methods.</div>
+   <div class="item"><b>Mission Memory</b>Plans, steps, checkpoints, artifacts and recovery state.</div>
+   <div class="item"><b>Owner Profile</b>Preferences and persistent instructions with controlled updates.</div>
+  </div></div>
+  <div class="card"><h3>Memory lifecycle</h3><p>ULTRON requests relevant recall → memory ranks evidence → Brain reasons with it → verification decides what is worth remembering → gateway stores the result with provenance and confidence.</p><p class="muted">All five personas use the same shared memory store. They can retrieve relevant facts, preferences, decisions, episode records and verified workflows written by any other persona. Each record preserves authorPersona/provenance and persona tags so the system knows who contributed it. Recent conversation summaries and task/tool traces are also injected as shared activity context, allowing one persona to continue another persona's work without repeating it.</p><div class="notice">One shared memory database; no private memory silos for the five active personas. Persona attribution is retained for traceability, not used to block the other personas from reading.</div></div>
+ </div>
+</section>
+
+<section id="execution">
+ <div class="section-head"><h2>04 — Unified Execution System</h2><span class="tag">ULTRON's body / tool layer</span></div>
+ <div class="card"><h3>One command path from Brain to the operating system</h3><p>ULTRON selects a capability, the central policy checks permission and risk, the tool adapter performs the operation, and a postcondition verifier checks the result. For complex tasks, the Mission Engine coordinates steps but remains under ULTRON's direction.</p></div>
+ <div class="parallel">
+  <div class="module os"><div class="label">OS control</div><h3>Native Linux</h3><p>D-Bus, system services, hardware controls, processes, files and system telemetry.</p></div>
+  <div class="module os"><div class="label">Desktop control</div><h3>GUI & Applications</h3><p>AT-SPI2, windows, keyboard/mouse adapters, desktop portal and application actions.</p></div>
+  <div class="module os"><div class="label">Digital work</div><h3>Browser & Terminal</h3><p>Browser automation, CDP, terminal sessions, scripts and development tools.</p></div>
+  <div class="module mission"><div class="label">Long-running work</div><h3>Mission Supervisor</h3><p>Task state, dependency order, checkpoints, retries, interruption recovery and completion.</p></div>
+ </div>
+ <div class="split">
+  <div class="branch"><h3>Policy & Capability Gate</h3><p>Central permission checks, risk classes, scoped privilege, approvals where required and emergency stop.</p></div>
+  <div class="branch"><h3>Action Executor</h3><p>One shared tool registry, serialized desktop actor, native interfaces and bounded command runners.</p></div>
+  <div class="branch"><h3>Independent Verifier</h3><p>Postconditions, file/process/UI state evidence, trace IDs and audit history.</p></div>
+ </div>
+ <div class="notice good">Full OS capability coverage should mean one unified interface across supported OS surfaces—not unrestricted root execution or bypassing Linux/Wayland safety boundaries.</div>
+</section>
+
+<section id="drone">
+ <div class="section-head"><h2>05 — Drone Brain Connection</h2><span class="tag">Planned subsystem · not present in current repo</span></div>
+ <div class="cols">
+  <div class="card"><div class="kicker">ULTRON side</div><h3>High-level mission intelligence</h3><p>ULTRON can understand an authorized drone-related objective, prepare a high-level mission request, read telemetry/status, monitor progress and coordinate the result with its main memory and mission state.</p><div class="notice">A dedicated, authenticated Drone Adapter / Gateway is required. It must validate command schema, link health, operator authorization and mission constraints before forwarding any command.</div></div>
+  <div class="card"><div class="kicker">Drone side</div><h3>Onboard flight controller</h3><p>The aircraft's onboard controller remains responsible for real-time stabilization, actuator-level control, geofence enforcement, link-loss handling, return/land behavior and emergency failsafe logic.</p><div class="notice good">Do not route millisecond-critical flight stabilization through an LLM. ULTRON is the high-level mission brain; the onboard flight controller remains the real-time safety authority.</div></div>
+ </div>
+ <div class="arrow">↕</div>
+ <div class="node" style="border-style:dashed;border-color:#9271ae"><div class="num" style="background:#332342;border-color:#9271ae;color:#d9bbff">↔</div><div><h3>DRONE BRAIN BRIDGE — future integration</h3><p>Authenticated command envelope ↔ onboard controller / approved autonomy stack ↔ telemetry and mission status.</p></div><div class="meta">Transport/protocol, hardware, simulation environment, permissions and test strategy still need to be selected. No working drone adapter was found in /home/arun/ultron.</div></div>
+</section>
+
+<section id="code">
+ <div class="section-head"><h2>06 — How this maps to the current codebase</h2><span class="tag">Conceptual target vs existing foundations</span></div>
+ <div class="card"><h3>Reusable foundations already present</h3><div class="codegrid">
+  <div class="code"><b>Brain runtime & queue</b><br><code>Ultrons.Brain/runtime/brain-queue.mjs</code></div>
+  <div class="code"><b>Central request / runtime gateway</b><br><code>Ultrons.Brain/runtime/gateway.mjs</code></div>
+  <div class="code"><b>Agent identity / persona profiles</b><br><code>Ultrons.Brain/orchestrator/agent-identity.mjs</code><br><code>Ultrons.Agents/profiles/ecosystem.json</code></div>
+  <div class="code"><b>Intent and task routing foundation</b><br><code>Ultrons.Brain/orchestrator/task-router.mjs</code><br><code>Ultrons.Brain/orchestrator/fast-command-router.mjs</code></div>
+  <div class="code"><b>Central Brain & persona loader</b><br><code>Ultrons.Brain/orchestrator/central-brain.mjs</code><br><code>Ultrons.Brain/orchestrator/agent-registry.mjs</code></div>
+  <div class="code"><b>Main memory service</b><br><code>Ultrons.Memory/store/memory-gateway.mjs</code><br><code>Ultrons.Memory/store/memory-db.mjs</code></div>
+  <div class="code"><b>Mission state / supervision</b><br><code>Ultrons.Execution/missions/mission-supervisor.mjs</code><br><code>Ultrons.Brain/runtime/task-dispatcher.mjs</code></div>
+  <div class="code"><b>Unified execution & verification</b><br><code>Ultrons.Execution/tools/tools.mjs</code><br><code>Ultrons.Execution/tools/execution-contract.mjs</code></div>
+  <div class="code"><b>Central policy</b><br><code>Ultrons.Security/policy/policy-engine.mjs</code></div>
+ </div></div>
+ <div class="notice good">Implemented in this pass: Control Center chat and voice enter the shared Brain; model-based intent routing chooses a distinct persona identity; each turn loads only that persona's tools and skills; every persona reads and writes the global shared Memory Gateway with author attribution; recent cross-persona conversation and task traces are supplied as shared activity context; and multi-step workflows run sequential persona-specific capability packs on the same configured model.</div>
+ <div class="notice">Remaining migration work: the current repository still contains legacy ecosystem/agent runtime routes and event consumers. Active mission state is inspected and supplied to the Brain, but automatic matching/resume/pause/update/cancel of pre-existing missions is not fully consolidated yet. Do not remove the old runtime until every entrypoint and migration path is traced and tested.</div>
+ <div class="notice">Drone connection is an architectural placeholder only. Search of the current Ultrons.* source tree did not find a drone/UAV/MAVLink/flight-controller integration. Treat it as a new future adapter project, not a shipped capability. Flight stabilization and failsafes must remain on the onboard flight controller.</div>
+</section>
+<footer><b>ULTRON Central Brain Architecture</b> · Target architecture and implementation status based on the owner's latest direction and repository inspection. Implemented paths are identified separately from remaining migration work; this page does not claim full repository migration is complete.</footer>
+</main>
+</body></html>

@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>ULTRON V2 — End-to-End Workflow Map</title>
+<style>
+:root{--bg:#080d18;--panel:#111a2c;--panel2:#152137;--line:#2a3c59;--text:#edf4ff;--muted:#9fb0c8;--cyan:#54d6e8;--blue:#78aaff;--violet:#b79cff;--pink:#ff8ab8;--amber:#f4c46e;--green:#6fd6aa;--red:#ff7c88;--radius:18px}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:radial-gradient(ellipse at 15% 0%,#152540 0,transparent 34%),radial-gradient(ellipse at 95% 10%,#1a183c 0,transparent 28%),var(--bg);color:var(--text);font:15px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+a{color:var(--cyan);text-decoration:none}
+a:hover{text-decoration:underline}
+header{padding:28px clamp(18px,4vw,56px) 22px;border-bottom:1px solid #24344e;background:#090f1bcc;position:sticky;top:0;z-index:10;backdrop-filter:blur(16px)}
+.head{max-width:1460px;margin:auto;display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:14px}
+.logo{width:44px;height:44px;border-radius:14px;background:linear-gradient(145deg,#2b5674,#47376d);display:grid;place-items:center;font-weight:900;font-size:18px;letter-spacing:-1px;box-shadow:0 8px 26px #0007}
+h1{font-size:clamp(22px,3vw,34px);line-height:1.1;margin:0;letter-spacing:-.7px}
+.sub{margin-top:7px;color:var(--muted);font-size:13px}
+.badges{display:flex;gap:8px;flex-wrap:wrap}
+.pill{border:1px solid #354967;background:#101d31;color:#bfd1e9;border-radius:999px;padding:6px 11px;font-size:11px;letter-spacing:.35px;text-transform:uppercase}
+main{max-width:1460px;margin:0 auto;padding:30px clamp(18px,4vw,56px) 60px}
+.intro{display:grid;grid-template-columns:1.4fr .8fr;gap:18px;margin-bottom:26px}
+.panel{background:linear-gradient(145deg,#131f33ee,#0e1727ee);border:1px solid var(--line);border-radius:var(--radius);padding:21px;box-shadow:0 12px 32px #0002}
+.kicker{font-size:11px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:var(--cyan);margin-bottom:8px}
+h2{font-size:21px;margin:0 0 12px;letter-spacing:-.3px}
+h3{font-size:16px;margin:0 0 7px}
+p{margin:7px 0;color:#c8d5e6}
+.small{font-size:12px;color:var(--muted)}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.stat{background:#0d1728;border:1px solid #273a55;border-radius:13px;padding:12px}
+.stat b{display:block;font-size:22px;color:var(--text);line-height:1.15}
+.stat span{font-size:11px;color:var(--muted)}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:24px 0 30px}
+nav a{border:1px solid #30435f;background:#111d30;border-radius:10px;padding:8px 12px;font-size:12px;color:#c9d8eb}
+.section{margin:34px 0 42px;scroll-margin-top:115px}
+.section-title{display:flex;align-items:end;justify-content:space-between;gap:16px;margin-bottom:15px;flex-wrap:wrap}
+.section-title h2{margin:0;font-size:23px}
+.tag{font-size:10px;letter-spacing:.6px;text-transform:uppercase;border-radius:999px;padding:4px 8px;border:1px solid #405673;color:#b8c8dc;white-space:nowrap}
+.sources{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.source{border:1px solid #34516c;background:#102238;border-radius:14px;padding:14px 16px;min-height:98px}
+.source strong{display:block;margin-bottom:4px}
+.flow{max-width:1080px;margin:0 auto}
+.stage{position:relative;border:1px solid var(--line);background:linear-gradient(110deg,#142238,#101a2b);border-radius:16px;padding:17px 19px;display:grid;grid-template-columns:70px minmax(0,1.2fr) minmax(240px,.8fr);align-items:center;gap:16px}
+.stage-no{height:48px;width:48px;border-radius:14px;display:grid;place-items:center;font-size:17px;font-weight:850;background:#1c3550;color:var(--cyan);border:1px solid #3c6486}
+.stage h3{font-size:16px;margin:0 0 5px}
+.stage p{font-size:13px;margin:0}
+.stage .detail{border-left:1px solid #344863;padding-left:15px;color:#aebed3;font-size:12px}
+.arrow{height:35px;display:grid;place-items:center;color:#6e89ad;font-size:22px;line-height:1}
+.decision{border-color:#806a3f;background:linear-gradient(110deg,#292415,#172033)}
+.decision .stage-no{color:var(--amber);background:#392f1b;border-color:#826b3d}
+.policy{border-color:#775d87;background:linear-gradient(110deg,#211a34,#121b2c)}
+.policy .stage-no{color:var(--violet);background:#302344;border-color:#775d87}
+.dispatch{border-color:#3c7180}
+.dispatch .stage-no{color:var(--green);background:#173c40;border-color:#3c7180}
+.execgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:11px;margin-top:4px}
+.exec{border:1px solid #34506c;background:#101e32;border-radius:14px;padding:15px;min-height:170px}
+.exec .num{font-size:11px;color:var(--cyan);font-weight:800;letter-spacing:.7px}
+.exec h3{margin:8px 0 7px}
+.exec p{font-size:12px}
+.exec.fallback{border-style:dashed;border-color:#8a7450}
+.exec.fallback .num{color:var(--amber)}
+.branch{display:grid;grid-template-columns:1fr 1fr 1fr;gap:11px;margin:10px 0 2px}
+.branch .panel{padding:15px}
+.branch h3{font-size:14px}
+.branch p{font-size:12px}
+.branch .normal{border-color:#526d91}
+.branch .auto{border-color:#3b786a}
+.branch .blocked{border-color:#85545d}
+.branch .normal h3{color:var(--blue)}
+.branch .auto h3{color:var(--green)}
+.branch .blocked h3{color:var(--red)}
+.agent-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:11px}
+.agent{border:1px solid var(--line);background:#101a2b;border-radius:15px;padding:15px;min-height:180px}
+.agent .name{font-size:15px;font-weight:850;letter-spacing:.4px}
+.agent .domain{font-size:11px;color:var(--muted);margin:4px 0 9px}
+.agent p{font-size:12px}
+.agent.ultron{border-top:3px solid #ff6776}
+.agent.jarvis{border-top:3px solid #54c9ee}
+.agent.maya{border-top:3px solid #42d8d2}
+.agent.friday{border-top:3px solid #b59afa}
+.agent.prerona{border-top:3px solid #ef83bd}
+.roles{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}
+.roles span{padding:4px 8px;border-radius:8px;background:#17263b;border:1px solid #304663;color:#bfd0e5;font-size:11px}
+.memory-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:12px}
+.memory-box{border:1px solid #3a6677;background:#102333;border-radius:16px;padding:18px}
+.memory-box h3{color:var(--cyan)}
+.memory-tiers{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:10px}
+.memory-tiers div{border:1px solid #36556a;background:#142b3d;border-radius:10px;padding:10px;text-align:center;font-size:11px;color:#cde3ee}
+.support{display:grid;grid-template-columns:repeat(3,1fr);gap:11px}
+.support .panel{padding:16px}
+.support h3{font-size:14px}
+.support p{font-size:12px}
+.boot{display:grid;grid-template-columns:repeat(5,1fr);gap:9px}
+.bootitem{background:#111e31;border:1px solid #304562;border-radius:12px;padding:12px;min-height:95px}
+.bootitem b{display:block;color:var(--cyan);font-size:11px;margin-bottom:5px}
+.bootitem span{font-size:12px;color:#c8d5e6}
+.note{border-left:3px solid var(--amber);background:#211d14;padding:13px 16px;border-radius:0 12px 12px 0;color:#d9cba9;font-size:12px;margin-top:14px}
+.sources-list{display:grid;grid-template-columns:repeat(2,1fr);gap:9px}
+.ref{padding:11px 13px;background:#101a2a;border:1px solid #273b55;border-radius:10px;font-size:12px;color:#cbd8e9}
+.ref code{color:#83ddec;font-size:11px;overflow-wrap:anywhere}
+footer{border-top:1px solid #273a54;margin-top:48px;padding-top:19px;color:var(--muted);font-size:12px}
+@media(max-width:1050px){.agent-grid{grid-template-columns:repeat(3,1fr)}.execgrid{grid-template-columns:repeat(2,1fr)}.boot{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:760px){.intro{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}.stage{grid-template-columns:52px 1fr}.stage .detail{grid-column:2;border-left:0;border-top:1px solid #344863;padding:10px 0 0}.sources,.branch,.memory-grid,.support,.sources-list{grid-template-columns:1fr}.agent-grid{grid-template-columns:repeat(2,1fr)}.memory-tiers{grid-template-columns:repeat(2,1fr)}.boot{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:480px){.agent-grid,.execgrid{grid-template-columns:1fr}.head{align-items:flex-start}.badges{margin-left:58px}}
+@media print{body{background:#fff;color:#111}.panel,.stage,.agent,.exec,.source,.bootitem,.ref{background:#fff;color:#111;box-shadow:none;border-color:#aaa}.stage p,.agent p,.exec p,.panel p,.small,.sub,footer{color:#333}header{position:static;background:#fff;color:#111}.section{break-inside:avoid}nav{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="head">
+    <div class="brand">
+      <div class="logo">U</div>
+      <div>
+        <h1>ULTRON V2 — Workflow Map</h1>
+        <div class="sub">End-to-end architecture • Ubuntu Linux • Repository: /home/arun/ultron • 21 Dec 2026</div>
+      </div>
+    </div>
+    <div class="badges"><span class="pill">Single shared brain</span><span class="pill">5 primary agents</span><span class="pill">12 specialist roles</span><span class="pill">Local-first</span></div>
+  </div>
+</header>
+
+<main>
+  <div class="intro">
+    <div class="panel">
+      <div class="kicker">System overview</div>
+      <h2>One intelligence core. Five agent identities. One governed execution pipeline.</h2>
+      <p>ULTRON receives voice, chat, desktop and operating-system events; resolves the active agent and memory scope; reasons through one shared model queue; plans and dispatches work; executes through native Linux, app, browser and engineering tools; then verifies the result and records evidence.</p>
+      <p class="small">This is a repository-grounded architecture map, not a live trace of a particular task. Solid sections represent documented/code-present pathways; dashed items mark fallback or deferred capability.</p>
+    </div>
+    <div class="panel">
+      <div class="kicker">Core topology</div>
+      <div class="stats">
+        <div class="stat"><b>1</b><span>shared model queue</span></div>
+        <div class="stat"><b>5</b><span>primary agents</span></div>
+        <div class="stat"><b>12</b><span>specialist roles</span></div>
+        <div class="stat"><b>4</b><span>execution tiers</span></div>
+      </div>
+      <p class="small" style="margin-top:12px">The LLM queue is single-slot by default (maxConcurrent = 1). Independent non-LLM I/O can still be coordinated by the mission runtime.</p>
+    </div>
+  </div>
+
+  <nav aria-label="Sections">
+    <a href="#boot">01 · Startup</a><a href="#main-flow">02 · Main workflow</a><a href="#agents">03 · Agent ecosystem</a><a href="#memory">04 · Memory & events</a><a href="#security">05 · Security gate</a><a href="#execution">06 · Execution tiers</a><a href="#refs">07 · Code map</a>
+  </nav>
+
+  <section id="boot" class="section">
+    <div class="section-title"><h2>01 — ULTRON startup / boot sequence</h2><span class="tag">15 lifecycle stages grouped</span></div>
+    <div class="boot">
+      <div class="bootitem"><b>01 · CORE</b><span>Initialize core, SQLite database, logs and audit state.</span></div>
+      <div class="bootitem"><b>02 · BRAIN</b><span>Initialize the shared Brain queue and check model-provider readiness.</span></div>
+      <div class="bootitem"><b>03 · RUNTIME</b><span>Start the Agent Runtime Manager and ULTRON commander.</span></div>
+      <div class="bootitem"><b>04 · CONFIG</b><span>Load global configuration, execution mode, constitution and 12-role registry.</span></div>
+      <div class="bootitem"><b>05 · IDENTITIES</b><span>Load five primary agent profiles from ecosystem.json.</span></div>
+      <div class="bootitem"><b>06 · MEMORY</b><span>Connect five isolated per-agent memory scopes.</span></div>
+      <div class="bootitem"><b>07 · EVENT BUS</b><span>Start agent listeners and OS/event subscriptions.</span></div>
+      <div class="bootitem"><b>08–11 · AGENTS</b><span>Initialize JARVIS, MAYA, FRIDAY and PRERONA runtimes.</span></div>
+      <div class="bootitem"><b>12 · HEALTH</b><span>Register agent health and availability states.</span></div>
+      <div class="bootitem"><b>13 · READINESS</b><span>Probe provider, native agent, portal, broker, resources and audit chain.</span></div>
+      <div class="bootitem"><b>14 · MISSION</b><span>Activate the mission controller and reconcile interrupted missions.</span></div>
+      <div class="bootitem"><b>15 · READY</b><span>Publish overall system readiness and startup summary to the UI/event stream.</span></div>
+    </div>
+  </section>
+
+  <section id="main-flow" class="section">
+    <div class="section-title"><h2>02 — Main end-to-end workflow</h2><span class="tag">Input → reasoning → action → evidence → response</span></div>
+    <div class="flow">
+      <div class="sources">
+        <div class="source"><strong>Human input</strong><span class="small">Control Center chat · voice (BN/EN) · desktop UI · CLI</span></div>
+        <div class="source"><strong>Live OS signals</strong><span class="small">Notifications · battery · USB · downloads · process / window state</span></div>
+        <div class="source"><strong>Scheduled / continuing work</strong><span class="small">Personal routines · recurring triggers · persisted mission recovery</span></div>
+      </div>
+      <div class="arrow">▼</div>
+
+      <article class="stage">
+        <div class="stage-no">01</div>
+        <div><h3>Input capture & perception</h3><p>Normalize the request, identify speech/text intent, attach relevant active-window and cached OS context, and consume priority-ranked events.</p></div>
+        <div class="detail"><b>Key modules</b><br>voice-service · linux_mic_capture · agent-event-bus · os-event-daemon · desktop companion</div>
+      </article>
+      <div class="arrow">▼</div>
+
+      <article class="stage">
+        <div class="stage-no">02</div>
+        <div><h3>Agent identity & conversation routing</h3><p>Select the addressed/appropriate primary agent, load its identity constitution and isolated conversation thread, then determine whether this is a quick command or a multi-step mission.</p></div>
+        <div class="detail"><b>Key modules</b><br>agent-identity · agent-registry · task-router · conversation-store · agent-constitution</div>
+      </article>
+      <div class="arrow">▼</div>
+
+      <article class="stage">
+        <div class="stage-no">03</div>
+        <div><h3>Memory context retrieval</h3><p>Retrieve relevant owner, episodic, semantic, procedural or failure memories inside the active agent's scope. Cross-agent recall requires an authorized handoff.</p></div>
+        <div class="detail"><b>Key modules</b><br>memory-gateway · memory-db · vector-memory · FTS5 + relationship triples · five agent scopes</div>
+      </article>
+      <div class="arrow">▼</div>
+
+      <article class="stage">
+        <div class="stage-no">04</div>
+        <div><h3>Single shared Brain Model</h3><p>The active agent reasons through one central inference queue. Logical specialist modes (fast, planner, deep, vision, engineer) adjust task style and tools; they are not five separate local models.</p></div>
+        <div class="detail"><b>Key modules</b><br>brain-queue · providers · specialist-roles · local-llm<br><b>Default</b>: maxConcurrent = 1; one active local model slot.</div>
+      </article>
+      <div class="arrow">▼</div>
+
+      <article class="stage decision">
+        <div class="stage-no">05</div>
+        <div><h3>Task complexity decision</h3><p><b>Quick / bounded action:</b> fast-command route to the appropriate tool. <b>Complex objective:</b> build a dependency-aware mission plan.</p></div>
+        <div class="detail"><b>Key modules</b><br>fast-command-router · goal-workflow · goal-dag-planner · ecosystem-mission</div>
+      </article>
+      <div class="arrow">▼</div>
+
+      <article class="stage">
+        <div class="stage-no">06</div>
+        <div><h3>Plan validation & specialist assignment</h3><p>Validate the DAG schema, allowed node kinds, role/risk bounds, dependencies and cycles. ULTRON coordinates handoffs to domain agents/specialists and defines success criteria.</p></div>
+        <div class="detail"><b>Key modules</b><br>goal-dag-planner · agent-handoff · agent-event-bus · agent-registry<br><b>Specialists</b>: planner, web, computer, coding, system, research, daily, vision, memory, verifier, recovery, orchestrator.</div>
+      </article>
+      <div class="arrow">▼</div>
+
+      <article class="stage policy">
+        <div class="stage-no">07</div>
+        <div><h3>Central security & policy decision</h3><p>Every action is checked against the active mode, tool permissions, specialist ceiling, risk level, mission lease, approval state and kill-switch. Only permitted actions proceed to execution.</p></div>
+        <div class="detail"><b>Key modules</b><br>policy-engine · mode-store · approval-tokens · mission-leases · privileged-broker<br><b>Always-on invariant</b>: protected destructive operations stay blocked.</div>
+      </article>
+      <div class="arrow">▼</div>
+
+      <article class="stage dispatch">
+        <div class="stage-no">08</div>
+        <div><h3>Mission dispatch & agent handoff</h3><p>TaskDispatcher and Mission Supervisor coordinate ordered DAG nodes, agent messages, mission artifacts, retries/reconciliation and execution lifecycle.</p></div>
+        <div class="detail"><b>Key modules</b><br>task-dispatcher · mission-supervisor · ecosystem-mission · agent-runtime-manager</div>
+      </article>
+      <div class="arrow">▼</div>
+
+      <article class="stage">
+        <div class="stage-no">09</div>
+        <div><h3>Native / app / browser / engineering execution</h3><p>The assigned specialist invokes the narrowest suitable tool. Desktop mutations share one serialized foreground Desktop Actor to avoid conflicting input.</p></div>
+        <div class="detail"><b>Execution domains</b><br>JARVIS → OS & desktop · MAYA → web & browser · FRIDAY → coding & files · PRERONA → personal routines · ULTRON → coordination</div>
+      </article>
+
+      <div class="arrow">▼</div>
+      <div class="execgrid">
+        <div class="exec"><div class="num">TIER 1 · FIRST CHOICE</div><h3>Direct OS / App APIs</h3><p>D-Bus, MPRIS, PipeWire, sysfs, systemd, gsettings, CDP/DOM, persistent PTY/tmux and native Linux actions.</p><span class="small">Use when a reliable API exists.</span></div>
+        <div class="exec"><div class="num">TIER 2 · SEMANTIC UI</div><h3>AT-SPI2 UI tree</h3><p>Inspect accessible controls and use semantic actions or set text directly, avoiding coordinate guessing.</p><span class="small">Use for accessible GUI controls.</span></div>
+        <div class="exec"><div class="num">TIER 3 · INPUT FALLBACK</div><h3>Bounds + uinput</h3><p>Use known element bounds for pointer input, persistent /dev/uinput, and Wayland clipboard paste when semantic invocation is unavailable.</p><span class="small">Fallback for interaction gaps.</span></div>
+        <div class="exec fallback"><div class="num">TIER 4 · LAST RESORT</div><h3>Vision snapshot</h3><p>Use multimodal visual interpretation only when the accessibility tree is empty or the target is a raw canvas/image-like surface. Deduplicate unchanged frames.</p><span class="small">Fallback; not the default loop.</span></div>
+      </div>
+      <div class="arrow">▼</div>
+
+      <article class="stage">
+        <div class="stage-no">10</div>
+        <div><h3>Postcondition verification & trace</h3><p>Check whether the intended state actually changed; capture evidence, status, idempotency and duration. A tool response alone is not proof of success.</p></div>
+        <div class="detail"><b>Key modules</b><br>execution-contract · postcondition-verifiers · system-graph · task_traces · SHA-256 audit trail</div>
+      </article>
+      <div class="arrow">▼</div>
+
+      <article class="stage decision">
+        <div class="stage-no">11</div>
+        <div><h3>Outcome decision</h3><p><b>Verified success:</b> deliver result and persist useful evidence. <b>Failure / partial state:</b> pass diagnostics to Recovery and re-plan only safe remaining work.</p></div>
+        <div class="detail"><b>Key modules</b><br>adaptive-recovery · goal-workflow · mission-supervisor · verifier / recovery specialists</div>
+      </article>
+      <div class="branch">
+        <div class="panel auto"><h3>Verified success</h3><p>Return an evidence-backed answer through chat, voice or Control Center; save useful memory and mission artifacts.</p></div>
+        <div class="panel normal"><h3>Recoverable failure</h3><p>Try a materially different bounded strategy, re-check prerequisites and verify again. Respect retry and risk ceilings.</p></div>
+        <div class="panel blocked"><h3>Blocked / unsafe / unresolved</h3><p>Stop the affected action, preserve the audit trail and explain the exact blocker instead of claiming completion.</p></div>
+      </div>
+      <div class="arrow">▼</div>
+      <article class="stage dispatch">
+        <div class="stage-no">12</div>
+        <div><h3>Response, memory & continuity</h3><p>Publish the final result, update per-agent conversation context, persist verified memories/strategy outcomes, record telemetry and keep the system graph current.</p></div>
+        <div class="detail"><b>Key modules</b><br>Control Center · conversation-store · memory-gateway · memory-db · system-graph · agent-event-bus</div>
+      </article>
+    </div>
+  </section>
+
+  <section id="agents" class="section">
+    <div class="section-title"><h2>03 — Five-agent ecosystem</h2><span class="tag">Separate identities · shared model · isolated memory</span></div>
+    <div class="agent-grid">
+      <article class="agent ultron"><div class="name">ULTRON</div><div class="domain">Central intelligence & mission commander</div><p>Understands the objective, chooses quick route vs mission, builds DAGs, delegates, supervises and independently verifies results.</p></article>
+      <article class="agent jarvis"><div class="name">JARVIS</div><div class="domain">Ubuntu system, hardware & desktop</div><p>OS controls, audio/network/Bluetooth/power, app and window interaction, AT-SPI2, terminal and allowlisted broker actions.</p></article>
+      <article class="agent maya"><div class="name">MAYA</div><div class="domain">Web & research intelligence</div><p>Research, source verification, browser/CDP workflows and structured evidence. Isolated from local shell/system tools.</p></article>
+      <article class="agent friday"><div class="name">FRIDAY</div><div class="domain">Code, files & engineering</div><p>Repository inspection, patches, Git, build/test loops and bounded engineering tasks with sandbox and verification controls.</p></article>
+      <article class="agent prerona"><div class="name">PRERONA</div><div class="domain">Personal conversation & routines</div><p>Bengali/English conversation, personal workflows, routines and reminders; delegates OS, research or coding actions when needed.</p></article>
+    </div>
+    <div class="panel" style="margin-top:13px">
+      <h3>12 specialist roles (policy-clamped)</h3>
+      <div class="roles"><span>orchestrator</span><span>planner</span><span>verifier</span><span>recovery</span><span>system</span><span>computer</span><span>web</span><span>research</span><span>coding</span><span>daily</span><span>vision</span><span>memory</span></div>
+      <p class="small" style="margin-top:10px">Primary agents are user-facing identities; specialist roles are bounded task capabilities. They are not 12 additional independent LLMs.</p>
+    </div>
+  </section>
+
+  <section id="memory" class="section">
+    <div class="section-title"><h2>04 — Shared services: memory, event bus & system graph</h2><span class="tag">Cross-cutting services</span></div>
+    <div class="memory-grid">
+      <div class="memory-box">
+        <h3>Memory Gateway / SQLite</h3>
+        <p>One storage engine with per-agent namespaces. Retrieval combines FTS5 and metadata-aware ranking; relationship triples form a lightweight local graph.</p>
+        <div class="memory-tiers"><div>Personal</div><div>Episodic</div><div>Semantic</div><div>Procedural</div><div>Failure</div></div>
+        <p class="small">Separate chat histories and five Hindsight-style scopes: agent_ultron, agent_jarvis, agent_maya, agent_friday, agent_prerona. Cross-scope recall requires authorized handoff.</p>
+      </div>
+      <div class="memory-box">
+        <h3>Event Bus + System Brain Graph</h3>
+        <p>OS and agent events update active context and readiness; tool traces and mission state feed the operational graph for diagnostics and recovery.</p>
+        <p class="small">Signals include desktop notifications, UPower battery, USB/udev, process/window state, mission lifecycle and tool outcomes. The graph is a local operational index, not a full GraphRAG implementation.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="security" class="section">
+    <div class="section-title"><h2>05 — Security gate & execution modes</h2><span class="tag">Applies before state-changing tools</span></div>
+    <div class="branch">
+      <div class="panel normal"><h3>Normal mode · default</h3><p>Read-only and safe staging can run. L2/L3 mutations require an owner-initiated, single-use HMAC approval token bound to the exact tool, arguments, operation and expiry.</p></div>
+      <div class="panel auto"><h3>Autonomous mode</h3><p>Allowlisted routine workspace, browser, file, AT-SPI2 and skill workflows can proceed without repeated prompts. Tool and specialist ceilings still apply.</p></div>
+      <div class="panel blocked"><h3>Hard blocks · both modes</h3><p>Catastrophic disk/destructive actions, kill-switch violations, secret extraction, policy self-modification and other protected operations remain blocked.</p></div>
+    </div>
+    <div class="note"><b>Important accuracy note:</b> Autonomous mode does not mean unrestricted root access. The current Security implementation documents arbitrary sudo/su/pkexec shell use as blocked; privileged host maintenance is routed only through the typed allowlisted broker and owner/PolicyKit gates. This map follows Ultrons.Security/security.md and the active V2 architecture/security contract, not the older broader wording in ULTRON_GOAL.md.</div>
+  </section>
+
+  <section id="execution" class="section">
+    <div class="section-title"><h2>06 — Execution domains & system interfaces</h2><span class="tag">What the agents can operate</span></div>
+    <div class="support">
+      <div class="panel"><h3>Linux / desktop</h3><p>Native Linux agent · D-Bus · AT-SPI2 · Wayland portal · uinput · PipeWire · V4L2 · sysfs · systemd · terminal sessions.</p></div>
+      <div class="panel"><h3>Browser / research</h3><p>MAYA research pipeline · browser automation · CDP · Obscura/Scrapling adapters · extraction and download workflows.</p></div>
+      <div class="panel"><h3>Engineering / workspace</h3><p>FRIDAY engineering tools · workspace patching · disposable verification copy · build/test loop · Git intelligence · staged changes.</p></div>
+      <div class="panel"><h3>Voice / personal routines</h3><p>Local microphone/VAD pipeline · optional STT · TTS/voice response · scheduler and personal routine tools.</p></div>
+      <div class="panel"><h3>Control Center</h3><p>Local-only HTTP dashboard at 127.0.0.1:8765 · agent workspaces · mission view · tasks · memory · skills · model settings.</p></div>
+      <div class="panel"><h3>Runtime / recovery</h3><p>Startup and health checks · persisted missions · interrupted mission reconciliation · process monitoring · logs and backups.</p></div>
+    </div>
+    <div class="note"><b>Wayland boundary:</b> Screen capture and synthetic input may require user-consented XDG Desktop Portal grants. If the semantic UI tree is available, ULTRON should use that before visual snapshots. Vision is a fallback for inaccessible canvases and raw visual surfaces.</div>
+  </section>
+
+  <section id="refs" class="section">
+    <div class="section-title"><h2>07 — Source-code map</h2><span class="tag">Open the named modules in the repository</span></div>
+    <div class="sources-list">
+      <div class="ref"><b>Boot & runtime</b><br><code>Ultrons.Brain/runtime/gateway.mjs</code><br><code>Ultrons.Brain/runtime/agent-runtime-manager.mjs</code></div>
+      <div class="ref"><b>Agent routing & planning</b><br><code>Ultrons.Brain/orchestrator/agents.mjs</code><br><code>Ultrons.Brain/orchestrator/goal-dag-planner.mjs</code><br><code>Ultrons.Brain/orchestrator/agent-handoff.mjs</code></div>
+      <div class="ref"><b>Shared brain & provider</b><br><code>Ultrons.Brain/runtime/brain-queue.mjs</code><br><code>Ultrons.Brain/model-router/providers.mjs</code><br><code>Ultrons.Brain/model-router/specialist-roles.mjs</code></div>
+      <div class="ref"><b>Dispatch & mission lifecycle</b><br><code>Ultrons.Brain/runtime/task-dispatcher.mjs</code><br><code>Ultrons.Execution/missions/mission-supervisor.mjs</code></div>
+      <div class="ref"><b>Central policy & privileged operations</b><br><code>Ultrons.Security/policy/policy-engine.mjs</code><br><code>Ultrons.Security/privileged/privileged-broker.mjs</code></div>
+      <div class="ref"><b>Execution & verification</b><br><code>Ultrons.Execution/tools/tools.mjs</code><br><code>Ultrons.Execution/tools/execution-contract.mjs</code><br><code>Ultrons.Execution/tools/postcondition-verifiers.mjs</code></div>
+      <div class="ref"><b>Memory & conversation</b><br><code>Ultrons.Memory/store/memory-gateway.mjs</code><br><code>Ultrons.Memory/store/memory-db.mjs</code><br><code>Ultrons.Brain/runtime/conversation-store.mjs</code></div>
+      <div class="ref"><b>Interface & documentation</b><br><code>Ultrons.Interface/control-center/server/server.mjs</code><br><code>Ultrons.Interface/control-center/web/</code><br><code>Ultrons.Architecture/ARCHITECTURE.md</code></div>
+    </div>
+  </section>
+
+  <footer>
+    <b>ULTRON V2 Workflow Map</b> · Generated from the current /home/arun/ultron repository structure and its architecture/security documentation. It describes intended module interactions; whether a provider, desktop portal, native worker or agent is available at runtime must still be checked by health probes. Skill synthesis and model-weight fine-tuning are not represented as completed capabilities.
+  </footer>
+</main>
+</body>
+</html>

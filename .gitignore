@@ -4,7 +4,6 @@
 !.env.example
 *.secret
 *.token
-*.dpapi
 *.key
 *.pem
 *.pfx
@@ -14,9 +13,9 @@ KILL_SWITCH
 
 # Live runtime data, SQLite databases and logs
 data/
-ultron-storage/local/
-ultron-logs/*
-!ultron-logs/.gitkeep
+Ultrons.Runtime/storage/local/
+Ultrons.Runtime/logs/*
+!Ultrons.Runtime/logs/.gitkeep
 *.db
 *.db-wal
 *.db-shm
@@ -35,25 +34,25 @@ change-backups/
 *.bin
 
 # Local backups and temporary inspection copies
-ultron-backups/*
-!ultron-backups/.gitkeep
-ultron-workspaces/scratch/*
-!ultron-workspaces/scratch/.gitkeep
+Ultrons.Runtime/backups/*
+!Ultrons.Runtime/backups/.gitkeep
+Ultrons.Runtime/workspaces/scratch/*
+!Ultrons.Runtime/workspaces/scratch/.gitkeep
 
-# Dependencies and OS noise
+# Dependencies, native builds and OS noise
 node_modules/
 .venv/
-ultron-integrations/CLI-Anything/
+*.node
+*.so
+Ultrons.Execution/engines/native-fast/target/
 .pytest_cache/
 __pycache__/
 *.egg-info/
 *.pyc
-ultron-engines/ultron-windows-native/build/
-ultron-engines/ultron-windows-native/build-*/
-ultron-storage/models/
+Ultrons.Runtime/storage/models/
 .DS_Store
 Thumbs.db
 
 # Local desktop screenshots produced for on-device vision
-ultron-storage/vision/*
-!ultron-storage/vision/.gitkeep
+Ultrons.Runtime/storage/vision/*
+!Ultrons.Runtime/storage/vision/.gitkeep

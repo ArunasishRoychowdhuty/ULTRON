@@ -16,15 +16,16 @@ import {
 import { bootstrapMemoryDbFromJson, getMemoryDb, getMemoryStats, listMemories, listTaskTraces, listAgentMessages, appendAuditEntry, verifyAuditChain, getConversationSummary } from "../../../Ultrons.Memory/store/memory-db.mjs";
 import { backfillMemoryEmbeddings, searchMemoryHybridVector } from "../../../Ultrons.Memory/store/vector-memory.mjs";
 import { getOwnerProfile, updateOwnerProfile as saveOwnerProfile, getMemoryGatewayStatus, listMemory, retrieveAgentMemory, getAgentMemoryStats } from "../../../Ultrons.Memory/store/memory-gateway.mjs";
-import { listAgentDefinitions, getPrimaryAgentPolicy } from "../../../Ultrons.Brain/orchestrator/agent-registry.mjs";
+import { listAgentDefinitions, getPrimaryAgentPolicy, canonicalizeToolName } from "../../../Ultrons.Brain/orchestrator/agent-registry.mjs";
 import { getBrainRuntimeStatus } from "../../../Ultrons.Brain/runtime/brain-queue.mjs";
 import { getPrivilegedBrokerStatus } from "../../../Ultrons.Security/privileged/privileged-broker.mjs";
 import { listAutopilotMissions, saveAutopilotMission, deleteAutopilotMission, runAutopilotMissionNow } from "../../../Ultrons.Execution/system/autopilot-scheduler.mjs";
 import { runAssistantTurn, runPrimaryAgentTurn } from "../../../Ultrons.Brain/orchestrator/agents.mjs";
+import { runCentralBrainTurn, resolveCentralPersona } from "../../../Ultrons.Brain/orchestrator/central-brain.mjs";
 import { getExecutionModeSync } from "../../../Ultrons.Security/policy/mode-store.mjs";
 import { planGoalWorkflow, runGoalWorkflow } from "../../../Ultrons.Brain/orchestrator/goal-workflow.mjs";
 import { getPublicProviderConfig, getProviderReadiness, saveProviderConfig } from "../../../Ultrons.Brain/model-router/providers.mjs";
-import { executeTool } from "../../../Ultrons.Execution/tools/tools.mjs";
+import { executeTool, assertSafeProjectPath } from "../../../Ultrons.Execution/tools/tools.mjs";
 import { getMissionLeaseStatus } from "../../../Ultrons.Security/policy/mission-leases.mjs";
 import { runNativeLinuxPerceive, checkGitAvailability } from "../../../Ultrons.Execution/tools/native-and-agy.mjs";
 import { shutdownNativeAgent, getNativeOsSnapshot, getNativeAgentStatus, getWaylandPortalStatus } from "../../../Ultrons.Execution/desktop/native-client.mjs";
@@ -643,28 +644,31 @@ const server = http.createServer(async (req, res) => {
       if (input.freshSession === true && !forcedAgentId) clearSessionActiveAgent(sessionId);
       const priorStickyAgent = input.freshSession === true
         ? null
-        : (getSessionActiveAgent(sessionId)?.agentId || null);
-      const isExplicitSpecialist = ["JARVIS", "FRIDAY", "MAYA", "PRERONA"].includes(requestedAgent) || Boolean(forcedAgentId);
-      const allowAutoRoute = !isExplicitSpecialist && input.autoRoute !== false;
-      const routeDecision = allowAutoRoute
-        ? await classifyAgentIntentSmart(text, {
-            activeAgent: priorStickyAgent,
-            useLlm: input.useLlmClassifier !== false
-          })
-        : {
-            agentId: isExplicitSpecialist ? requestedAgent : "ULTRON",
-            stage: isExplicitSpecialist ? "explicit_endpoint" : "auto_route_disabled",
-            confidence: 1.0,
-            wakeOnly: false,
-            commandText: text,
-            intent: classifyEcosystemIntent(text)
-          };
-      const detectedIntent = routeDecision.intent || classifyEcosystemIntent(text);
-      const effectivePromptText = allowAutoRoute && routeDecision.stage === "rule_explicit" && routeDecision.commandText
-        ? routeDecision.commandText
-        : text;
+        : (getSessionActiveAgent(sessionId)?.agentId || (hasExplicitPrimary ? requestedAgent : null));
+      // The selected Control Center persona is a routing hint, not an execution lock.
+      // Only the dedicated /api/agents/:id/chat endpoint or forcePersona=true is explicit.
+      const isExplicitPersona = Boolean(forcedAgentId)
+        || (input.forcePersona === true && hasExplicitPrimary);
+      const allowAutoRoute = !isExplicitPersona && input.autoRoute !== false;
+      const personaDecision = await resolveCentralPersona(text, {
+        explicitPersona: isExplicitPersona ? requestedAgent : null,
+        activePersona: priorStickyAgent,
+        autoSelect: allowAutoRoute,
+        classifier: classifyAgentIntentSmart,
+        useLlm: input.useLlmClassifier !== false
+      });
+      const routeDecision = {
+        agentId: personaDecision.personaId,
+        stage: personaDecision.stage,
+        confidence: personaDecision.confidence,
+        wakeOnly: personaDecision.wakeOnly,
+        commandText: personaDecision.commandText,
+        reason: personaDecision.reason,
+        intent: null
+      };
+      const effectivePromptText = routeDecision.commandText || text;
       const routedPrimary = PRIMARY_AGENT_IDS.includes(routeDecision.agentId) ? routeDecision.agentId : "ULTRON";
-      if (allowAutoRoute) {
+      if (allowAutoRoute || isExplicitPersona) {
         setSessionActiveAgent(sessionId, routedPrimary, { source: input.requestSource || "chat", reason: routeDecision.stage });
       }
       if (allowAutoRoute && routeDecision.wakeOnly) {
@@ -677,18 +681,20 @@ const server = http.createServer(async (req, res) => {
           ok: true,
           requestId,
           agent: routedPrimary,
+          decisionOwner: "ULTRON",
+          activePersona: routedPrimary,
           activeAgent: routedPrimary,
           wakeOnly: true,
           voiceProfile: wakeVoice.voiceProfile,
           voiceParams: { voiceProfile: wakeVoice.voiceProfile, voiceType: wakeVoice.voiceType, rate: wakeVoice.rate, pitch: wakeVoice.pitch },
           personality: wakeIdentity.personality,
           memoryScope: wakeIdentity.memoryScope,
-          routing: { role: routedPrimary.toLowerCase(), stage: routeDecision.stage, reason: "persona_wake_switch" },
+          routing: { role: "ultron-central-brain", persona: routedPrimary, stage: routeDecision.stage, reason: "persona_wake_switch" },
           answer: wakeAnswer,
           transcript: []
         };
         if (streaming) {
-          emitSse("status", { stage: "thinking", agent: routedPrimary, voiceProfile: wakeVoice.voiceProfile, activeAgent: routedPrimary });
+          emitSse("status", { stage: "thinking", agent: routedPrimary, persona: routedPrimary, voiceProfile: wakeVoice.voiceProfile, activeAgent: routedPrimary });
           emitSse("token", { text: wakeAnswer });
           emitSse("done", { result: wakePayload });
           res.end();
@@ -697,100 +703,21 @@ const server = http.createServer(async (req, res) => {
         }
         return;
       }
-      if (requestedAgent === "PRERONA" || (allowAutoRoute && routedPrimary === "PRERONA")) {
-        try {
-          const convResult = await handlePreronaConversation({
-            text: effectivePromptText,
-            history,
-            freshSession: input.freshSession === true,
-            signal: turnController.signal,
-            source: input.requestSource || "chat",
-            workspace: workspaceName
-          });
-          const finalAgent = convResult.escalatedTo || "PRERONA";
-          const finalVoice = getAgentVoiceProfile(finalAgent);
-          const finalPayload = {
-            ...convResult,
-            requestId,
-            activeAgent: routedPrimary,
-            voiceProfile: finalVoice.voiceProfile,
-            voiceParams: { voiceProfile: finalVoice.voiceProfile, voiceType: finalVoice.voiceType, rate: finalVoice.rate, pitch: finalVoice.pitch },
-            routing: { role: "prerona", stage: routeDecision.stage, reason: convResult.escalatedTo ? "conversation_handoff_to_ultron" : "conversational_intelligence" },
-            transcript: []
-          };
-          if (streaming) {
-            emitSse("status", { stage: "thinking", agent: finalAgent, voiceProfile: finalVoice.voiceProfile, activeAgent: routedPrimary });
-            emitSse("token", { text: finalPayload.answer });
-            emitSse("done", { result: finalPayload });
-            res.end();
-          } else {
-            send(res, 200, finalPayload);
-          }
-        } catch (err) {
-          if (streaming) {
-            emitSse("error", { message: String(err?.message || err) });
-            res.end();
-          } else {
-            throw err;
-          }
-        }
-        return;
-      }
-      if (input.ecosystemMission === true || (allowAutoRoute && execMode === "autonomous" && !detectedIntent.explicitAgent && detectedIntent.isMultiAgentMission)) {
-        try {
-          if (input.background === true) {
-            const bgRes = await startAutonomousBackgroundMission({ instruction: effectivePromptText, workspace: workspaceName });
-            const ultronVoice = getAgentVoiceProfile("ULTRON");
-            const finalPayload = {
-              ...bgRes,
-              requestId,
-              agent: "ULTRON",
-              activeAgent: "ULTRON",
-              voiceProfile: ultronVoice.voiceProfile,
-              answer: `Autonomous background mission '${bgRes.missionId}' started across the 5-agent team. Live progress streams in the Ecosystem Comms Log.`,
-              provider: "ultron-ecosystem",
-              model: "single-brain-background",
-              routing: { role: "ultron", reason: "autonomous_background_mission" },
-              transcript: []
-            };
-            if (streaming) { emitSse("token", { text: finalPayload.answer }); emitSse("done", { result: finalPayload }); res.end(); }
-            else send(res, 202, finalPayload);
-            return;
-          }
-          const ecoRes = await runEcosystemMission({ instruction: effectivePromptText, workspace: workspaceName, abortSignal: turnController.signal, probes: { useLiveLlm: true } });
-          const ultronVoice = getAgentVoiceProfile("ULTRON");
-          const finalPayload = {
-            ...ecoRes,
-            requestId,
-            agent: "ULTRON",
-            activeAgent: "ULTRON",
-            voiceProfile: ultronVoice.voiceProfile,
-            provider: "ultron-ecosystem",
-            model: ecoRes.brainExecution?.mode || "single-brain-orchestrator",
-            routing: { role: "ultron", reason: "five_agent_mission_dag" },
-            transcript: []
-          };
-          if (streaming) {
-            emitSse("token", { text: finalPayload.answer });
-            emitSse("done", { result: finalPayload });
-            res.end();
-          } else {
-            send(res, 200, finalPayload);
-          }
-        } catch (err) {
-          if (streaming) {
-            emitSse("error", { message: String(err?.message || err) });
-            res.end();
-          } else {
-            throw err;
-          }
-        }
-        return;
-      }
-      const targetPrimaryAgent = isExplicitSpecialist
+      const targetPrimaryAgent = isExplicitPersona
         ? requestedAgent
         : (allowAutoRoute ? routedPrimary : "ULTRON");
       const targetVoice = getAgentVoiceProfile(targetPrimaryAgent);
+      const centralToolAllowlist = new Set(
+        getPrimaryAgentPolicy(targetPrimaryAgent, { includeFastOsTools: false, centralBrainMode: true })
+          .allowedTools.map(canonicalizeToolName)
+      );
+      const assertPersonaTool = toolName => {
+        const canonical = canonicalizeToolName(toolName);
+        if (!centralToolAllowlist.has(canonical)) {
+          throw new Error(`Central Brain denied tool '${canonical}' for persona '${targetPrimaryAgent}'.`);
+        }
+        return canonical;
+      };
       const shouldServerSpeak = input.voiceReply === true && input.clientSpeaks !== true;
       const chunkedSpeech = shouldServerSpeak
         ? createChunkedSpeechStream({ agentId: targetPrimaryAgent, language: safeString(input.language || "auto", 24), dryRun: Boolean(input.voiceDryRun) })
@@ -802,11 +729,14 @@ const server = http.createServer(async (req, res) => {
         emitSse("tool_start", { tool: toolName, source: "llm", agent: toolOpts.actorRole || "" });
         publishVoicePipelineEvent({ requestId, stage: "tool_start", source: input.requestSource, tool: toolName, detail: "Tool call started." });
         try {
+          assertPersonaTool(toolName);
           output = await executeTool(toolName, toolArgs, {
-            actorRole: toolOpts.actorRole,
+            actorRole: toolOpts.actorRole || `agent:${targetPrimaryAgent}`,
             missionId: toolOpts.missionId,
             traceId: toolOpts.traceId,
-            enforceModeGate: true
+            enforceModeGate: true,
+            centralBrainMode: true,
+            personaId: targetPrimaryAgent
           });
           publishVoicePipelineEvent({ requestId, stage: "tool_end", source: input.requestSource, tool: toolName, ok: output?.ok !== false && !output?.error, detail: "Tool call returned." });
           emitSse("tool_end", { tool: toolName, ok: output?.ok !== false && !output?.error });
@@ -831,7 +761,14 @@ const server = http.createServer(async (req, res) => {
             emitSse("tool_start", { tool: toolName, source: "macro" });
             publishVoicePipelineEvent({ requestId, stage: "tool_start", source: input.requestSource, tool: toolName, detail: "Deterministic macro tool started." });
             try {
-              const output = await executeTool(toolName, toolArgs, { enforceModeGate: true });
+              assertPersonaTool(toolName);
+              const output = await executeTool(toolName, toolArgs, {
+                actorRole: `agent:${targetPrimaryAgent}`,
+                missionId: requestId,
+                enforceModeGate: true,
+                centralBrainMode: true,
+                personaId: targetPrimaryAgent
+              });
               publishVoicePipelineEvent({ requestId, stage: "tool_end", source: input.requestSource, tool: toolName, ok: output?.ok !== false && !output?.error, detail: "Deterministic macro tool returned." });
               emitSse("tool_end", { tool: toolName, ok: output?.ok !== false && !output?.error });
               return output;
@@ -846,15 +783,16 @@ const server = http.createServer(async (req, res) => {
             const observedSteps = [];
             const tokenGate = createFastTokenGate(chunk => chunkedSpeech?.push(chunk));
             const turnOpts = {
-              text: promptText, history, freshSession: input.freshSession === true, osSnapshot,
+              text: promptText, history: isExplicitPersona ? history : [], freshSession: input.freshSession === true, osSnapshot,
               onToken: (streaming || chunkedSpeech) ? tokenGate.push : null,
               toolExecutor: createTrackedToolExecutor(observedSteps),
               missionId: requestId,
               signal: turnController.signal
             };
-            const result = await runPrimaryAgentTurn({
-              agentId: targetPrimaryAgent,
+            const result = await runCentralBrainTurn({
+              personaId: targetPrimaryAgent,
               workspace: workspaceName,
+              requestId,
               ...turnOpts
             });
             tokenGate.flush();
@@ -867,7 +805,7 @@ const server = http.createServer(async (req, res) => {
             emitSse("status", { stage: "thinking", modelRole: "analysis", agent: targetPrimaryAgent, voiceProfile: targetVoice.voiceProfile, activeAgent: targetPrimaryAgent });
             const observedSteps = [];
             const turnOpts = {
-              text: promptText, history, freshSession: input.freshSession === true, osSnapshot,
+              text: promptText, history: isExplicitPersona ? history : [], freshSession: input.freshSession === true, osSnapshot,
               onToken: (streaming || chunkedSpeech)
                 ? token => { if (streaming) emitSse("token", { text: token }); chunkedSpeech?.push(token); }
                 : null,
@@ -875,10 +813,10 @@ const server = http.createServer(async (req, res) => {
               missionId: requestId,
               signal: turnController.signal
             };
-            const result = await runPrimaryAgentTurn({
-              agentId: targetPrimaryAgent,
+            const result = await runCentralBrainTurn({
+              personaId: targetPrimaryAgent,
               workspace: workspaceName,
-              providerKind: targetPrimaryAgent === "ULTRON" ? "research" : undefined,
+              requestId,
               ...turnOpts
             });
             const autoMacro = await observeSuccessfulWorkflow({ prompt: text, steps: observedSteps }).catch(() => null);
@@ -912,7 +850,9 @@ const server = http.createServer(async (req, res) => {
         const targetIdentity = getAgentIdentity(targetPrimaryAgent);
         result.ok = result.ok !== false;
         result.requestId = requestId;
-        result.agent = result.agent || targetIdentity.id;
+        result.agent = targetIdentity.id;
+        result.decisionOwner = "ULTRON";
+        result.activePersona = targetIdentity.id;
         result.activeAgent = targetIdentity.id;
         result.voiceProfile = targetVoice.voiceProfile;
         result.voiceParams = {
@@ -1140,22 +1080,25 @@ const server = http.createServer(async (req, res) => {
       const input = await bodyJson(req);
       const instruction = safeString(input.instruction || input.objective || input.text || "", 8000);
       if (!instruction) return send(res, 400, { error: "Mission instruction is required." });
+      const workspace = safeString(input.workspace || "sample-project", 120) || "sample-project";
+      await assertSafeProjectPath(workspace, "");
+      const missionId = "central-goal-" + randomUUID();
+      const missionRun = executeTool("run_goal_workflow", { goal: instruction, workspace }, {
+        actorRole: "agent:ULTRON",
+        centralBrainMode: true,
+        personaId: "ULTRON",
+        missionId
+      });
       if (input.background === true) {
-        const bg = await startAutonomousBackgroundMission({
-          instruction,
-          workspace: safeString(input.workspace || "sample-project", 120),
-          forceMaya: Boolean(input.forceMaya)
+        missionRun.catch(error => {
+          console.error("ULTRON Central Brain background mission failed:", error.message);
+          void logEvent("error", "Central Brain background mission failed", { missionId, error: safeString(error.message, 800) });
         });
-        send(res, 202, bg);
+        send(res, 202, { ok: true, accepted: true, centralBrain: true, missionId, id: missionId, status: "queued", workspace });
         return;
       }
-      const outcome = await runEcosystemMission({
-        instruction,
-        workspace: safeString(input.workspace || "sample-project", 120),
-        forceMaya: Boolean(input.forceMaya),
-        probes: { useLiveLlm: Boolean(input.live) }
-      });
-      send(res, 200, outcome);
+      const outcome = await missionRun;
+      send(res, 200, { ...outcome, centralBrain: true, missionId: outcome.missionId || missionId });
       return;
     }
     if (req.method === "POST" && url.pathname.startsWith("/api/ecosystem/agents/") && url.pathname.endsWith("/recover")) {
