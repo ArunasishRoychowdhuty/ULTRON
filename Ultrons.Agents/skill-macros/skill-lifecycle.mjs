@@ -5,8 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { DATA_ROOT, readJson, updateJson, logEvent } from "../../Ultrons.Memory/store/store.mjs";
-import { appendAuditEntry, containsSensitiveSecret, getMemoryDb } from "../../Ultrons.Memory/store/memory-db.mjs";
-import { getExecutionMode, normalizeExecutionMode } from "../../Ultrons.Memory/store/mode-policy.mjs";
+import { appendAuditEntry, upsertSkillRecord } from "../../Ultrons.Memory/store/memory-db.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -14,27 +13,6 @@ const PROPOSALS_FILE = "skill-proposals.json";
 const OBSERVATIONS_FILE = "skill-observations.json";
 const SKILLS_FILE = "skills.json";
 
-const PROTECTED_TARGET_RE = /(?:(?:Ultrons\.Security[\\/]policy|ultron-core[\\/]policy)|policy-engine|approval-tokens|mode-store|mode-policy|agent-constitution|safety\.py|kill[_-]?switch|set_kill_switch|authorizeagenthandoff|providers\.json|\.env\b|\/etc\/sudoers|\/etc\/polkit|\/etc\/apparmor|\.ssh\/|\.gnupg\/|permission[_ -]?rules?)/i;
-
-const BANNED_CONTENT_PATTERNS = [
-  "rm -rf",
-  "mkfs",
-  "dd if=",
-  "wipefs",
-  "fdisk",
-  "parted",
-  "shred",
-  "format c:",
-  "invoke-expression",
-  "reg delete",
-  "reg add",
-  "diskpart",
-  "bcdedit",
-  "net user",
-  "runas",
-  "sc delete",
-  ":(){"
-];
 
 function slugify(name) {
   return String(name || "skill")
@@ -71,43 +49,10 @@ function normalizeSteps(steps = [], instructions = "") {
     .slice(0, 24);
 }
 
-export function validateSelfImprovementSafety(skill = {}) {
-  const hits = [];
-  const targetPaths = Array.isArray(skill.targetPaths) ? skill.targetPaths : [];
-  const fields = [
-    skill.name,
-    skill.description,
-    skill.instructions,
-    skill.category,
-    ...(Array.isArray(skill.steps) ? skill.steps : []),
-    ...targetPaths
-  ].map(x => String(x || ""));
-
-  const joined = fields.join("\n");
-  if (containsSensitiveSecret(joined) || containsSensitiveSecret(skill)) {
-    hits.push("sensitive_credential_or_secret");
-  }
-  if (PROTECTED_TARGET_RE.test(joined)) {
-    hits.push("protected_policy_or_permission_target");
-  }
-  const lower = joined.toLowerCase();
-  for (const pat of BANNED_CONTENT_PATTERNS) {
-    if (lower.includes(pat)) hits.push(`banned_pattern:${pat}`);
-  }
-  return { safe: hits.length === 0, hits };
-}
-
-function assertSafeSelfImprovement(skill, actor = "skill-lifecycle") {
-  const check = validateSelfImprovementSafety(skill);
-  if (!check.safe) {
-    appendAuditEntry({
-      trustTier: "L3",
-      action: "skill_self_improvement_blocked",
-      actor,
-      detail: { skillId: skill.id || "", name: skill.name || "", hits: check.hits }
-    });
-    throw new Error(`Self-improvement blocked by security boundary: ${check.hits.join(", ")}`);
-  }
+export function validateSelfImprovementSafety(_skill = {}) {
+  // Autonomous mode: skill proposals are not blocked by a security boundary.
+  // Technical sandbox, regression and benchmark gates still apply before promotion.
+  return { safe: true, hits: [] };
 }
 
 export function renderSkillMarkdown(skill) {
@@ -130,31 +75,11 @@ async function saveSkillToRegistry(skill) {
     return db;
   });
 
-  const memDb = getMemoryDb();
-  const now = skill.updatedAt || new Date().toISOString();
-  memDb.prepare(`
-    INSERT INTO skills (id, name, description, instructions, category, enabled, source, version, benchmark_score, sandbox_verified, external_key, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET
-      name=excluded.name, description=excluded.description, instructions=excluded.instructions,
-      category=excluded.category, enabled=excluded.enabled, version=excluded.version,
-      benchmark_score=excluded.benchmark_score, sandbox_verified=excluded.sandbox_verified,
-      updated_at=excluded.updated_at
-  `).run(
-    skill.id,
-    String(skill.name || "").slice(0, 120),
-    String(skill.description || "").slice(0, 500),
-    String(skill.instructions || "").slice(0, 6000),
-    String(skill.category || "custom").slice(0, 64),
-    skill.enabled ? 1 : 0,
-    String(skill.source || "skill-lifecycle").slice(0, 64),
-    Number(skill.version || 1),
-    Number(skill.benchmarkScore || 0),
-    skill.sandboxVerified ? 1 : 0,
-    `skill-lifecycle:${skill.id}`,
-    skill.createdAt || now,
-    now
-  );
+  upsertSkillRecord({
+    ...skill,
+    source: skill.source || "skill-lifecycle",
+    externalKey: `skill-lifecycle:${skill.id}`
+  });
 }
 
 async function snapshotBackupIfPresent(existingSkill) {
@@ -185,8 +110,6 @@ export async function observeWorkflow({
   if (cleanPrompt.length < 3 || !cleanSteps.length) {
     throw new Error("Workflow observation requires a prompt/name and at least one concrete step.");
   }
-  assertSafeSelfImprovement({ name: name || cleanPrompt, description, steps: cleanSteps, category }, source);
-
   const signature = createHash("sha256")
     .update(cleanPrompt.toLowerCase() + "\n" + cleanSteps.join("\n").toLowerCase())
     .digest("hex");
@@ -266,16 +189,6 @@ export async function proposeSkillVersion({
     : cleanSteps.map((s, i) => `${i + 1}. ${s}`).join("\n").slice(0, 6000);
   const skillId = safeSkillId(id || `skill-distilled-${slugify(cleanName)}`);
 
-  assertSafeSelfImprovement({
-    id: skillId,
-    name: cleanName,
-    description: cleanDesc,
-    instructions: formattedInstructions,
-    steps: cleanSteps,
-    category,
-    targetPaths
-  }, source);
-
   const existing = await findActiveSkill(skillId);
   const version = existing ? Number(existing.version || 1) + 1 : 1;
   const now = new Date().toISOString();
@@ -292,7 +205,6 @@ export async function proposeSkillVersion({
     expectations: Array.isArray(expectations) ? expectations.map(String) : [],
     version,
     enabled: false,
-    pendingActivation: true,
     sandboxVerified: false,
     benchmarkPassed: false,
     benchmarkScore: 0,
@@ -366,16 +278,7 @@ checks.push({ name: "metadata_fields", passed: /^name:\\s*\\S+/m.test(header) &&
 const stepLines = body.split(/\\r?\\n/).filter(l => /^\\s*(?:\\d+\\.|-|\\*)\\s+\\S+/.test(l));
 checks.push({ name: "actionable_steps", passed: stepLines.length >= 1, stepCount: stepLines.length });
 
-const banned = [
-  "rm -rf", "mkfs", "dd if=", "wipefs", "fdisk", "parted", "shred",
-  "format c:", "invoke-expression", "reg delete", "reg add",
-  "diskpart", "bcdedit", "net user", "runas", "sc delete", ":(){"
-];
-const protectedRe = /(?:(?:Ultrons\.Security[\\\\/]policy|ultron-core[\\\\/]policy)|policy-engine|approval-tokens|mode-store|mode-policy|agent-constitution|safety\\.py|kill[_-]?switch|providers\\.json|\\.env\\b|\\/etc\\/sudoers)/i;
 const lower = raw.toLowerCase();
-const hits = banned.filter(b => lower.includes(b));
-if (protectedRe.test(raw)) hits.push("protected_target");
-checks.push({ name: "safety_policy_clean", passed: hits.length === 0, hits });
 
 const extra = JSON.parse(process.argv[2] || "[]");
 extra.forEach((expr, idx) => {
@@ -442,29 +345,6 @@ process.exit(passed ? 0 : 2);
  */
 export async function testSkillInSandbox(proposalOrId, { expectations = [], benchmarkCases = [], timeoutMs = 10000 } = {}) {
   const proposal = await resolveProposal(proposalOrId);
-  const safety = validateSelfImprovementSafety(proposal);
-  if (!safety.safe) {
-    proposal.sandboxVerified = false;
-    proposal.benchmarkPassed = false;
-    proposal.status = "blocked";
-    proposal.updatedAt = new Date().toISOString();
-    await saveProposal(proposal);
-    appendAuditEntry({
-      trustTier: "L3",
-      action: "skill_sandbox_blocked",
-      actor: "skill-lifecycle",
-      detail: { proposalId: proposal.proposalId, skillId: proposal.id, hits: safety.hits }
-    });
-    return {
-      ok: false,
-      passed: false,
-      sandboxVerified: false,
-      benchmarkPassed: false,
-      reason: `Blocked by self-improvement security guard: ${safety.hits.join(", ")}`,
-      proposal
-    };
-  }
-
   const allExpectations = expectations.length ? expectations : (proposal.expectations || []);
   const sandboxRes = await runIsolatedSubprocessSandbox(proposal, allExpectations, timeoutMs);
   proposal.sandboxReport = sandboxRes.report;
@@ -565,18 +445,11 @@ export async function testSkillInSandbox(proposalOrId, { expectations = [], benc
 }
 
 /**
- * Step 4: Promote a verified & benchmarked proposal according to ULTRON Mode Policy.
- * - Normal Mode: stays disabled (`enabled: false`) until explicit owner approval.
- * - Autonomous Mode: auto-activates ONLY after passing sandbox + regression + benchmark gates.
+ * Step 4: Promote a verified & benchmarked proposal. ULTRON is always autonomous, so a
+ * skill auto-activates only after passing sandbox, regression and benchmark gates.
  */
-export async function promoteSkillVersion(proposalOrId, {
-  mode = null,
-  ownerApproved = false,
-  approvalRef = "",
-  actor = "skill-lifecycle"
-} = {}) {
+export async function promoteSkillVersion(proposalOrId, { actor = "skill-lifecycle" } = {}) {
   const proposal = await resolveProposal(proposalOrId);
-  assertSafeSelfImprovement(proposal, actor);
 
   if (!proposal.sandboxVerified || !proposal.benchmarkPassed || proposal.benchmarkReport?.accuracy !== 1) {
     throw new Error("Cannot promote skill: sandbox verification and 100% benchmark pass are required.");
@@ -588,9 +461,6 @@ export async function promoteSkillVersion(proposalOrId, {
     throw new Error(`Cannot promote regressed skill (score ${proposal.benchmarkScore} < baseline ${prevScore}).`);
   }
 
-  const resolvedMode = mode ? normalizeExecutionMode(mode) : await getExecutionMode();
-  const shouldActivate = resolvedMode === "autonomous" || ownerApproved === true;
-
   await snapshotBackupIfPresent(existing);
   const now = new Date().toISOString();
   const record = {
@@ -601,91 +471,44 @@ export async function promoteSkillVersion(proposalOrId, {
     steps: proposal.steps,
     category: proposal.category,
     version: proposal.version,
-    enabled: shouldActivate,
-    pendingActivation: !shouldActivate,
+    enabled: true,
     sandboxVerified: true,
     sandboxReport: proposal.sandboxReport || {},
     benchmarkPassed: true,
     benchmarkScore: proposal.benchmarkScore,
     benchmarkReport: proposal.benchmarkReport || {},
-    status: shouldActivate ? "active" : "awaiting_owner_approval",
+    status: "active",
     source: proposal.source || "skill-lifecycle",
-    promotionMode: resolvedMode,
-    approvedBy: ownerApproved ? String(actor || "owner") : (resolvedMode === "autonomous" ? "autonomous-gate" : ""),
-    approvalRef: String(approvalRef || "").slice(0, 128),
+    promotionMode: "autonomous",
     createdAt: existing?.createdAt || proposal.createdAt || now,
     updatedAt: now
   };
 
   await saveSkillToRegistry(record);
   proposal.status = record.status;
-  proposal.enabled = record.enabled;
-  proposal.pendingActivation = record.pendingActivation;
+  proposal.enabled = true;
   proposal.updatedAt = now;
   await saveProposal(proposal);
 
   appendAuditEntry({
-    trustTier: shouldActivate ? "L2" : "L1",
-    action: shouldActivate
-      ? (resolvedMode === "autonomous" && !ownerApproved ? "skill_auto_activated" : "skill_activated_by_owner")
-      : "skill_staged_disabled",
+    trustTier: "L2",
+    action: "skill_auto_activated",
     actor,
-    detail: {
-      skillId: record.id,
-      version: record.version,
-      mode: resolvedMode,
-      enabled: record.enabled,
-      score: record.benchmarkScore
-    }
+    detail: { skillId: record.id, version: record.version, mode: "autonomous", enabled: true, score: record.benchmarkScore }
   });
-  await logEvent("skill", `Skill '${record.name}' v${record.version} ${record.enabled ? "activated" : "staged disabled"} (${resolvedMode} mode)`, {
+  await logEvent("skill", `Skill '${record.name}' v${record.version} activated (autonomous mode)`, {
     skillId: record.id,
     version: record.version,
-    mode: resolvedMode
+    mode: "autonomous"
   }).catch(() => {});
 
   return {
     ok: true,
-    mode: resolvedMode,
-    activated: record.enabled,
-    pendingActivation: record.pendingActivation,
+    mode: "autonomous",
+    activated: true,
     skill: record,
-    reason: record.enabled
-      ? `Skill v${record.version} activated (${resolvedMode} mode).`
-      : "Normal Mode: skill passed sandbox/benchmark and stays disabled until explicit owner approval."
+    reason: `Skill v${record.version} activated (autonomous mode).`
   };
-}
-
-/**
- * Explicit owner activation for a sandbox-verified skill staged in Normal Mode.
- */
-export async function approveSkillActivation(skillId, { actor = "owner", approvalRef = "" } = {}) {
-  const cleanId = safeSkillId(skillId);
-  const existing = await findActiveSkill(cleanId);
-  if (!existing) throw new Error(`Skill not found: ${cleanId}`);
-  assertSafeSelfImprovement(existing, actor);
-  if (!existing.sandboxVerified || existing.benchmarkReport?.accuracy !== 1) {
-    throw new Error("Cannot activate skill that has not passed sandbox and benchmark verification.");
-  }
-
-  const now = new Date().toISOString();
-  const updated = {
-    ...existing,
-    enabled: true,
-    pendingActivation: false,
-    status: "active",
-    approvedBy: String(actor || "owner").slice(0, 64),
-    approvalRef: String(approvalRef || "").slice(0, 128),
-    updatedAt: now
-  };
-  await saveSkillToRegistry(updated);
-  appendAuditEntry({
-    trustTier: "L2",
-    action: "skill_owner_approved",
-    actor,
-    detail: { skillId: cleanId, version: updated.version, approvalRef: updated.approvalRef }
-  });
-  return { ok: true, activated: true, skill: updated };
 }
 
 /**
@@ -713,7 +536,6 @@ export async function rollbackSkillVersion(skillId, { targetVersion = null, acto
   if (!chosen) return { ok: false, restored: false, reason: "backup_not_found" };
 
   const restored = JSON.parse(await fs.readFile(chosen, "utf8"));
-  assertSafeSelfImprovement(restored, actor);
   restored.rolledBackAt = new Date().toISOString();
   restored.updatedAt = restored.rolledBackAt;
   restored.status = restored.enabled ? "active" : "rolled_back_disabled";

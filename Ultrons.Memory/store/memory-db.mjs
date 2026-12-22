@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { DATA_ROOT, DB_PATH, isPidAlive, readJson, writeJson } from "./store.mjs";
+import { DATA_ROOT, DB_PATH, readJson, writeJson, closeStoreDb } from "./store.mjs";
 import { nativeSparseTrigramTopK, nativeVerifyAuditBatch } from "../../Ultrons.Execution/engines/native-fast/index.mjs";
 
 export const MEMORY_TIERS = ["personal", "episodic", "semantic", "procedural", "failure"];
@@ -12,25 +12,6 @@ const SECRET_PEM_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:[\s\S]*?-----END 
 const SECRET_BEARER_RE = /\b(Bearer)\s+[A-Za-z0-9._~+/=-]{12,}/gi;
 const SECRET_KV_RE = /\b(password|passphrase|passwd|secret_key|client_secret|api_key|apikey|access_token|refresh_token|auth_token|private_key|sudo\s+pass)\b(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\S+)/gi;
 const SENSITIVE_FIELD_KEY_RE = /^(password|passphrase|passwd|secret|secret_?key|client_?secret|api_?key|apikey|token|access_?token|refresh_?token|auth_?token|private_?key|sudo_?pass|authorization|cookie|credential|credentials)$/i;
-
-export function containsSensitiveSecret(value, depth = 0) {
-  if (depth > 8 || value == null) return false;
-  if (typeof value === "string") {
-    return [SECRET_TOKEN_RE, SECRET_PEM_RE, SECRET_BEARER_RE, SECRET_KV_RE].some((re) => {
-      re.lastIndex = 0;
-      return re.test(value);
-    });
-  }
-  if (Array.isArray(value)) return value.some(item => containsSensitiveSecret(item, depth + 1));
-  if (typeof value === "object") {
-    return Object.entries(value).some(([k, v]) =>
-      (SENSITIVE_FIELD_KEY_RE.test(k) && v != null && String(v).trim() !== "" && String(v) !== "[REDACTED]")
-      || containsSensitiveSecret(v, depth + 1)
-    );
-  }
-  return false;
-}
-
 export function redactSecrets(value, depth = 0) {
   if (depth > 8 || value == null) return value;
   if (typeof value === "string") {
@@ -148,6 +129,7 @@ function initSchema(db) {
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
+    PRAGMA journal_size_limit = 2097152;
     PRAGMA busy_timeout = 5000;
     PRAGMA foreign_keys = ON;
 
@@ -225,7 +207,7 @@ function initSchema(db) {
       normalized_intent TEXT NOT NULL DEFAULT '',
       task_type TEXT NOT NULL DEFAULT 'general',
       workspace TEXT NOT NULL DEFAULT 'sample-project',
-      mode TEXT NOT NULL DEFAULT 'supervised',
+      mode TEXT NOT NULL DEFAULT 'autonomous',
       risk_tier TEXT NOT NULL DEFAULT 'L1',
       status TEXT NOT NULL DEFAULT 'queued',
       budgets_json TEXT NOT NULL DEFAULT '{}',
@@ -284,15 +266,6 @@ function initSchema(db) {
       status TEXT NOT NULL DEFAULT 'healthy',
       detail_json TEXT NOT NULL DEFAULT '{}',
       created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS mission_leases (
-      mission_id TEXT PRIMARY KEY,
-      lease_token TEXT NOT NULL,
-      owner_pid INTEGER NOT NULL,
-      acquired_at TEXT NOT NULL,
-      heartbeat_at TEXT NOT NULL,
-      expires_at TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS task_traces (
@@ -409,6 +382,7 @@ export function getMemoryDb(dbPath = DB_PATH) {
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
   initSchema(db);
+  try { db.exec("PRAGMA wal_checkpoint(PASSIVE);"); } catch {}
   cachedDb = db;
   cachedDbPath = dbPath;
   return db;
@@ -420,6 +394,48 @@ export function closeMemoryDb() {
     cachedDb = null;
     cachedDbPath = null;
   }
+  closeStoreDb();
+}
+
+export function upsertSkillRecord(skill = {}) {
+  const id = String(skill?.id || "").trim();
+  const name = String(skill?.name || "").trim();
+  if (!id || !name) return null;
+  const db = getMemoryDb();
+  const now = skill.updatedAt || new Date().toISOString();
+  const createdAt = skill.createdAt || now;
+  const instructions = String(
+    skill.instructions || (Array.isArray(skill.steps) ? skill.steps.join("\n") : "") || ""
+  ).slice(0, 6000);
+  db.prepare(`
+    INSERT INTO skills (id, name, description, instructions, category, enabled, source, version, benchmark_score, sandbox_verified, external_key, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      name = excluded.name,
+      description = excluded.description,
+      instructions = excluded.instructions,
+      category = excluded.category,
+      enabled = excluded.enabled,
+      version = excluded.version,
+      benchmark_score = excluded.benchmark_score,
+      sandbox_verified = excluded.sandbox_verified,
+      updated_at = excluded.updated_at
+  `).run(
+    id,
+    name.slice(0, 120),
+    String(skill.description || name).slice(0, 500),
+    instructions,
+    String(skill.category || "custom").slice(0, 64),
+    skill.enabled === false ? 0 : 1,
+    String(skill.source || "ultron").slice(0, 64),
+    Number(skill.version || 1),
+    Number(skill.benchmarkScore || 0),
+    skill.sandboxVerified ? 1 : 0,
+    skill.externalKey || `skill:${id}`,
+    createdAt,
+    now
+  );
+  return db.prepare("SELECT * FROM skills WHERE id = ?").get(id);
 }
 
 export function resetMemoryDbForTest() {
@@ -487,6 +503,75 @@ export async function bootstrapMemoryDbFromJson() {
       updatedAt
     );
   }
+
+  // Sync skills.json -> SQLite skills table
+  const skillsJson = await readJson("skills.json", { items: [] }).catch(() => ({ items: [] }));
+  for (const s of skillsJson.items || []) {
+    try { upsertSkillRecord(s); } catch {}
+  }
+
+  // Sync adaptive-strategies.json -> SQLite strategy_outcomes table (missing rows only)
+  const stratJson = await readJson("adaptive-strategies.json", { items: [] }).catch(() => ({ items: [] }));
+  for (const item of stratJson.items || []) {
+    const errorClass = String(item?.category || "").trim();
+    const strategyId = String(item?.strategyId || "").trim();
+    if (!errorClass || !strategyId) continue;
+    const exists = db.prepare("SELECT 1 FROM strategy_outcomes WHERE error_class = ? AND strategy_id = ?").get(errorClass, strategyId);
+    if (!exists) {
+      db.prepare(`
+        INSERT INTO strategy_outcomes (error_class, strategy_id, success_count, failure_count, avg_latency_ms, last_error, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        errorClass,
+        strategyId,
+        Math.max(0, Number(item.successes || 0)),
+        Math.max(0, Number(item.failures || 0)),
+        0,
+        String(item.lastError || "").slice(0, 500),
+        item.lastUsedAt || now
+      );
+    }
+  }
+
+  // Backfill memory_triples for existing memories that have structured facts/fixes and 0 triples
+  try {
+    const hasTriplesTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_triples'").get();
+    if (hasTriplesTable) {
+      const orphans = db.prepare(`
+        SELECT m.id, m.tier, m.text, m.root_cause, m.verified_fix,
+               COALESCE(mm.verification_state, CASE WHEN m.verified_fix <> '' THEN 'observed' ELSE 'observed' END) AS vstate,
+               COALESCE(mm.confidence, 0.7) AS conf,
+               COALESCE(mm.entity_key, '') AS entity_key
+        FROM memories m
+        LEFT JOIN memory_metadata mm ON mm.memory_id = m.id
+        WHERE NOT EXISTS (SELECT 1 FROM memory_triples t WHERE t.source_memory_id = m.id)
+        LIMIT 200
+      `).all();
+      const insTriple = db.prepare(`
+        INSERT OR IGNORE INTO memory_triples (id, subject, predicate, object, confidence, verification_state, source_memory_id, source_ref, valid_at, invalid_at, superseded_by, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)
+      `);
+      for (const m of orphans) {
+        const subj = String(m.entity_key || m.tier || "ultron").trim().slice(0, 120) || "ultron";
+        if (m.verified_fix) {
+          insTriple.run(randomUUID(), subj, "verified_fix", String(m.verified_fix).slice(0, 240), m.conf, m.vstate, m.id, "bootstrap-backfill", now, now, now);
+        }
+        if (m.root_cause) {
+          insTriple.run(randomUUID(), subj, "root_cause", String(m.root_cause).slice(0, 240), m.conf, m.vstate, m.id, "bootstrap-backfill", now, now, now);
+        }
+        const kvMatch = String(m.text || "").match(/^([A-Z][\w.-]{1,40})\s+(uses|prefers|requires|runs_on|runs on|is|has)\s+([^.,;\n]{2,100})/i);
+        if (kvMatch) {
+          const pred = kvMatch[2].toLowerCase().replace(/\s+/g, "_");
+          insTriple.run(randomUUID(), kvMatch[1].trim(), pred, kvMatch[3].trim(), m.conf, m.vstate, m.id, "bootstrap-backfill", now, now, now);
+        }
+        const missionMatch = String(m.text || "").match(/^Mission\s+['"]([^'"]{3,100})['"]\s+completed/i);
+        if (missionMatch) {
+          insTriple.run(randomUUID(), subj, "completed_mission", missionMatch[1].trim(), m.conf, m.vstate, m.id, "bootstrap-backfill", now, now, now);
+        }
+      }
+    }
+  } catch {}
+
   return listMemories({ limit: 500 });
 }
 
@@ -842,77 +927,6 @@ export function getRankedStrategies(errorClass) {
     WHERE error_class = ?
     ORDER BY win_rate DESC, avg_latency_ms ASC
   `).all(errorClass);
-}
-
-export function acquireMissionLease(missionId, leaseToken, ttlMs = 120_000) {
-  const db = getMemoryDb();
-  const id = String(missionId || "").trim();
-  const token = String(leaseToken || "").trim();
-  if (!id || !token) throw new Error("missionId and leaseToken are required for mission lease.");
-  const ttl = Math.max(5_000, Math.min(Number(ttlMs) || 120_000, 3_600_000));
-  const nowMs = Date.now();
-  const now = new Date(nowMs).toISOString();
-  const expiresAt = new Date(nowMs + ttl).toISOString();
-
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const existing = db.prepare("SELECT * FROM mission_leases WHERE mission_id = ?").get(id);
-    if (existing && existing.lease_token !== token) {
-      const existingExpMs = Date.parse(existing.expires_at || "");
-      const unexpired = Number.isFinite(existingExpMs) && existingExpMs > nowMs;
-      const alive = isPidAlive(Number(existing.owner_pid));
-      if (unexpired && alive) {
-        db.exec("ROLLBACK");
-        return {
-          acquired: false,
-          missionId: id,
-          ownerPid: Number(existing.owner_pid),
-          acquiredAt: existing.acquired_at,
-          expiresAt: existing.expires_at
-        };
-      }
-    }
-    db.prepare(`
-      INSERT OR REPLACE INTO mission_leases (mission_id, lease_token, owner_pid, acquired_at, heartbeat_at, expires_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(id, token, process.pid, now, now, expiresAt);
-    db.exec("COMMIT");
-    return {
-      acquired: true,
-      missionId: id,
-      leaseToken: token,
-      ownerPid: process.pid,
-      acquiredAt: now,
-      expiresAt
-    };
-  } catch (err) {
-    try { db.exec("ROLLBACK"); } catch {}
-    throw err;
-  }
-}
-
-export function renewMissionLease(missionId, leaseToken, ttlMs = 120_000) {
-  const db = getMemoryDb();
-  const ttl = Math.max(5_000, Math.min(Number(ttlMs) || 120_000, 3_600_000));
-  const nowMs = Date.now();
-  const res = db.prepare(`
-    UPDATE mission_leases
-    SET heartbeat_at = ?, expires_at = ?
-    WHERE mission_id = ? AND lease_token = ?
-  `).run(new Date(nowMs).toISOString(), new Date(nowMs + ttl).toISOString(), String(missionId), String(leaseToken));
-  return Number(res?.changes || 0) > 0;
-}
-
-export function releaseMissionLease(missionId, leaseToken) {
-  const db = getMemoryDb();
-  const res = db.prepare("DELETE FROM mission_leases WHERE mission_id = ? AND lease_token = ?")
-    .run(String(missionId), String(leaseToken));
-  return Number(res?.changes || 0) > 0;
-}
-
-export function getMissionLease(missionId) {
-  const db = getMemoryDb();
-  return db.prepare("SELECT * FROM mission_leases WHERE mission_id = ?").get(String(missionId)) || null;
 }
 
 function serializeTraceJson(rawValue, fallbackObj = {}) {

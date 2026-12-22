@@ -5,11 +5,15 @@ edition = "2021"
 
 [lib]
 name = "ultron_fast"
-crate-type = ["cdylib", "staticlib"]
+crate-type = ["cdylib", "staticlib", "rlib"]
 
 [[bin]]
 name = "ultron_pty"
 path = "src/bin/ultron_pty.rs"
+
+[[bin]]
+name = "ultron_agent"
+path = "src/bin/ultron_agent.rs"
 
 [profile.release]
 opt-level = 3

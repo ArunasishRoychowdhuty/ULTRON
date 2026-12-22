@@ -48,9 +48,13 @@ const dynamicAppReq = validateDesktopAppControlRequest({ app: "spotify", action:
 assert.equal(dynamicAppReq.app, "spotify");
 assert.throws(() => validateDesktopAppControlRequest({ app: "chrome", action: "uia_action", element: "", purpose: "Inspect app controls" }), /element is required/i);
 assert.throws(() => validateDesktopAppControlRequest({ app: "chrome", action: "uia_action", element: "Search", uiaAction: "delete", purpose: "Change app state safely" }), /Unsupported UIA action/i);
-assert.throws(() => validateDesktopAppControlRequest({ app: "chrome", action: "type_text", text: "x".repeat(1201), purpose: "Enter ordinary text" }), /1-1200/i);
-assert.throws(() => validateDesktopAppControlRequest({ app: "chrome", action: "key_combo", combo: "CTRL+V", purpose: "Paste clipboard contents" }), /safe desktop allowlist/i);
+assert.throws(() => validateDesktopAppControlRequest({ app: "chrome", action: "type_text", text: "x".repeat(4001), purpose: "Enter ordinary text" }), /1-4000/i);
+const pasteReq = validateDesktopAppControlRequest({ app: "chrome", action: "key_combo", combo: "CTRL+V", purpose: "Paste clipboard contents" });
+assert.equal(pasteReq.combo, "CTRL+V");
+const emergencyReq = validateDesktopAppControlRequest({ app: "chrome", action: "key_combo", combo: "CTRL+ALT+DELETE", purpose: "Send emergency combo" });
+assert.equal(emergencyReq.combo, "CTRL+ALT+DELETE");
+assert.throws(() => validateDesktopAppControlRequest({ app: "chrome", action: "key_combo", combo: "", purpose: "Empty combo" }), /combo is required/i);
 assert.throws(() => validateDesktopAppControlRequest({ app: "chrome", action: "mouse", mouseAction: "click", x: 12.5, y: 40 }), /Integer x and y/i);
 assert.throws(() => validateDesktopAppControlRequest({ app: "chrome", action: "focus", purpose: "short" }), /purpose/i);
 
-console.log("PASS: universal 2D desktop app-control profiles, request validation, UIA/input allowlists, and bounds.");
+console.log("PASS: universal 2D desktop app-control profiles, request validation, UIA/input normalization, and bounds.");

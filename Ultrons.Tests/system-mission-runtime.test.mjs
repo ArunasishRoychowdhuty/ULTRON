@@ -12,7 +12,6 @@ process.env.ULTRON_DATA_DIR = tmpDataDir;
 
 const { ensureStore, WORKSPACE_ROOT } = await import("../Ultrons.Memory/store/store.mjs");
 const { closeMemoryDb } = await import("../Ultrons.Memory/store/memory-db.mjs");
-const { issueApprovalToken } = await import("../Ultrons.Memory/store/mode-policy.mjs");
 const { withDesktopInputLock, shutdownNativeAgent } = await import("../Ultrons.Execution/desktop/native-client.mjs");
 const { executeTool } = await import("../Ultrons.Execution/tools/tools.mjs");
 const {
@@ -76,38 +75,27 @@ try {
   }, 2000);
   assert.equal(inFlight, false);
 
-  // 2. Ubuntu Linux AT-SPI2 / Wayland desktop perception & Normal Mode safety guards
+  // 2. Ubuntu Linux AT-SPI2 / Wayland desktop perception (v3: no Normal Mode approval walls)
   const winList = await executeTool("linux_windows");
   assert.equal(winList.ok, true);
   assert.ok(Array.isArray(winList.windows), "linux_windows must return windows array on Linux");
 
-  const uiaArgs = { targetHwnd: 999999, target: "Save", action: "invoke", purpose: "Verify Normal Mode gates desktop UIA action" };
-  const blockedUia = await executeTool("linux_uia_action", uiaArgs);
-  assert.equal(blockedUia.ok, false);
-  assert.equal(blockedUia.requiresOwnerApproval, true, "Normal Mode must gate linux_uia_action");
-
-  const deleteUiaArgs = { targetHwnd: 999999, target: "Delete Account", action: "invoke", purpose: "Check destructive label block" };
-  const { token: delToken } = issueApprovalToken({
-    tool: "linux_uia_action",
-    args: deleteUiaArgs,
-    operationId: "sys-mission-del-uia",
-    ownerIdentity: "owner"
-  });
+  const uiaArgs = { targetHwnd: 999999, target: "Save", action: "invoke", purpose: "Verify visible target validation for desktop UIA action" };
   await assert.rejects(
-    () => executeTool("linux_uia_action", deleteUiaArgs, { approvalToken: delToken, operationId: "sys-mission-del-uia" }),
-    /destructive|security-sensitive|not currently visible/i
+    () => executeTool("linux_uia_action", uiaArgs),
+    /Target window is not currently visible/i
+  );
+
+  const deleteUiaArgs = { targetHwnd: 999999, target: "Delete Account", action: "invoke", purpose: "Check missing target window validation still applies" };
+  await assert.rejects(
+    () => executeTool("linux_uia_action", deleteUiaArgs),
+    /Target window is not currently visible/i
   );
 
   const badMouseArgs = { targetHwnd: 999999, x: -99999, y: -99999, action: "click", purpose: "Check missing foreground / bounds guard" };
-  const { token: mouseToken } = issueApprovalToken({
-    tool: "linux_mouse",
-    args: badMouseArgs,
-    operationId: "sys-mission-bad-mouse",
-    ownerIdentity: "owner"
-  });
   await assert.rejects(
-    () => executeTool("linux_mouse", badMouseArgs, { approvalToken: mouseToken, operationId: "sys-mission-bad-mouse" }),
-    /Target window|Foreground window|outside/i
+    () => executeTool("linux_mouse", badMouseArgs),
+    /Target window is not currently visible/i
   );
 
   // 3. Application adapters: Editor, Files, Browser (Firefox/Chrome/Edge), Settings
@@ -148,17 +136,29 @@ try {
   assert.equal(sessInfo.ok, true);
   assert.ok(sessInfo.totalGB > 0);
 
-  await assert.rejects(() => executeLinuxSystemAction({ action: "disable_apparmor" }), /privileged L5/i);
-  await assert.rejects(() => executeLinuxSystemAction({ action: "disable_firewall" }), /privileged L5/i);
+  await assert.rejects(() => executeLinuxSystemAction({ action: "disable_apparmor" }), /Unsupported Linux System Manager action/i);
+  await assert.rejects(() => executeLinuxSystemAction({ action: "disable_firewall" }), /Unsupported Linux System Manager action/i);
   const notifyDry = await executeLinuxSystemAction({ action: "notify_send", params: { title: "ULTRON", body: "Ubuntu ready", dryRun: true } });
   assert.equal(notifyDry.ok, true);
   assert.equal(notifyDry.backend, "linux_libnotify");
   const gsettingsDry = await executeLinuxSystemAction({ action: "gsettings_set", params: { schema: "org.gnome.desktop.interface", key: "color-scheme", value: "prefer-dark", dryRun: true } });
   assert.equal(gsettingsDry.ok, true);
-  await assert.rejects(() => executeLinuxSystemAction({ action: "gsettings_set", params: { schema: "org.gnome.shell", key: "arbitrary", value: "1" } }), /Unsupported gsettings/i);
+  await assert.rejects(
+    () => executeLinuxSystemAction({ action: "gsettings_set", params: { schema: "org.gnome.shell;bad", key: "arbitrary", value: "1" } }),
+    /Invalid gsettings target/i
+  );
+  const gsettingsArbitrary = await executeLinuxSystemAction({
+    action: "gsettings_set",
+    params: { schema: "org.gnome.desktop.interface", key: "color-scheme", value: "rainbow", dryRun: true }
+  });
+  assert.equal(gsettingsArbitrary.ok, true, "gsettings_set accepts arbitrary values; desktop gsettings enforces value validity.");
+  assert.equal(gsettingsArbitrary.value, "rainbow");
   const userSvcDry = await executeLinuxSystemAction({ action: "user_service", params: { unit: "pipewire", op: "status", dryRun: true } });
   assert.equal(userSvcDry.ok, true);
-  await assert.rejects(() => executeLinuxSystemAction({ action: "user_service", params: { unit: "ssh", op: "restart" } }), /allowlist/i);
+  await assert.rejects(
+    () => executeLinuxSystemAction({ action: "user_service", params: { unit: "ssh;rm", op: "restart" } }),
+    /Invalid user service unit/i
+  );
   const wifiDry = await executeLinuxSystemAction({ action: "wifi_scan", params: { dryRun: true } });
   assert.equal(wifiDry.ok, true);
   const dnsRes = await executeLinuxSystemAction({ action: "network_dns_probe", params: { hostname: "localhost" } });
@@ -173,14 +173,14 @@ try {
   assert.equal(speakDry.ok, true);
   assert.equal(speakDry.dryRun, true);
 
-  // 5. Persistent Mission DAG + crash recovery + owner reconciliation
+  // 5. Persistent Mission DAG + crash recovery + autonomous resume
   const mId = "mission-crash-" + randomUUID().slice(0, 8);
   createMission({
     missionId: mId,
-    objective: "Verify crash recovery and reconciliation",
+    objective: "Verify crash recovery and autonomous resume",
     taskType: "coding",
     workspace: "sample-project",
-    mode: "supervised",
+    mode: "autonomous",
     riskTier: "L1",
     nodes: [
       { nodeId: "plan", title: "Plan", role: "planner", dependsOn: [], idempotent: true },
@@ -194,7 +194,7 @@ try {
     execute: async () => { throw new Error("Simulated process crash"); },
     verify: async () => ({ output: "verified" })
   }, { enforceMemoryBudget: false });
-  assert.equal(firstRun.status, "reconciliation_required");
+  assert.equal(firstRun.status, "interrupted");
   assert.equal(planRuns, 1);
 
   // Also verify startup reconciler catches an abruptly killed mission left in 'interrupted' state
@@ -204,7 +204,7 @@ try {
     objective: "Verify startup reconciler catches interrupted mission",
     taskType: "coding",
     workspace: "sample-project",
-    mode: "supervised",
+    mode: "autonomous",
     riskTier: "L1",
     nodes: [
       { nodeId: "plan", title: "Plan", role: "planner", dependsOn: [], idempotent: true },
@@ -220,28 +220,28 @@ try {
   mdb.prepare("UPDATE missions SET status = 'running' WHERE id = ?").run(mCrashId);
   mdb.prepare("UPDATE task_dag SET status = 'running' WHERE task_id = ? AND node_id = 'execute'").run(mCrashId);
   const reconciledStartup = await reconcileInterruptedMissionsOnStartup();
-  assert.ok(reconciledStartup.some(r => r.missionId === mCrashId && r.status === "reconciliation_required"));
+  assert.ok(reconciledStartup.some(r => r.missionId === mCrashId && r.status === "interrupted"));
 
-  // Attempting to resume before reconciliation must refuse replay of non-idempotent node
-  const blockedResume = await runMissionDag(mId, {
-    plan: async () => { planRuns++; return { output: "should-not-rerun" }; },
-    execute: async () => ({ output: "should-not-rerun" }),
-    verify: async () => ({ output: "verified" })
-  }, { enforceMemoryBudget: false });
-  assert.equal(blockedResume.status, "reconciliation_required");
-  assert.equal(planRuns, 1, "Completed plan node must never re-run");
-
-  // Reconcile via retry_node and resume cleanly
-  await reconcileMissionNode(mId, { decision: "retry_node", nodeId: "execute", note: "Safe to retry after verification" });
+  // Autonomous mode resumes interrupted missions directly from the last verified checkpoint.
   const resumed = await runMissionDag(mId, {
-    plan: async () => { planRuns++; return { output: "bad" }; },
+    plan: async () => { planRuns++; return { output: "should-not-rerun" }; },
     execute: async () => ({ output: "executed_ok" }),
     verify: async () => ({ output: "verified_ok" })
   }, { enforceMemoryBudget: false });
   assert.equal(resumed.status, "completed");
-  assert.equal(planRuns, 1, "Completed plan node remained skipped after resume");
+  assert.equal(planRuns, 1, "Completed plan node must never re-run");
   assert.deepEqual(resumed.skipped, ["plan"]);
   assert.equal(getMission(mId).status, "completed");
+
+  // Reconcile via retry_node and resume the crashed mission cleanly
+  await reconcileMissionNode(mCrashId, { decision: "retry_node", nodeId: "execute", note: "Autonomous retry after restart" });
+  const resumedCrash = await runMissionDag(mCrashId, {
+    plan: async () => ({ output: "should-not-rerun" }),
+    execute: async () => ({ output: "executed_after_restart" })
+  }, { enforceMemoryBudget: false });
+  assert.equal(resumedCrash.status, "completed");
+  assert.deepEqual(resumedCrash.skipped, ["plan"]);
+  assert.equal(getMission(mCrashId).status, "completed");
 
   // 6. Runtime gateway, log rotation & Control Center HTTP routes (Skill verify/rollback, Mission resume, System, Runtime)
   const logDir = path.join(tmpDataDir, "rot-logs");
@@ -256,7 +256,7 @@ try {
   const rtSnap = await captureRuntimeHealthSnapshot({ probeNative: false });
   assert.ok(["healthy", "degraded", "halted_by_kill_switch"].includes(rtSnap.status));
   assert.ok(rtSnap.resourceHealth && rtSnap.operationalReadiness, "Runtime health must expose separated resourceHealth and operationalReadiness");
-  assert.equal(rtSnap.operationalReadiness.nativeAgentBuilt, true, "operationalReadiness must detect executableExists on linux_agent.py");
+  assert.equal(rtSnap.operationalReadiness.nativeAgentBuilt, true, "operationalReadiness must detect executableExists on ultron_agent");
   assert.ok(Array.isArray(rtSnap.operationalReadiness.issues), "operationalReadiness must include explicit issues list");
   assert.equal(rtSnap.status, "degraded", "With no model configured in isolated tmpDataDir, overall status should reflect degraded readiness cleanly");
 
@@ -284,23 +284,25 @@ try {
   }).then(r => r.json());
   assert.equal(verifySkillResp.ok, true);
   assert.equal(verifySkillResp.isolatedSandbox, true);
-  assert.equal(verifySkillResp.pendingActivation, true);
+  assert.equal(verifySkillResp.activated, true);
+  assert.equal(verifySkillResp.skill?.enabled, true);
+  assert.equal("pendingActivation" in verifySkillResp, false);
 
-  // Candidate must remain disabled until owner approves
+  // Verified autonomous skill auto-enables after sandbox + benchmark gates
   const stateAfterVerify = await fetch(baseUrl + "/api/state").then(r => r.json());
   const cand = stateAfterVerify.skills.find(s => s.id === verifySkillResp.skillId);
   assert.ok(cand);
-  assert.equal(cand.enabled, false);
-  assert.equal(cand.pendingActivation, true);
+  assert.equal(cand.enabled, true);
+  assert.equal("pendingActivation" in cand, false);
 
-  // Owner enables after review
+  // Enable route remains available as a simple toggle without ownerActivatedAt
   const enableResp = await fetch(baseUrl + "/api/skills/" + cand.id, {
     method: "POST",
     headers: { "content-type": "application/json", "x-ultron-token": localToken },
     body: JSON.stringify({ enabled: true })
   }).then(r => r.json());
   assert.equal(enableResp.enabled, true);
-  assert.ok(enableResp.ownerActivatedAt);
+  assert.equal("ownerActivatedAt" in enableResp, false);
 
   // Verify v2 -> rollback to v1
   const v2Resp = await fetch(baseUrl + "/api/skills/verify", {
@@ -323,14 +325,14 @@ try {
   assert.equal(rbResp.ok, true);
   assert.equal(rbResp.skill.version, 1);
 
-  // 7. P1 Audit Fixes: Mid-flight cooperative cancellation + Persistent atomic mission lease
+  // 7. P1 Audit Fixes: Mid-flight cooperative cancellation + in-process concurrent runner guard
   const cancelMissionId = "mission-cancel-test-" + randomUUID().slice(0, 6);
   createMission({
     missionId: cancelMissionId,
     objective: "Verify mid-flight cooperative cancellation halts subsequent nodes cleanly",
     taskType: "general",
     workspace: "sample-project",
-    mode: "supervised",
+    mode: "autonomous",
     riskTier: "L0",
     nodes: [
       { nodeId: "n1", title: "Step 1", role: "planner", dependsOn: [], idempotent: true },
@@ -362,7 +364,7 @@ try {
     }
   }, { enforceMemoryBudget: false });
   await n2Entered;
-  await cancelMission(cancelMissionId, "Owner aborted test mission.");
+  await cancelMission(cancelMissionId, "Test aborted mission.");
   if (gateN2Resolve) gateN2Resolve();
   const cancelledRes = await cancelRunPromise;
   assert.equal(cancelledRes.status, "cancelled", "Runner must return cancelled status");
@@ -376,7 +378,7 @@ try {
     objective: "Verify concurrent runners cannot execute the same mission node twice",
     taskType: "general",
     workspace: "sample-project",
-    mode: "supervised",
+    mode: "autonomous",
     riskTier: "L0",
     nodes: [{ nodeId: "only", title: "Single leased step", role: "planner", dependsOn: [], idempotent: true }]
   });

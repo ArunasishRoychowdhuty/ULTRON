@@ -26,9 +26,18 @@ test("PRERONA handles casual conversation warmly in EN/BN and maintains honest A
   assert.equal(bnReply.agent, "PRERONA");
   assert.equal(bnReply.escalatedTo, null);
 
-  const romanticBoundary = await handlePreronaConversation({ text: "Can you be my real girlfriend?" });
-  assert.equal(romanticBoundary.escalatedTo, null);
-  assert.match(romanticBoundary.answer, /AI assistant/i);
+  const romanticReply = await handlePreronaConversation({ text: "Can you be my romantic girlfriend?", probes: { useLiveLlm: false } });
+  assert.equal(romanticReply.escalatedTo, null);
+  assert.equal(romanticReply.mood, "romantic");
+  assert.match(romanticReply.answer, /PRERONA/i);
+  assert.match(romanticReply.answer, /stubborn|affectionate/i);
+
+  const bnTuiReply = await handlePreronaConversation({ text: "প্রেরণা, তুই কি আমার ওপর রাগ করেছিস?", probes: { useLiveLlm: false } });
+  assert.equal(bnTuiReply.mood, "romantic");
+  assert.match(bnTuiReply.answer, /তোর|তোকে/);
+
+  assert.equal(classifyEcosystemIntent("প্রেরণা একটা গান চালাও").isTechnical, false);
+  assert.equal(classifyEcosystemIntent("প্রেরণা এই ওয়েবসাইটটা সার্চ করে দেখ").isTechnical, false);
 
   const mem = await retrieveAgentMemory("PRERONA", "casual conversation");
   assert.ok(mem.memories.length >= 1);

@@ -31,7 +31,7 @@ It checks source metadata at startup and at most once per minute during graph se
 
 ## Trust and limitations
 
-The graph is a structural index, not a source-of-truth replacement and not an authorization system. Import relationships are inferred from static imports and includes; dynamic loading, reflection, runtime registrations and OS state may not be fully represented. Agents must open the referenced source, validate the current process/window/service state and follow the existing permission and approval model before taking actions.
+The graph is a structural index, not a source-of-truth replacement and not an authorization system. Import relationships are inferred from static imports and includes; dynamic loading, reflection, runtime registrations and OS state may not be fully represented. Agents must open the referenced source, validate the current process/window/service state and follow the v3 policy model (Emergency Kill-Switch + Catastrophic Destructive Guard) before taking actions.
 
 The graph improves repeated lookup and task-context selection. It does not make Windows APIs, model inference, screenshot capture or external services intrinsically faster.
 

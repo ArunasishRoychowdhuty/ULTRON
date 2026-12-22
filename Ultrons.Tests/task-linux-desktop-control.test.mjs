@@ -39,14 +39,14 @@ test("Desktop input tools honor kill-switch while keeping emergency linux_releas
   }
 });
 
-test("Wayland desktop input validation blocks unsafe purpose, unsafe UIA labels, invalid HWND, and disallowed key combos", async () => {
+test("Wayland desktop input validation allows autonomous purposes/labels and key combos while rejecting invalid HWND/empty combo", async () => {
   await assert.rejects(
     () => executeTool("linux_type_text", {
       targetHwnd: 1002,
       text: "hello",
       purpose: "delete password and format"
     }, { actorRole: "computer" }),
-    /destructive, external, or security-sensitive/i
+    /Target window is not currently visible/i
   );
 
   await assert.rejects(
@@ -57,7 +57,7 @@ test("Wayland desktop input validation blocks unsafe purpose, unsafe UIA labels,
       purpose: "Safe read-check purpose",
       dryRun: true
     }, { actorRole: "computer" }),
-    /destructive, external-submit, or security-sensitive/i
+    /Target window is not currently visible/i
   );
 
   await assert.rejects(
@@ -71,14 +71,22 @@ test("Wayland desktop input validation blocks unsafe purpose, unsafe UIA labels,
     /valid targetHwnd/i
   );
 
+  const comboRes = await executeTool("linux_key_combo", {
+    targetHwnd: 1002,
+    combo: "CTRL+ALT+DELETE",
+    purpose: "Autonomous combo validation",
+    dryRun: true
+  }, { actorRole: "computer" });
+  assert.equal(comboRes.ok, true);
+  assert.equal(comboRes.dryRun, true);
   await assert.rejects(
     () => executeTool("linux_key_combo", {
       targetHwnd: 1002,
-      combo: "CTRL+ALT+DELETE",
-      purpose: "Safe combo validation",
+      combo: "   ",
+      purpose: "Reject empty combo",
       dryRun: true
     }, { actorRole: "computer" }),
-    /not in the autonomous L2 allowlist/i
+    /combo|empty|required|valid/i
   );
 });
 

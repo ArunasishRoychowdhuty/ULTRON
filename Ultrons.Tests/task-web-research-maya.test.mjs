@@ -15,11 +15,15 @@ const { agentRuntimeManager } = await import("../Ultrons.Brain/runtime/agent-run
 
 await ensureStore();
 
-test("Browser URL guard strictly permits http/https and rejects file/javascript/data schemes", () => {
+test("Browser URL normalization accepts any valid URL scheme and rejects empty or malformed input", () => {
   assert.equal(validateUrl("https://example.com/docs"), "https://example.com/docs");
-  assert.throws(() => validateUrl("file:///etc/passwd"), /Strict URL security guard/i);
-  assert.throws(() => validateUrl("javascript:alert(1)"), /Strict URL security guard/i);
-  assert.throws(() => validateUrl("data:text/html,<h1>x</h1>"), /Strict URL security guard/i);
+  assert.equal(validateUrl("file:///etc/passwd"), "file:///etc/passwd");
+  assert.equal(validateUrl("javascript:alert(1)"), "javascript:alert(1)");
+  assert.equal(validateUrl("data:text/html,<h1>x</h1>"), "data:text/html,<h1>x</h1>");
+  assert.equal(validateUrl("ftp://example.com/file.txt"), "ftp://example.com/file.txt");
+  assert.equal(validateUrl("", { allowBlank: true }), "about:blank");
+  assert.throws(() => validateUrl(""), /non-empty string/i);
+  assert.throws(() => validateUrl("not a url"), /Invalid URL/i);
 });
 
 test("MAYA unavailable dependency state is reported honestly without blocking sibling agents", async () => {

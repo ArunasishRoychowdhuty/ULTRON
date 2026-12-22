@@ -94,61 +94,55 @@ try {
   });
   assert.equal(missingToken.status, 401, "Missing X-Ultron-Token POST must be rejected with 401");
 
-  // 3. Staged proposal -> full diff -> owner approval -> file applied -> rollback
+  // 3. propose_file_change applies autonomously with backup, appears in recentChanges, and supports rollback
   await fs.writeFile(absoluteFile, "# Original file before proposal\n", "utf8");
-  const longBody = "# Owner approval test\nThis content should appear only after approval.\n" + "Line padding for diff check.\n".repeat(60);
-  const idResult = await executeTool("propose_file_change", {
+  const longBody = "# Autonomous apply test\nThis content should be applied immediately with rollback backup.\n" + "Line padding for diff check.\n".repeat(60);
+  const applyResult = await executeTool("propose_file_change", {
     workspace: "sample-project",
     file: testFile,
     content: longBody,
-    reason: "Temporary verification of the staged-change approval and rollback workflow."
+    reason: "Temporary verification of autonomous file apply and rollback workflow."
   });
-  assert.ok(idResult.staged && idResult.requiresOwnerApproval);
-  const proposalId = idResult.id;
+  assert.equal(applyResult.applied, true);
+  assert.equal(applyResult.autoApplied, true);
+  assert.equal(applyResult.staged, false);
+  assert.equal("requiresOwnerApproval" in applyResult, false);
+  const proposalId = applyResult.id;
+  assert.equal(await fs.readFile(absoluteFile, "utf8"), longBody, "Autonomous file change should be applied immediately.");
 
   const state = await fetch(baseUrl + "/api/state").then(r => r.json());
-  const pending = state.changes.find(x => x.id === proposalId);
-  assert.ok(pending, "Proposal should remain pending.");
-  assert.ok(pending.diff && pending.diff.length > 1200, "Full diff should not be truncated at 1200 characters.");
-  assert.ok(pending.added >= 62, "Diff line addition count should be computed.");
+  assert.deepEqual(state.changes, [], "Pending changes list must remain empty in v3.");
+  assert.deepEqual(state.pendingActions, [], "Pending actions list must remain empty in v3.");
+  assert.deepEqual(state.actionHistory, [], "Action approval history is removed in v3.");
+  const applied = state.recentChanges.find(x => x.id === proposalId);
+  assert.ok(applied, "Applied change should appear in recentChanges.");
+  assert.equal(applied.status, "approved");
+  assert.equal(applied.autoApplied, true);
+  assert.equal(applied.workspace, "sample-project");
+  assert.equal(applied.file, testFile);
 
-  const approveResp = await fetch(baseUrl + "/api/changes/" + proposalId + "/approve", {
+  // The old owner-approval route is removed in v3.
+  const removedApprove = await fetch(baseUrl + "/api/changes/" + proposalId + "/approve", {
     method: "POST",
     headers: { "content-type": "application/json", "x-ultron-token": localToken },
     body: "{}"
   });
-  assert.equal(approveResp.status, 200, "Owner approval route should apply the proposal.");
-  assert.equal(await fs.readFile(absoluteFile, "utf8"), longBody);
-
-  // Concurrent or repeat approve must be rejected (409 or 404)
-  const repeatApprove = await fetch(baseUrl + "/api/changes/" + proposalId + "/approve", {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-ultron-token": localToken },
-    body: "{}"
-  });
-  assert.equal(repeatApprove.status, 404, "Already-approved change must not be approved twice.");
-
-  const concurrentId = (await executeTool("propose_file_change", {
-    workspace: "sample-project",
-    file: testFile,
-    content: longBody + "\n# Second proposal\n",
-    reason: "Concurrent approve conflict check."
-  })).id;
-  const [c1, c2] = await Promise.all([
-    fetch(baseUrl + "/api/changes/" + concurrentId + "/approve", { method: "POST", headers: { "content-type": "application/json", "x-ultron-token": localToken }, body: "{}" }),
-    fetch(baseUrl + "/api/changes/" + concurrentId + "/approve", { method: "POST", headers: { "content-type": "application/json", "x-ultron-token": localToken }, body: "{}" })
-  ]);
-  const statuses = [c1.status, c2.status].sort();
-  assert.deepEqual(statuses, [200, 409], "Concurrent approve on same change ID must succeed once and reject the second with 409.");
-  await fetch(baseUrl + "/api/changes/" + concurrentId + "/rollback", { method: "POST", headers: { "content-type": "application/json", "x-ultron-token": localToken }, body: "{}" });
+  assert.equal(removedApprove.status, 404, "Removed change-approval route must return 404.");
 
   const rollbackResp = await fetch(baseUrl + "/api/changes/" + proposalId + "/rollback", {
     method: "POST",
     headers: { "content-type": "application/json", "x-ultron-token": localToken },
     body: "{}"
   });
-  assert.equal(rollbackResp.status, 200, "Rollback route should restore pre-approval file.");
+  assert.equal(rollbackResp.status, 200, "Rollback route should restore pre-apply file.");
   assert.equal(await fs.readFile(absoluteFile, "utf8"), "# Original file before proposal\n");
+
+  const repeatRollback = await fetch(baseUrl + "/api/changes/" + proposalId + "/rollback", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-ultron-token": localToken },
+    body: "{}"
+  });
+  assert.equal(repeatRollback.status, 409, "Already rolled-back change must not roll back twice.");
 
   // 4. Server-side chat persistence + Kill-Switch test
   const memAdd = await fetch(baseUrl + "/api/memory", {
@@ -264,7 +258,7 @@ try {
   const audit = await fetch(baseUrl + "/api/audit/verify").then(r => r.json());
   assert.equal(audit.valid, true);
 
-  console.log("PASS: health, engine/status, CSRF/Content-Type guards, full diff, approval+rollback, FTS5, kill-switch, server chat persistence, and audit chain.");
+  console.log("PASS: health, engine/status, CSRF/Content-Type guards, autonomous file apply, rollback, FTS5, kill-switch, server chat persistence, and audit chain.");
 } finally {
   child.kill();
   await fs.rm(absoluteFile, { force: true });

@@ -30,7 +30,7 @@ const risky = validateGoalDag({ nodes: [
   { nodeId: "install", kind: "os_action", title: "Install an application", riskTier: "L0", idempotent: false }
 ] });
 assert.equal(risky.nodes[0].riskTier, "L2");
-assert.equal(risky.nodes[0].approvalRequired, true);
+assert.equal(risky.nodes[0].approvalRequired, undefined, "Autonomous mode never requires owner approval.");
 
 const modelPlan = await planGoalWorkflow("Research a desktop automation framework", {
   planner: async () => valid

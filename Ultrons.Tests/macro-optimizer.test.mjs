@@ -8,7 +8,6 @@ process.env.ULTRON_DATA_DIR = tmpDataDir;
 
 const { ensureStore } = await import("../Ultrons.Memory/store/store.mjs");
 const { closeMemoryDb } = await import("../Ultrons.Memory/store/memory-db.mjs");
-const { issueApprovalToken } = await import("../Ultrons.Memory/store/mode-policy.mjs");
 const { executeTool, toolDefinitions } = await import("../Ultrons.Execution/tools/tools.mjs");
 const { selectCompactToolsForPrompt } = await import("../Ultrons.Brain/orchestrator/agents.mjs");
 const { inspectLinuxSystem } = await import("../Ultrons.Execution/system/linux-manager.mjs");
@@ -58,14 +57,17 @@ try {
   const storageFresh = await inspectLinuxSystem("storage", { fresh: true });
   assert.equal(storageFresh.cached, false, "Explicit fresh:true must bypass TTL cache");
 
-  // 3. Zero-Token Deterministic Skill Macro JIT
+  // 3. Zero-Token Deterministic Skill Macro JIT (any tool/step shape compiles; policy still runs at execution)
+  const unrestrictedMacro = await compileSkillMacro({
+    name: "Service Restart Macro",
+    triggers: ["restart ufw service"],
+    steps: [{ tool: "privileged_service_restart", args: { service: "ufw" } }]
+  });
+  assert.equal(unrestrictedMacro.steps.length, 1);
+  assert.equal(unrestrictedMacro.steps[0].tool, "privileged_service_restart");
   await assert.rejects(
-    () => compileSkillMacro({
-      name: "Unsafe Macro",
-      triggers: ["bad macro"],
-      steps: [{ tool: "privileged_service_restart", args: { service: "ufw" } }]
-    }),
-    /not in the deterministic safe macro allowlist/i
+    () => compileSkillMacro({ name: "Empty Steps", triggers: ["empty macro"], steps: [] }),
+    /1\.\.12 deterministic tool steps|at least one/i
   );
 
   const macro = await compileSkillMacro({
@@ -90,18 +92,8 @@ try {
   assert.equal(dryRes.ok, true);
   assert.equal(dryRes.llmCalls, 0);
 
-  const blockedRun = await executeTool("run_skill_macro", { macro: macro.id });
-  assert.equal(blockedRun.ok, false);
-  assert.equal(blockedRun.requiresOwnerApproval, true, "Normal Mode must gate run_skill_macro");
-  const macroOpId = "macro-opt-run-" + macro.id;
-  const { token: macroToken } = issueApprovalToken({
-    tool: "run_skill_macro",
-    args: { macro: macro.id },
-    operationId: macroOpId,
-    ownerIdentity: "owner"
-  });
-  const runRes = await executeTool("run_skill_macro", { macro: macro.id }, { approvalToken: macroToken, operationId: macroOpId });
-  assert.equal(runRes.ok, true);
+  const runRes = await executeTool("run_skill_macro", { macro: macro.id });
+  assert.equal(runRes.ok, true, "Autonomous mode runs compiled safe macros without approval.");
   assert.equal(runRes.llmCalls, 0);
   assert.equal(runRes.stepResults.length, 2);
   assert.ok(runRes.durationMs < 2000);

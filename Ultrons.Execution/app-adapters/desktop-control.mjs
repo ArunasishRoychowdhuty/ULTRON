@@ -1,8 +1,6 @@
 import { APP_ADAPTERS } from "./adapters.mjs";
 import { appendAuditEntry } from "../../Ultrons.Memory/store/memory-db.mjs";
-import { getExecutionModeSync } from "../../Ultrons.Security/policy/mode-store.mjs";
 import { runLinuxDesktopCommand, verifyVisibleTarget } from "../tools/native-and-agy.mjs";
-import { isAllowedKeyCombo as isAllowedInputKeyCombo } from "../tools/input-policy.mjs";
 
 const ACTIONS = new Set([
   "inspect", "uia_tree", "read_text", "capture",
@@ -14,10 +12,6 @@ const TILE_MODES = new Set([
 ]);
 const UIA_ACTIONS = new Set(["auto", "invoke", "toggle", "select", "expand", "collapse", "set_text"]);
 const MOUSE_ACTIONS = new Set(["move", "click", "left_click", "double_click", "right_click", "scroll_up", "scroll_down", "drag", "hold"]);
-function isAllowedKeyCombo(combo) {
-  return isAllowedInputKeyCombo(combo, getExecutionModeSync());
-}
-
 function cleanText(value, max = 200) {
   return String(value ?? "").trim().slice(0, max);
 }
@@ -51,12 +45,12 @@ export function validateDesktopAppControlRequest(input = {}) {
   }
   if (action === "type_text") {
     const text = String(input.text ?? "");
-    const maxLen = getExecutionModeSync() === "autonomous" ? 4000 : 1200;
+    const maxLen = 4000;
     if (!text || text.length > maxLen) throw new Error(`text must contain 1-${maxLen} characters.`);
   }
   if (action === "key_combo") {
     const combo = cleanText(input.combo, 32).toUpperCase().replace(/\s+/g, "");
-    if (!isAllowedKeyCombo(combo)) throw new Error("Key combination is not in the safe desktop allowlist.");
+    if (!combo) throw new Error("combo is required for key_combo.");
   }
   if (action === "mouse") {
     const mouseAction = cleanText(input.mouseAction || "click", 32).toLowerCase();
@@ -126,8 +120,8 @@ function matchDynamicApp(windowRow, appName) {
   return image.includes(needle) || title.includes(needle) || appId.includes(needle);
 }
 
-async function resolveTargetWindow(request) {
-  const listed = await runLinuxDesktopCommand("windows");
+async function resolveTargetWindow(request, signal = null) {
+  const listed = await runLinuxDesktopCommand("windows", {}, { signal });
   const windows = Array.isArray(listed?.windows) ? listed.windows : [];
   if (!listed?.ok || !windows.length) {
     return { ok: false, error: listed?.error || "No visible titled application windows were returned.", windows: [] };
@@ -213,18 +207,20 @@ async function captureFallbackScreenshot(hwnd = 0, reason = "") {
  * to bounded Compositor/AT-SPI2/GStreamer/PipeWire native adapters, falling back to
  * compositor/portal screenshots whenever Tier 1 inspection or mutation yields no delta.
  */
-export async function runDesktopAppControl(input = {}) {
+export async function runDesktopAppControl(input = {}, { signal = null } = {}) {
+  if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : new Error("desktop_app_control aborted."));
+  const runCmd = (cmd, cmdArgs = {}) => runLinuxDesktopCommand(cmd, cmdArgs, { signal });
   const request = validateDesktopAppControlRequest(input);
   if (request.action === "workspace" && ["list", "switch"].includes(request.workspaceAction)) {
     if (request.workspaceAction === "list") {
-      return await runLinuxDesktopCommand("workspaces");
+      return await runCmd("workspaces");
     }
-    return await runLinuxDesktopCommand("workspace_switch", { index: request.workspaceIndex });
+    return await runCmd("workspace_switch", { index: request.workspaceIndex });
   }
 
-  const resolved = await resolveTargetWindow(request);
+  const resolved = await resolveTargetWindow(request, signal);
   if (!resolved.ok) {
-    if (!request.dryRun && request.screenshotFallback) {
+    if (!request.dryRun && request.screenshotFallback && !signal?.aborted) {
       resolved.fallbackScreenshot = await captureFallbackScreenshot(0, "window_lookup_failed");
     }
     return resolved;
@@ -233,12 +229,12 @@ export async function runDesktopAppControl(input = {}) {
   const hwnd = Number(target.hwnd);
 
   if (request.action === "inspect" || request.action === "uia_tree") {
-    const tree = await runLinuxDesktopCommand("uia_tree", {
+    const tree = await runCmd("uia_tree", {
       hwnd, maxDepth: request.maxDepth, maxNodes: request.maxNodes
     });
     const treeEmpty = !tree?.ok || !Array.isArray(tree.nodes) || tree.nodes.length === 0;
     const capture = (request.includeCapture || (treeEmpty && !request.dryRun && request.screenshotFallback))
-      ? await runLinuxDesktopCommand("screen_grab", { hwnd }).catch(error => ({ ok: false, error: error.message }))
+      ? await runCmd("screen_grab", { hwnd }).catch(error => ({ ok: false, error: error.message }))
       : null;
     return {
       ok: Boolean(tree?.ok),
@@ -251,7 +247,7 @@ export async function runDesktopAppControl(input = {}) {
   }
 
   if (request.action === "read_text") {
-    const readback = await runLinuxDesktopCommand("uia_read_text", {
+    const readback = await runCmd("uia_read_text", {
       hwnd,
       target: request.element,
       maxChars: request.maxChars
@@ -260,7 +256,7 @@ export async function runDesktopAppControl(input = {}) {
   }
 
   if (request.action === "capture") {
-    const capture = await runLinuxDesktopCommand("screen_grab", { hwnd });
+    const capture = await runCmd("screen_grab", { hwnd });
     return { ...capture, action: request.action, targetWindow: { hwnd, title: target.title, processPath: target.processPath } };
   }
 
@@ -271,7 +267,7 @@ export async function runDesktopAppControl(input = {}) {
     const [preWin, preTree] = await Promise.all([
       postActionWindowCheck(hwnd).catch(() => null),
       ["uia_action", "type_text", "key_combo", "mouse"].includes(request.action)
-        ? runLinuxDesktopCommand("uia_tree", { hwnd, maxDepth: 2, maxNodes: 30 }).catch(() => null)
+        ? runCmd("uia_tree", { hwnd, maxDepth: 2, maxNodes: 30 }).catch(() => null)
         : Promise.resolve(null)
     ]);
     preState = {
@@ -285,28 +281,28 @@ export async function runDesktopAppControl(input = {}) {
 
   let result;
   if (request.action === "focus") {
-    result = await runLinuxDesktopCommand("focus", { hwnd, screenshotFallback: false });
+    result = await runCmd("focus", { hwnd, screenshotFallback: false });
   } else if (request.action === "move_resize") {
-    result = await runLinuxDesktopCommand("manage_window", {
+    result = await runCmd("manage_window", {
       hwnd, action: "move_resize", x: request.x, y: request.y, width: request.width, height: request.height,
       purpose: request.purpose, dryRun: request.dryRun, screenshotFallback: false
     });
   } else if (request.action === "tile") {
-    result = await runLinuxDesktopCommand("manage_window", {
+    result = await runCmd("manage_window", {
       hwnd, action: "tile", mode: request.tileMode,
       purpose: request.purpose, dryRun: request.dryRun, screenshotFallback: false
     });
   } else if (request.action === "workspace") {
-    result = await runLinuxDesktopCommand("workspace_move_window", {
+    result = await runCmd("workspace_move_window", {
       hwnd, index: request.workspaceIndex
     });
   } else if (["minimize", "maximize", "restore", "close_safe"].includes(request.action)) {
-    result = await runLinuxDesktopCommand("manage_window", {
+    result = await runCmd("manage_window", {
       hwnd, action: request.action, purpose: request.purpose, screenshotFallback: false
     });
   } else if (request.action === "uia_action") {
-    await verifyVisibleTarget(hwnd);
-    result = await runLinuxDesktopCommand("uia_action", {
+    await verifyVisibleTarget(hwnd, { signal });
+    result = await runCmd("uia_action", {
       targetHwnd: hwnd,
       target: request.element,
       action: request.uiaAction,
@@ -315,22 +311,23 @@ export async function runDesktopAppControl(input = {}) {
       dryRun: request.dryRun
     });
   } else if (request.action === "type_text") {
-    result = await runLinuxDesktopCommand("type_text", {
+    result = await runCmd("type_text", {
       targetHwnd: hwnd, text: request.text, purpose: request.purpose, dryRun: request.dryRun
     });
   } else if (request.action === "key_combo") {
-    result = await runLinuxDesktopCommand("key_combo", {
+    result = await runCmd("key_combo", {
       targetHwnd: hwnd, combo: request.combo, purpose: request.purpose,
       durationMs: request.durationMs, dryRun: request.dryRun
     });
   } else if (request.action === "mouse") {
-    result = await runLinuxDesktopCommand("mouse", {
+    result = await runCmd("mouse", {
       targetHwnd: hwnd, x: request.x, y: request.y,
       endX: request.endX, endY: request.endY, steps: request.steps,
       durationMs: request.durationMs, action: request.mouseAction,
       purpose: request.purpose, dryRun: request.dryRun
     });
   }
+  if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : new Error("desktop_app_control aborted."));
   if (isMutating) {
     void import("../desktop/native-client.mjs").then(m => m.invalidateOsSnapshotCache?.()).catch(() => {});
   }

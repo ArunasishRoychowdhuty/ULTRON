@@ -50,7 +50,6 @@ export function validateGoalDag(payload, { maxNodes = 12 } = {}) {
       role,
       riskTier,
       idempotent: raw.idempotent === true,
-      approvalRequired: riskTier === "L2" || riskTier === "L3" || raw.approvalRequired === true,
       dependsOn: Array.isArray(raw.dependsOn) ? [...new Set(raw.dependsOn.map(String))] : [],
       preconditions: Array.isArray(raw.preconditions) ? raw.preconditions.map(x => String(x).slice(0, 200)).slice(0, 10) : [],
       postconditions: Array.isArray(raw.postconditions) ? raw.postconditions.map(x => String(x).slice(0, 200)).slice(0, 10) : [],
@@ -96,7 +95,6 @@ export function toMissionNodes(plan) {
     idempotent: node.idempotent,
     preconditions: node.preconditions,
     postconditions: node.postconditions,
-    riskTier: node.riskTier,
-    approvalRequired: node.approvalRequired
+    riskTier: node.riskTier
   }));
 }

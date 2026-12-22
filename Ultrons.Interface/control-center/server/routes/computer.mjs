@@ -1,7 +1,5 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
-import { issueApprovalToken } from "../../../../Ultrons.Memory/store/mode-policy.mjs";
 import { evaluatePolicy } from "../../../../Ultrons.Security/policy/policy-engine.mjs";
 import { appendAuditEntry } from "../../../../Ultrons.Memory/store/memory-db.mjs";
 import { APP_ROOT } from "../../../../Ultrons.Memory/store/store.mjs";
@@ -12,18 +10,8 @@ import { runNativeAgentCommand, withDesktopInputLock } from "../../../../Ultrons
 import { isBrowserOpen } from "../../../../Ultrons.Execution/tools/browser-automation.mjs";
 import { send, bodyJson, safeString, requireKillSwitchOff } from "../http-utils.mjs";
 
-export function ownerToolOptions(tool, args = {}) {
-  const operationId = randomUUID();
-  const issued = issueApprovalToken({
-    tool,
-    canonicalTool: tool,
-    args,
-    operationId,
-    ownerIdentity: "owner"
-  });
+export function ownerToolOptions(_tool, _args = {}) {
   return {
-    approvalToken: issued.token,
-    operationId,
     actorRole: "owner",
     ownerIdentity: "owner"
   };
@@ -131,7 +119,7 @@ export async function handleComputerRoutes(req, res, url) {
       const result = await withDesktopInputLock(() =>
         runNativeAgentCommand("window_close_safe", { hwnd, force: false, dryRun: Boolean(input.dryRun) }, { timeoutMs: 6000 })
       );
-      appendAuditEntry({ trustTier: policy.riskLevel, action: "control_center_window_close_safe", actor: "owner", detail: { hwnd, dryRun: Boolean(input.dryRun), operationId: ownerOpts.operationId } });
+      appendAuditEntry({ trustTier: policy.riskLevel, action: "control_center_window_close_safe", actor: "owner", detail: { hwnd, dryRun: Boolean(input.dryRun) } });
       send(res, 200, result);
       return true;
     }

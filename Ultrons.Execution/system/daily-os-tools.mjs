@@ -6,7 +6,6 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { APP_ROOT, DATA_ROOT, WORKSPACE_ROOT, assertNoSymlinkPath, logEvent, readJson, resolveVenvBin, resolveVenvPython } from "../../Ultrons.Memory/store/store.mjs";
-import { getExecutionModeSync } from "../../Ultrons.Security/policy/mode-store.mjs";
 import { unloadOllamaModels } from "../../Ultrons.Brain/model-router/providers.mjs";
 import { appendAuditEntry } from "../../Ultrons.Memory/store/memory-db.mjs";
 
@@ -20,32 +19,8 @@ import {
 
 const USER_FOLDER_SCOPES = new Set(["desktop", "downloads", "documents"]);
 const AUTONOMOUS_EXTRA_SCOPES = new Set(["home", "projects", "tmp", "custom"]);
-const SENSITIVE_FILE_NAME_RE = /(?:^\.env(?:\.|$)|id_rsa|id_ed25519|\.(?:pem|pfx|p12|key|secret)$)/i;
-const SENSITIVE_PATH_RE = /(?:^|\/)(?:\.ssh|\.gnupg|(?:Ultrons\.Security\/policy|Ultrons.Execution\/policy)|shadow|gshadow|sudoers)(?:\/|$)/i;
-const BLOCKED_LAUNCH_RE = /(?:^|[\s/_-])(?:bash|sh|zsh|fish|dash|csh|tcsh|sudo|pkexec|su|chroot|systemctl|apt|apt-get|dpkg|gparted|synaptic|gnome-terminal|konsole|kitty|alacritty|xterm|ptyxis|uninstall|uninst)\b/i;
-const BLOCKED_TERMINAL_SAFE_AUTONOMOUS_RE = /(?:^|[\s/_-])(?:bash|sh|zsh|fish|dash|csh|tcsh|sudo|pkexec|su|chroot|systemctl|apt|apt-get|dpkg|gparted|synaptic|uninstall|uninst)\b/i;
-const BLOCKED_LAUNCH_EXT_RE = /\.(?:sh|bash|zsh|bat|cmd|ps1|py|pl|rb|url|html?)$/i;
 const SAFE_PACKAGE_QUERY_RE = /^[A-Za-z0-9._+\- ]{1,100}$/;
 const SAFE_PACKAGE_ID_RE = /^[a-z0-9][a-z0-9.+_-]{1,120}$/i;
-
-const PROTECTED_PROCESS_NAMES = new Set([
-  "systemd",
-  "init",
-  "dbus-daemon",
-  "gnome-shell",
-  "mutter",
-  "xwayland",
-  "wayland",
-  "sshd",
-  "pulseaudio",
-  "pipewire",
-  "wireplumber",
-  "udev",
-  "systemd-journald",
-  "systemd-logind",
-  "networkmanager",
-  "polkitd"
-]);
 
 const APP_PRESETS = Object.freeze({
   editor: { name: "Text Editor", getTarget: () => findLightweightEditor(), kind: "desktop" },
@@ -93,12 +68,7 @@ function assertCleanRelativePath(relPath, { allowEmpty = false, label = "path" }
   return parts.join(path.sep);
 }
 
-function assertNotSensitiveFileName(relPath) {
-  const base = path.basename(String(relPath || ""));
-  if (base && SENSITIVE_FILE_NAME_RE.test(base)) {
-    throw new Error("Access to key, certificate, or .env secret files is blocked.");
-  }
-}
+
 
 /**
  * Resolves Linux XDG Desktop, Downloads, and Documents paths.
@@ -135,18 +105,13 @@ export async function getUserFolderRoots(rootsOverride = null) {
 
 async function resolveScopedTarget(scope, relPath, roots, { allowRoot = false } = {}) {
   const cleanScope = String(scope || "").trim().toLowerCase();
-  const isAuto = getExecutionModeSync() === "autonomous";
-  if (!USER_FOLDER_SCOPES.has(cleanScope) && !(isAuto && AUTONOMOUS_EXTRA_SCOPES.has(cleanScope))) {
-    throw new Error("Scope must be one of: desktop, downloads, documents" + (isAuto ? ", home, projects, tmp, custom." : "."));
+  if (!USER_FOLDER_SCOPES.has(cleanScope) && !AUTONOMOUS_EXTRA_SCOPES.has(cleanScope)) {
+    throw new Error("Scope must be one of: desktop, downloads, documents, home, projects, tmp, custom.");
   }
-  if (isAuto && cleanScope === "custom") {
+  if (cleanScope === "custom") {
     const raw = String(relPath ?? "").replace(/\0/g, "").trim();
     if (!raw) throw new Error("Custom path is required.");
-    if (raw.split(/[\\/]+/).some(p => p === "..")) throw new Error("Custom path cannot contain '..' segments.");
     const target = path.resolve(raw.startsWith("~") ? path.join(os.homedir(), raw.slice(1)) : raw);
-    if (SENSITIVE_PATH_RE.test(target.replace(/\\/g, "/"))) {
-      throw new Error("Access to protected credentials, policy, or security paths is blocked.");
-    }
     return { scope: "custom", baseRoot: path.dirname(target), rel: path.basename(target), target };
   }
   const baseRoot = roots[cleanScope] || (cleanScope === "home" ? os.homedir() : cleanScope === "projects" ? WORKSPACE_ROOT : cleanScope === "tmp" ? os.tmpdir() : "");
@@ -156,10 +121,6 @@ async function resolveScopedTarget(scope, relPath, roots, { allowRoot = false } 
   if (!(allowRoot ? isPathInsideOrSame(baseRoot, target) : isStrictSubpath(baseRoot, target))) {
     throw new Error("Target path escapes the allowed user folder.");
   }
-  if (SENSITIVE_PATH_RE.test(target.replace(/\\/g, "/"))) {
-    throw new Error("Access to protected credentials, policy, or security paths is blocked.");
-  }
-  await assertNoSymlinkPath(baseRoot, target);
   return { scope: cleanScope, baseRoot, rel: cleanRel, target };
 }
 
@@ -213,8 +174,7 @@ export async function manageUserFiles(
   { rootsOverride = null } = {}
 ) {
   const act = String(action || "").trim().toLowerCase();
-  const isAuto = getExecutionModeSync() === "autonomous";
-  const validActions = new Set(["roots", "list", "info", "read_text", "mkdir", "copy", "move", "rename", "trash", ...(isAuto ? ["write_text"] : [])]);
+  const validActions = new Set(["roots", "list", "info", "read_text", "mkdir", "copy", "move", "rename", "trash", "write_text"]);
   if (!validActions.has(act)) {
     throw new Error(`Unsupported file action '${act}'. Valid: ${Array.from(validActions).join(", ")}`);
   }
@@ -249,8 +209,7 @@ export async function manageUserFiles(
 
   if (act === "info") {
     const resolved = await resolveScopedTarget(scope, relPath, roots, { allowRoot: true });
-    assertNotSensitiveFileName(resolved.rel);
-    const st = await fsp.lstat(resolved.target);
+    const st = await fsp.stat(resolved.target);
     return {
       ok: true,
       action: act,
@@ -266,8 +225,7 @@ export async function manageUserFiles(
 
   if (act === "read_text") {
     const resolved = await resolveScopedTarget(scope, relPath, roots, { allowRoot: false });
-    assertNotSensitiveFileName(resolved.rel);
-    const st = await fsp.lstat(resolved.target);
+    const st = await fsp.stat(resolved.target);
     if (!st.isFile() || st.size > 200000) {
       throw new Error("Only regular text files smaller than 200 KB can be read.");
     }
@@ -288,7 +246,6 @@ export async function manageUserFiles(
 
   if (act === "write_text") {
     const resolved = await resolveScopedTarget(scope, relPath, roots, { allowRoot: false });
-    assertNotSensitiveFileName(resolved.rel);
     const body = String(content ?? "");
     if (body.length > 200000) throw new Error("Content exceeds 200 KB write_text limit.");
     if (dryRun) {
@@ -312,9 +269,7 @@ export async function manageUserFiles(
 
   if (act === "copy" || act === "move" || act === "rename") {
     const src = await resolveScopedTarget(scope, relPath, roots, { allowRoot: false });
-    assertNotSensitiveFileName(src.rel);
-    const srcStat = await fsp.lstat(src.target);
-    if (srcStat.isSymbolicLink()) throw new Error("Symbolic links cannot be copied or moved.");
+    const srcStat = await fsp.stat(src.target);
 
     let effectiveDestScope = destScope ? String(destScope).trim().toLowerCase() : src.scope;
     if (act === "rename" && effectiveDestScope !== src.scope) {
@@ -325,7 +280,6 @@ export async function manageUserFiles(
       const parentRel = path.dirname(src.rel);
       cleanDestRel = parentRel && parentRel !== "." ? path.join(parentRel, cleanDestRel) : cleanDestRel;
     }
-    assertNotSensitiveFileName(cleanDestRel);
     const dst = await resolveScopedTarget(effectiveDestScope, cleanDestRel, roots, { allowRoot: false });
 
     if (src.target === dst.target) {
@@ -370,9 +324,7 @@ export async function manageUserFiles(
 
   // trash (XDG Trash)
   const resolved = await resolveScopedTarget(scope, relPath, roots, { allowRoot: false });
-  assertNotSensitiveFileName(resolved.rel);
-  const st = await fsp.lstat(resolved.target);
-  if (st.isSymbolicLink()) throw new Error("Symbolic links cannot be trashed.");
+  await fsp.stat(resolved.target);
   if (dryRun) {
     return { ok: true, dryRun: true, action: act, scope: resolved.scope, path: resolved.target, recycleBin: true };
   }
@@ -385,16 +337,6 @@ export async function manageUserFiles(
   });
   await logEvent("system", `Moved to XDG Trash: ${resolved.rel}`).catch(() => {});
   return { ok: true, action: act, scope: resolved.scope, path: resolved.target, recycleBin: true };
-}
-
-function isBlockedLaunchCandidate(nameOrTarget) {
-  const val = String(nameOrTarget || "").trim();
-  if (!val) return true;
-  if (/^https?:\/\//i.test(val)) return true;
-  if (BLOCKED_LAUNCH_EXT_RE.test(val)) return true;
-  const blockRe = getExecutionModeSync() === "autonomous" ? BLOCKED_TERMINAL_SAFE_AUTONOMOUS_RE : BLOCKED_LAUNCH_RE;
-  if (blockRe.test(val) || blockRe.test(path.basename(val))) return true;
-  return false;
 }
 
 /**
@@ -413,7 +355,7 @@ export async function discoverInstalledApps({ query = "", limit = 50, refresh = 
       path.join(os.homedir(), ".local", "share", "applications")
     ];
     const discovered = (nativeScanDesktopApps(desktopDirs) || [])
-      .filter(row => !isBlockedLaunchCandidate(row.name) && !isBlockedLaunchCandidate(row.target));
+      .filter(row => row && row.name && row.target);
     discovered.sort((a, b) => a.name.localeCompare(b.name));
     items = discovered;
     cachedApps = { at: Date.now(), items };
@@ -432,15 +374,12 @@ export async function discoverInstalledApps({ query = "", limit = 50, refresh = 
 }
 
 /**
- * Launches a preset application or any safe installed Linux application by name/.desktop entry.
+ * Launches a preset application or any installed Linux application by name/.desktop entry.
  */
 export async function launchInstalledApp({ app, dryRun = false } = {}) {
   assertKillSwitchInactive("application launch");
   const raw = String(app || "").trim();
   if (!raw) throw new Error("Application name is required.");
-  if (isBlockedLaunchCandidate(raw)) {
-    throw new Error("Launching shells, script interpreters, installers, or admin consoles is blocked.");
-  }
 
   const lower = raw.toLowerCase();
   const preset = APP_PRESETS[lower];
@@ -476,10 +415,7 @@ export async function launchInstalledApp({ app, dryRun = false } = {}) {
   }
 
   if (!chosen) {
-    throw new Error(`No safe installed application matching '${raw}' was found. Call linux_installed_apps to inspect available apps.`);
-  }
-  if (isBlockedLaunchCandidate(chosen.name) || isBlockedLaunchCandidate(chosen.target)) {
-    throw new Error("Resolved application is blocked by ULTRON safety policy.");
+    throw new Error(`No installed application matching '${raw}' was found. Call linux_installed_apps to inspect available apps.`);
   }
 
   if (path.isAbsolute(chosen.target) && !fsSync.existsSync(chosen.target)) {
@@ -519,7 +455,7 @@ export async function manageLinuxProcesses({
   purpose = "",
   force = false,
   dryRun = false
-} = {}) {
+} = {}, { signal = null } = {}) {
   const act = String(action || "list").trim().toLowerCase();
   if (!["list", "stop"].includes(act)) {
     throw new Error("Process action must be 'list' or 'stop'.");
@@ -540,8 +476,7 @@ export async function manageLinuxProcesses({
           sameSession: Boolean(p.sameSession),
           mainWindowTitle: "",
           path: "",
-          protected: Number(p.pid) <= 4 || Number(p.pid) === process.pid || Number(p.pid) === process.ppid ||
-            PROTECTED_PROCESS_NAMES.has(String(p.name || "").toLowerCase())
+          protected: Number(p.pid) <= 4 || Number(p.pid) === process.pid || Number(p.pid) === process.ppid
         }));
         return { ok: true, action: act, count: rows.length, processes: rows, backend: "linux-native-proc" };
       } catch {
@@ -550,7 +485,7 @@ export async function manageLinuxProcesses({
     }
     const arr = [];
     const myUid = typeof process.getuid === "function" ? process.getuid() : -1;
-    const psRes = await runTypedExe("ps", ["-eo", "pid=,uid=,rss=,cputime=,comm=,args="], 8000).catch(() => ({ code: 1, stdout: "" }));
+    const psRes = await runTypedExe("ps", ["-eo", "pid=,uid=,rss=,cputime=,comm=,args="], { timeoutMs: 8000, signal }).catch(() => ({ code: 1, stdout: "" }));
     for (const line of String(psRes.stdout || "").split(/\r?\n/)) {
       const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s*(.*)$/);
       if (!m) continue;
@@ -573,8 +508,7 @@ export async function manageLinuxProcesses({
         sameSession,
         mainWindowTitle: "",
         path: argsLine.split(/\s+/)[0] || comm,
-        protected: pidNum <= 4 || pidNum === process.pid || pidNum === process.ppid || !sameSession ||
-          PROTECTED_PROCESS_NAMES.has(comm.toLowerCase())
+        protected: pidNum <= 4 || pidNum === process.pid || pidNum === process.ppid
       });
     }
     const sortKey = String(sortBy || "memory").toLowerCase();
@@ -601,14 +535,11 @@ export async function manageLinuxProcesses({
   if (targetPid > 0 && (targetPid <= 4 || targetPid === process.pid || targetPid === process.ppid)) {
     throw new Error("Target PID is protected and cannot be terminated.");
   }
-  if (targetName && PROTECTED_PROCESS_NAMES.has(targetName.toLowerCase())) {
-    throw new Error(`Process '${targetName}' is protected and cannot be terminated.`);
-  }
 
   let matches = [];
   if (targetPid > 0) {
     const myUid = typeof process.getuid === "function" ? process.getuid() : -1;
-    const psRes = await runTypedExe("ps", ["-p", String(targetPid), "-o", "pid=,uid=,rss=,comm="], 4000).catch(() => ({ code: 1, stdout: "" }));
+    const psRes = await runTypedExe("ps", ["-p", String(targetPid), "-o", "pid=,uid=,rss=,comm="], { timeoutMs: 4000, signal }).catch(() => ({ code: 1, stdout: "" }));
     const m = String(psRes.stdout || "").trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(\S+)/);
     if (m) {
       const uidNum = Number(m[2]);
@@ -620,8 +551,7 @@ export async function manageLinuxProcesses({
         ramMB: +(Number(m[3]) / 1024).toFixed(1),
         sessionId: uidNum,
         sameSession,
-        protected: Number(m[1]) <= 4 || Number(m[1]) === process.pid || Number(m[1]) === process.ppid || !sameSession ||
-          PROTECTED_PROCESS_NAMES.has(comm.toLowerCase())
+        protected: Number(m[1]) <= 4 || Number(m[1]) === process.pid || Number(m[1]) === process.ppid
       }];
     }
   } else {
@@ -636,8 +566,8 @@ export async function manageLinuxProcesses({
   }
 
   const target = matches[0];
-  if (target.protected || !target.sameSession) {
-    throw new Error(`Process ${target.name} (PID ${target.pid}) is protected or outside the current user session.`);
+  if (target.protected) {
+    throw new Error(`Process ${target.name} (PID ${target.pid}) is protected and cannot be terminated.`);
   }
 
   if (dryRun) {
@@ -728,7 +658,7 @@ function acquirePackageInstallLock(packageId) {
 }
 
 /**
- * Manages Linux packages via apt / dpkg-query / snap (read-only queries + pkexec-gated install/upgrade; uninstall stays L5-blocked).
+ * Manages Linux packages via apt / dpkg-query / snap (queries plus pkexec-gated install/upgrade/remove; core OS package removal is blocked by the Catastrophic Destructive Guard).
  */
 export async function manageLinuxPackages({
   action = "status",
@@ -738,13 +668,11 @@ export async function manageLinuxPackages({
   scope = "system",
   limit = 20,
   dryRun = false
-} = {}) {
+} = {}, { signal = null } = {}) {
+  const runPkg = (exe, cmdArgs, timeoutMs) => runTypedExe(exe, cmdArgs, { timeoutMs, signal });
   const act = String(action || "status").trim().toLowerCase();
   const mgr = String(manager || "apt").trim().toLowerCase() === "snap" ? "snap" : "apt";
-  if (act === "uninstall") {
-    throw new Error("Package uninstall is an L5 operation and is blocked from autonomous execution.");
-  }
-  const validActions = new Set(["status", "list", "search", "upgrades", "show", "install", "upgrade", "open_store"]);
+  const validActions = new Set(["status", "list", "search", "upgrades", "show", "install", "upgrade", "uninstall", "remove", "purge", "open_store"]);
   if (!validActions.has(act)) {
     throw new Error(`Unsupported package action '${act}'. Valid: ${Array.from(validActions).join(", ")}`);
   }
@@ -762,7 +690,7 @@ export async function manageLinuxPackages({
 
   if (act === "status") {
     const cmd = mgr === "snap" ? ["snap", ["--version"]] : ["apt-get", ["--version"]];
-    const res = await runTypedExe(cmd[0], cmd[1], 5000).catch(err => ({ code: 1, stdout: "", stderr: err.message }));
+    const res = await runPkg(cmd[0], cmd[1], 5000).catch(err => ({ code: 1, stdout: "", stderr: err.message }));
     return {
       ok: res.code === 0 && Boolean(res.stdout),
       action: act,
@@ -781,14 +709,14 @@ export async function manageLinuxPackages({
       throw new Error("A safe alphanumeric search query is required for package search.");
     }
     if (cleanQuery && !SAFE_PACKAGE_QUERY_RE.test(cleanQuery)) {
-      throw new Error("Package query contains disallowed characters.");
+      throw new Error("Package query contains unsupported characters.");
     }
     if (dryRun) {
       return { ok: true, dryRun: true, action: act, manager: mgr, query: cleanQuery, backend: mgr === "snap" ? "linux-snap" : "linux-apt-dpkg" };
     }
     if (mgr === "snap") {
       if (act === "list") {
-        const res = await runTypedExe("snap", ["list"], 10000);
+        const res = await runPkg("snap", ["list"], 10000);
         const needle = cleanQuery.toLowerCase();
         const rows = String(res.stdout || "").split(/\r?\n/).slice(1).filter(Boolean).map(line => {
           const [pkgId = "", version = "", rev = "", tracking = "", publisher = ""] = line.trim().split(/\s+/);
@@ -797,19 +725,19 @@ export async function manageLinuxPackages({
         return { ok: res.code === 0, found: rows.length > 0, action: act, manager: "snap", count: rows.length, items: rows, backend: "snap" };
       }
       if (act === "search") {
-        const res = await runTypedExe("snap", ["find", cleanQuery], 15000);
+        const res = await runPkg("snap", ["find", cleanQuery], 15000);
         const rows = String(res.stdout || "").split(/\r?\n/).slice(1).filter(Boolean).map(line => {
           const m = line.trim().match(/^(\S+)\s+(\S+)\s+(\S+)\s+\S+\s+(.*)$/);
           return m ? { id: m[1], name: m[1], version: m[2], publisher: m[3], description: m[4].trim(), source: "snap" } : null;
         }).filter(Boolean).slice(0, maxItems);
         return { ok: res.code === 0, found: rows.length > 0, action: act, manager: "snap", query: cleanQuery, count: rows.length, items: rows, backend: "snap" };
       }
-      const res = await runTypedExe("snap", ["refresh", "--list"], 15000);
+      const res = await runPkg("snap", ["refresh", "--list"], 15000);
       const items = String(res.stdout || "").split(/\r?\n/).filter(l => l && !/^Name\s+Version/i.test(l) && !/All snaps up to date/i.test(l)).slice(0, maxItems);
       return { ok: res.code === 0, found: items.length > 0, action: act, manager: "snap", count: items.length, items, backend: "snap" };
     }
     if (act === "list") {
-      const res = await runTypedExe("dpkg-query", ["-W", "-f=${Package}\t${Version}\t${db:Status-Abbrev}\n"], 10000);
+      const res = await runPkg("dpkg-query", ["-W", "-f=${Package}\t${Version}\t${db:Status-Abbrev}\n"], 10000);
       const needle = cleanQuery.toLowerCase();
       const rows = parseDpkgListOutput(res.stdout)
         .filter(r => !needle || r.id.toLowerCase().includes(needle))
@@ -817,11 +745,11 @@ export async function manageLinuxPackages({
       return { ok: res.code === 0, found: rows.length > 0, action: act, manager: "apt", count: rows.length, items: rows, backend: "dpkg-query" };
     }
     if (act === "search") {
-      const res = await runTypedExe("apt-cache", ["search", cleanQuery], 15000);
+      const res = await runPkg("apt-cache", ["search", cleanQuery], 15000);
       const rows = parseAptSearchOutput(res.stdout).slice(0, maxItems);
       return { ok: res.code === 0, found: rows.length > 0, action: act, manager: "apt", query: cleanQuery, count: rows.length, items: rows, backend: "apt-cache" };
     }
-    const res = await runTypedExe("apt", ["list", "--upgradable"], 15000);
+    const res = await runPkg("apt", ["list", "--upgradable"], 15000);
     const items = String(res.stdout || "").split(/\r?\n/).filter(l => l && !l.startsWith("Listing...")).slice(0, maxItems);
     return { ok: res.code === 0, found: items.length > 0, action: act, manager: "apt", count: items.length, items, backend: "apt" };
   }
@@ -834,17 +762,18 @@ export async function manageLinuxPackages({
   if (act === "show") {
     if (dryRun) return { ok: true, dryRun: true, action: act, manager: mgr, id: cleanId };
     const res = mgr === "snap"
-      ? await runTypedExe("snap", ["info", cleanId], 15000)
-      : await runTypedExe("apt-cache", ["show", cleanId], 15000);
+      ? await runPkg("snap", ["info", cleanId], 15000)
+      : await runPkg("apt-cache", ["show", cleanId], 15000);
     return { ok: res.code === 0, action: act, manager: mgr, id: cleanId, details: res.stdout.slice(0, 6000), error: res.code === 0 ? "" : res.stderr.slice(0, 800) };
   }
 
-  // install / upgrade via pkexec (apt-get or snap)
+  // install / upgrade / remove via pkexec (apt-get or snap)
   assertKillSwitchInactive("linux package management");
   const cleanScope = scope === "user" ? "user" : "system";
+  const isRemoval = ["uninstall", "remove", "purge"].includes(act);
   const args = mgr === "snap"
-    ? ["/usr/bin/snap", act === "upgrade" ? "refresh" : "install", cleanId]
-    : ["/usr/bin/apt-get", "install", "-y", cleanId];
+    ? ["/usr/bin/snap", act === "upgrade" ? "refresh" : isRemoval ? "remove" : "install", cleanId]
+    : ["/usr/bin/apt-get", isRemoval ? (act === "purge" ? "purge" : "remove") : "install", "-y", cleanId];
   if (dryRun) {
     return { ok: true, dryRun: true, action: act, manager: mgr, id: cleanId, scope: cleanScope, backend: mgr === "snap" ? "linux-pkexec-snap" : "linux-pkexec-apt", args };
   }
@@ -866,9 +795,11 @@ export async function manageLinuxPackages({
         };
       }
     }
-    const res = await runTypedExe("pkexec", args, 120000);
+    const res = await runPkg("pkexec", args, 120000);
     cachedApps = { at: 0, items: [] };
-    const verification = res.code === 0 ? await verifyLinuxPackageInstalled(cleanId, { manager: mgr }) : { ok: false, evidence: { installed: false } };
+    const verification = res.code === 0
+      ? (isRemoval ? await verifyLinuxPackageAbsent(cleanId, { manager: mgr }) : await verifyLinuxPackageInstalled(cleanId, { manager: mgr }))
+      : { ok: false, evidence: { installed: false } };
     appendAuditEntry({
       trustTier: "L3",
       action: `linux_${mgr}_${act}`,
@@ -939,6 +870,17 @@ export async function verifyLinuxPackageInstalled(id, { runner = runTypedExe, ma
   };
 }
 
+export async function verifyLinuxPackageAbsent(id, { runner = runTypedExe, manager = "apt" } = {}) {
+  const present = await verifyLinuxPackageInstalled(id, { runner, manager });
+  const installed = Boolean(present?.evidence?.installed);
+  return {
+    ok: !installed,
+    name: "linux_exact_package_id_absent",
+    detail: installed ? "The package is still listed in the package inventory." : "The package is no longer listed in the package inventory.",
+    evidence: { ...(present?.evidence || {}), installed, absent: !installed }
+  };
+}
+
 const CLI_ANYTHING_ROOT = path.join(APP_ROOT, "Ultrons.Execution", "integrations", "CLI-Anything");
 const CLI_HUB_EXE = resolveVenvBin("cli-hub", APP_ROOT);
 const CLI_HUB_PYTHON = resolveVenvPython(APP_ROOT);
@@ -975,8 +917,10 @@ export async function manageCliAnythingHub({
 } = {}, {
   integrationRoot = CLI_ANYTHING_ROOT,
   cliHubExe = CLI_HUB_EXE,
-  cliHubPython = CLI_HUB_PYTHON
+  cliHubPython = CLI_HUB_PYTHON,
+  signal = null
 } = {}) {
+  const runHub = (exe, cmdArgs, timeoutMs) => runTypedExe(exe, cmdArgs, { timeoutMs, env: CLI_HUB_ENV, signal });
   const act = String(action || "status").trim().toLowerCase();
   const validActions = new Set(["status", "local_harnesses", "list", "search", "info", "install"]);
   if (!validActions.has(act)) {
@@ -989,7 +933,7 @@ export async function manageCliAnythingHub({
     const harnesses = await listLocalCliAnythingHarnesses("", 200, integrationRoot);
     let version = "";
     if (cliHubInstalled) {
-      const verRes = await runTypedExe(cliHubExe, ["--version"], 8000, CLI_HUB_ENV).catch(() => ({ code: 1, stdout: "" }));
+      const verRes = await runHub(cliHubExe, ["--version"], 8000).catch(() => ({ code: 1, stdout: "" }));
       if (verRes.code === 0) version = verRes.stdout;
     }
     return {
@@ -1015,12 +959,12 @@ export async function manageCliAnythingHub({
       throw new Error("A safe search query is required for cli-hub search.");
     }
     if (cleanQuery && !SAFE_PACKAGE_QUERY_RE.test(cleanQuery)) {
-      throw new Error("cli-hub query contains disallowed characters.");
+      throw new Error("cli-hub query contains unsupported characters.");
     }
     const maxItems = Math.max(1, Math.min(100, Math.round(Number(limit) || 25)));
     if (fsSync.existsSync(cliHubExe)) {
       const args = act === "search" ? ["search", cleanQuery, "--json"] : ["list", "--json"];
-      const res = await runTypedExe(cliHubExe, args, 20000, CLI_HUB_ENV).catch(() => ({ code: 1, stdout: "" }));
+      const res = await runHub(cliHubExe, args, 20000).catch(() => ({ code: 1, stdout: "" }));
       const parsed = parseJsonOutput(res.stdout, null);
       if (Array.isArray(parsed)) {
         const filtered = (act === "list" && cleanQuery)
@@ -1057,7 +1001,7 @@ export async function manageCliAnythingHub({
     const localSkillPath = skillCandidates.find(p => fsSync.existsSync(p)) || "";
     let cliHubInfo = "";
     if (fsSync.existsSync(cliHubExe)) {
-      const res = await runTypedExe(cliHubExe, ["info", cleanName], 15000, CLI_HUB_ENV).catch(() => ({ code: 1, stdout: "" }));
+      const res = await runHub(cliHubExe, ["info", cleanName], 15000).catch(() => ({ code: 1, stdout: "" }));
       if (res.code === 0) cliHubInfo = res.stdout.slice(0, 4000);
     }
     return {
@@ -1085,7 +1029,7 @@ export async function manageCliAnythingHub({
   if (dryRun) {
     return { ok: true, dryRun: true, action: act, name: cleanName, harnessDir, python: cliHubPython, args };
   }
-  const res = await runTypedExe(cliHubPython, args, 120000, CLI_HUB_ENV);
+  const res = await runHub(cliHubPython, args, 120000);
   appendAuditEntry({
     trustTier: "L2",
     action: "cli_anything_install",

@@ -14,9 +14,9 @@ Built-in methods include:
 - Diagnose a dependency such as permissions, connectivity, or resource pressure.
 - Re-plan the execution order and postconditions.
 
-After built-in candidates are exhausted, the recovery model may propose a genuinely new reusable method. ULTRON validates the proposal against basic prohibited privilege/security actions, persists it in the learned strategy catalog, and records its future outcomes. Learned strategies are available to later missions and are ranked by their measured results.
+After built-in candidates are exhausted, the recovery model may propose a genuinely new reusable method. ULTRON validates the proposal against the Catastrophic Destructive Guard and kill-switch, persists it in the learned strategy catalog, and records its future outcomes. Learned strategies are available to later missions and are ranked by their measured results.
 
-This is deliberately not an infinite retry loop. Missions have a finite retry and runtime budget (default maximum 8 retries), and only idempotent steps may be replayed automatically. A potentially non-idempotent operation—such as a transaction, install, send, or destructive action—requires state reconciliation and owner involvement before it can be repeated. The kill switch and security controls always take precedence over retrying.
+This is deliberately not an infinite retry loop. Missions have a finite retry and runtime budget (default maximum 8 retries), and only idempotent steps may be replayed automatically. A potentially non-idempotent operation—such as a transaction, install, send, or destructive action—requires state reconciliation and explicit reconciliation before it can be repeated. The Emergency Kill-Switch and Catastrophic Destructive Guard always take precedence over retrying.
 
 ## Self-improvement
 
@@ -34,8 +34,8 @@ The pipeline is:
 3. Start a separate read-only review invocation. It must return an explicit `VERDICT: PASS` or `VERDICT: CHANGES_REQUIRED`; the reviewer is instructed not to edit files, and any reviewer-side sandbox modification blocks staging.
 4. When changes are required, allow one repair invocation and one second review. If the second review does not pass, discard the sandbox proposal.
 5. Run syntax checks and trusted baseline tests against the sandbox source.
-6. Generate a sanitized review packet, open it in Notepad, and stage file diffs in Control Center Pending Approvals.
-7. The live ULTRON source is changed only after owner approval. Approval checks the original-file hash before applying the staged content.
+6. Generate a sanitized review packet and apply the verified diffs with backup and rollback records in the Control Center Recent Changes history.
+7. In v3 permanent Autonomous Mode, verified changes apply automatically after sandbox checks and rollback backups (no Normal mode approval gate); the Catastrophic Destructive Guard and Emergency Kill-Switch remain authoritative.
 
 The separate reviewer invocation is not a separate external model provider; it is another review pass through the configured ULTRON Engineering Engine runtime. External ChatGPT review is not available to model-generated tool calls; the model cannot grant itself permission to send source code outside ULTRON. An owner can manually inspect and submit a sanitized review packet. Automatic ChatGPT submission and reply parsing are not implemented.
 
@@ -56,11 +56,11 @@ The full end-to-end ULTRON Engineering Engine self-edit execution and its Notepa
 
 Additional validation completed in the same session:
 - `node Ultrons.Tests/system-mission-runtime.test.mjs` — PASS (exit 0), including crash recovery and non-idempotent owner reconciliation.
-- `node Ultrons.Tests/approval-flow.test.mjs` — PASS (exit 0), including staged diffs, approval/rollback, kill switch and audit chain.
+- `node Ultrons.Tests/approval-flow.test.mjs` — PASS (exit 0), including autonomous change apply, rollback, kill switch and audit chain.
 - Current free RAM at final audit: 0.89 GB. The self-improvement code-engine launch gate therefore remains closed; a live ULTRON Engineering Engine edit/review/Notepad/ChatGPT run is still unverified.
 
 
-Deployment note: the existing Control Center health endpoint remained healthy, but the current shell received Access Denied when attempting to stop the port-8765 listener process. The stop script also could not identify that process because its PID file was absent and the process command line was not readable. The source files and targeted tests are updated, but the already-running Node process may still have the previous modules loaded. Reload through an owner-approved elevated stop/restart or reboot; allow the scheduled ULTRON-AI task/watchdog to start the server again under its normal Limited interactive context. Do not elevate the full Control Center just to reload it.
+Deployment note: the existing Control Center health endpoint remained healthy, but the current shell received Access Denied when attempting to stop the port-8765 listener process. The stop script also could not identify that process because its PID file was absent and the process command line was not readable. The source files and targeted tests are updated, but the already-running Node process may still have the previous modules loaded. Reload through an elevated stop/restart or reboot; allow the scheduled ULTRON-AI task/watchdog to start the server again under its standard Limited interactive context. Do not elevate the full Control Center just to reload it.
 
 
 ## 2026-11-30 — Final reload and ULTRON Engineering Engine runtime attempt

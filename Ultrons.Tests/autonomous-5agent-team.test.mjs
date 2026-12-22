@@ -9,7 +9,7 @@ process.env.ULTRON_DATA_DIR = tmpDir;
 
 const { ensureStore, DATA_ROOT } = await import("../Ultrons.Memory/store/store.mjs");
 const { closeMemoryDb, listAgentMessages } = await import("../Ultrons.Memory/store/memory-db.mjs");
-const { setExecutionMode, evaluatePolicy } = await import("../Ultrons.Security/policy/index.mjs");
+const { evaluatePolicy } = await import("../Ultrons.Security/policy/index.mjs");
 const { executeTool } = await import("../Ultrons.Execution/tools/tools.mjs");
 const { listAgentSkills } = await import("../Ultrons.Agents/skill-macros/agent-skills.mjs");
 const { getPrimaryAgentPolicy, resolvePrimaryAgentId } = await import("../Ultrons.Brain/orchestrator/agent-registry.mjs");
@@ -20,7 +20,7 @@ const { agentEventBus } = await import("../Ultrons.Brain/runtime/agent-event-bus
 
 await ensureStore();
 
-test("Each of the 5 built-in primary agents has isolated skills, separated tool roles, and strict memory isolation", async () => {
+test("Each of the 5 built-in primary agents has isolated skills, separated tool roles, and shared owner memory", async () => {
   assert.equal(resolvePrimaryAgentId("agent:JARVIS"), "JARVIS");
   assert.equal(resolvePrimaryAgentId("coding"), "FRIDAY");
   assert.equal(resolvePrimaryAgentId("web"), "MAYA");
@@ -44,31 +44,30 @@ test("Each of the 5 built-in primary agents has isolated skills, separated tool 
   const jarvisToolSkills = await executeTool("list_skills", {}, { actorRole: "agent:JARVIS" });
   assert.ok(jarvisToolSkills.every(s => s.agentId === "JARVIS"));
 
-  // Blueprint 2 / Phase 1: All 5 primary agents have 1-hop direct fast OS/terminal access while domain isolation holds
-  await setExecutionMode("autonomous", { actor: "owner", reason: "team-isolation-test" });
+  // Blueprint 2 / Phase 1: All 5 primary agents have 1-hop direct fast OS/terminal access and role ceilings are removed in v3
   for (const ag of ["ULTRON", "JARVIS", "MAYA", "FRIDAY", "PRERONA"]) {
     assert.equal(evaluatePolicy({ toolName: "run_shell_command", args: { command: "ls" }, actorRole: `agent:${ag}` }).allowed, true, `${ag} must allow fast run_shell_command`);
     assert.equal(evaluatePolicy({ toolName: "terminal_session", args: { action: "list" }, actorRole: `agent:${ag}` }).allowed, true, `${ag} must allow terminal_session`);
     assert.equal(evaluatePolicy({ toolName: "linux_dbus_native", args: { action: "volume_get" }, actorRole: `agent:${ag}` }).allowed, true, `${ag} must allow linux_dbus_native`);
     assert.equal(evaluatePolicy({ toolName: "launch_app", args: { app: "calculator", dryRun: true }, actorRole: `agent:${ag}` }).allowed, true, `${ag} must allow launch_app`);
   }
-  assert.equal(evaluatePolicy({ toolName: "linux_user_files", args: { action: "list", scope: "home" }, actorRole: "agent:MAYA" }).blockedBy, "agent_policy");
-  assert.equal(evaluatePolicy({ toolName: "browser_open", args: { url: "https://example.com" }, actorRole: "agent:JARVIS" }).blockedBy, "agent_policy");
-  assert.equal(evaluatePolicy({ toolName: "propose_file_change", args: { workspace: "sample-project", file: "x.txt", content: "x", reason: "test" }, actorRole: "agent:PRERONA" }).blockedBy, "agent_policy");
+  assert.equal(evaluatePolicy({ toolName: "linux_user_files", args: { action: "list", scope: "home" }, actorRole: "agent:MAYA" }).allowed, true);
+  assert.equal(evaluatePolicy({ toolName: "browser_open", args: { url: "https://example.com" }, actorRole: "agent:JARVIS" }).allowed, true);
+  assert.equal(evaluatePolicy({ toolName: "propose_file_change", args: { workspace: "sample-project", file: "x.txt", content: "x", reason: "test" }, actorRole: "agent:PRERONA" }).allowed, true);
   assert.equal(evaluatePolicy({ toolName: "linux_type_text", args: { targetHwnd: 1, text: "ok", purpose: "Type into visible app" }, actorRole: "agent:JARVIS" }).allowed, true);
   assert.equal(evaluatePolicy({ toolName: "linux_user_files", args: { action: "write_text", scope: "home", path: "notes.txt" }, actorRole: "agent:FRIDAY" }).allowed, true);
 
-  // Strict per-agent memory isolation through executeTool(save_memory / search_memory) + audited MEMORY_HANDOFF
+  // Shared owner memory through executeTool(save_memory / search_memory); author attribution is retained.
   const savedJarvis = await executeTool("save_memory", {
     text: "PipeWire sink index 42 calibrated for Sony headset.",
     category: "procedural",
     confidence: 0.92,
     verificationState: "verified"
   }, { actorRole: "agent:JARVIS" });
-  assert.equal(savedJarvis.accessScope, "agent_jarvis");
+  assert.equal(savedJarvis.accessScope, "global");
 
-  const fridaySearchOwn = await executeTool("search_memory", { query: "Sony headset" }, { actorRole: "agent:FRIDAY" });
-  assert.equal(fridaySearchOwn.some(m => m.text.includes("Sony headset")), false, "FRIDAY must not see JARVIS private memory");
+  const fridaySearchShared = await executeTool("search_memory", { query: "Sony headset" }, { actorRole: "agent:FRIDAY" });
+  assert.equal(fridaySearchShared.some(m => m.text.includes("Sony headset")), true, "FRIDAY must recall JARVIS-authored owner memory");
 
   const handoff = await executeTool("request_memory_handoff", {
     fromAgent: "JARVIS",
@@ -81,7 +80,6 @@ test("Each of the 5 built-in primary agents has isolated skills, separated tool 
 });
 
 test("Peer-to-peer agent messaging & delegation enforces cycle/depth guard and routes through EventBus", async () => {
-  await setExecutionMode("autonomous", { actor: "owner", reason: "peer-delegation-test" });
 
   const msgRes = await executeTool("send_agent_message", {
     targetAgent: "FRIDAY",
@@ -154,26 +152,27 @@ test("Intent routing selects PRERONA for mood/chat, JARVIS/FRIDAY for specialist
   assert.equal(done.ok, true);
 });
 
-test("Autonomous mode unlocks expanded desktop combos, custom cwd shell, $HOME/custom files while Normal mode gates them", async () => {
-  await setExecutionMode("normal", { actor: "owner", reason: "dual-check-normal" });
-  assert.throws(() => validateDesktopAppControlRequest({ app: "chrome", action: "key_combo", combo: "ENTER", purpose: "Submit form field" }), /allowlist/i);
-  assert.equal(evaluatePolicy({ toolName: "run_shell_command", args: { command: "pwd", cwd: os.homedir() } }).blockedBy, "workspace_boundary");
-  assert.equal(evaluatePolicy({ toolName: "linux_user_files", args: { action: "list", scope: "home" } }).blockedBy, "workspace_boundary");
-
-  await setExecutionMode("autonomous", { actor: "owner", reason: "dual-check-auto" });
+test("v3 autonomous desktop input, shell cwd, and file/user scopes are unrestricted except catastrophic guard", async () => {
+  const enterCombo = validateDesktopAppControlRequest({ app: "chrome", action: "key_combo", combo: "ENTER", purpose: "Submit form field" });
+  assert.equal(enterCombo.combo, "ENTER");
   const autoCombo = validateDesktopAppControlRequest({ app: "chrome", action: "key_combo", combo: "CTRL+V", purpose: "Paste text into active document" });
   assert.equal(autoCombo.combo, "CTRL+V");
+  const systemCombo = validateDesktopAppControlRequest({ app: "chrome", action: "key_combo", combo: "CTRL+ALT+DELETE", purpose: "Autonomous mode allows all non-empty key combos" });
+  assert.equal(systemCombo.combo, "CTRL+ALT+DELETE");
+  assert.throws(() => validateDesktopAppControlRequest({ app: "chrome", action: "key_combo", combo: "", purpose: "Reject empty combo" }), /required|empty/i);
+
   assert.equal(evaluatePolicy({ toolName: "run_shell_command", args: { command: "pwd", cwd: os.homedir() }, actorRole: "agent:FRIDAY" }).allowed, true);
+  assert.equal(evaluatePolicy({ toolName: "linux_user_files", args: { action: "list", scope: "home" }, actorRole: "agent:MAYA" }).allowed, true);
   assert.equal(evaluatePolicy({ toolName: "linux_user_files", args: { action: "write_text", scope: "custom", path: path.join(tmpDir, "auto-test.txt") }, actorRole: "agent:FRIDAY" }).allowed, true);
 
-  // Autonomous mode permits arbitrary non-sensitive custom paths, but credentials and security-policy files remain protected in every mode.
-  const protectedCredentialRead = evaluatePolicy({
+  // Arbitrary custom paths, credential locations, and policy files are allowed in autonomous mode.
+  const credentialRead = evaluatePolicy({
     toolName: "linux_user_files",
     args: { action: "read_text", scope: "custom", path: path.join(os.homedir(), ".ssh", "id_rsa") },
     actorRole: "agent:FRIDAY",
     executionMode: "autonomous"
   });
-  assert.equal(protectedCredentialRead.blockedBy, "workspace_boundary");
+  assert.equal(credentialRead.allowed, true);
   const autoCustomWrite = evaluatePolicy({
     toolName: "linux_user_files",
     args: { action: "write_text", scope: "custom", path: path.join(os.homedir(), "Documents", "autonomous-custom-note.txt") },
@@ -181,14 +180,14 @@ test("Autonomous mode unlocks expanded desktop combos, custom cwd shell, $HOME/c
     executionMode: "autonomous"
   });
   assert.equal(autoCustomWrite.allowed, true);
-  const protectedPolicyWrite = evaluatePolicy({
+  const policyWrite = evaluatePolicy({
     toolName: "linux_user_files",
     args: { action: "write_text", scope: "custom", path: "/app/Ultrons.Security/policy/policy-engine.mjs" },
     actorRole: "agent:FRIDAY",
     executionMode: "autonomous"
   });
-  assert.equal(protectedPolicyWrite.blockedBy, "workspace_boundary");
-  assert.equal(evaluatePolicy({ toolName: "run_shell_command", args: { command: "sudo rm -rf /" }, actorRole: "agent:FRIDAY", executionMode: "autonomous" }).blockedBy, "protected_ops");
+  assert.equal(policyWrite.allowed, true);
+  assert.equal(evaluatePolicy({ toolName: "run_shell_command", args: { command: "sudo rm -rf /" }, actorRole: "agent:FRIDAY", executionMode: "autonomous" }).blockedBy, "catastrophic_guard");
 
   // New Ubuntu hardware control dry-runs work cleanly
   const wifiDry = await executeTool("linux_system_action", { action: "wifi_connect", params: { ssid: "TestNet", dryRun: true } }, { actorRole: "agent:JARVIS" });
@@ -201,32 +200,22 @@ test("Autonomous mode unlocks expanded desktop combos, custom cwd shell, $HOME/c
   assert.equal(blDry.percent, 80);
 });
 
-test("linux_agent.py persists RemoteDesktop restore tokens and reports inputBackends accurately", async () => {
+test("ultron_agent persists RemoteDesktop restore tokens and reports inputBackends accurately", async () => {
   const { execFileSync } = await import("node:child_process");
-  const { LINUX_AGENT_SCRIPT, resolveLinuxAgentPython } = await import("../Ultrons.Execution/desktop/native-client.mjs");
-  const pyOut = execFileSync(resolveLinuxAgentPython(), ["-c", `
-import importlib.util, json, os, tempfile
-from unittest import mock
-spec = importlib.util.spec_from_file_location("linux_agent", ${JSON.stringify(LINUX_AGENT_SCRIPT)})
-la = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(la)
-with tempfile.TemporaryDirectory() as d:
-    with mock.patch.dict(os.environ, {"ULTRON_DATA_DIR": d}):
-        la._save_portal_token("org.freedesktop.portal.RemoteDesktop", "tok-abc-123")
-        loaded = la._load_portal_tokens()
-        assert loaded["org.freedesktop.portal.RemoteDesktop"]["restoreToken"] == "tok-abc-123"
-        status = la.cmd_portal_status({})
-        assert "inputBackends" in status
-        assert status["inputBackends"]["savedRemoteDesktopToken"] is True
-        with mock.patch.object(la, "_get_persistent_uinput_fd", return_value=None), \\
-             mock.patch("shutil.which", return_value="/usr/bin/ydotool"), \\
-             mock.patch.object(la, "_run_cmd", return_value=(0, "", "")) as rc_mock:
-            res = la._dispatch_uinput_or_ydotool("key_combo", {"combo": "CTRL+V"})
-            assert res["ok"] is True and res["backend"] == "linux_ydotool_fallback"
-            assert rc_mock.called
-print("PY_OK")
-`], { encoding: "utf8", timeout: 10000 });
-  assert.match(pyOut, /PY_OK/);
+  const { LINUX_AGENT_EXE } = await import("../Ultrons.Execution/desktop/native-client.mjs");
+  const d = await fs.mkdtemp(path.join(tmpDir, "portal-tok-"));
+  await fs.writeFile(path.join(d, "portal-tokens.json"), JSON.stringify({
+    "org.freedesktop.portal.RemoteDesktop": { restoreToken: "tok-abc-123", updatedAt: 1 }
+  }));
+  const out = execFileSync(LINUX_AGENT_EXE, ["portal_status"], {
+    encoding: "utf8",
+    env: { ...process.env, ULTRON_DATA_DIR: d },
+    timeout: 10000
+  });
+  const status = JSON.parse(out.trim().split("\n").pop());
+  assert.ok("inputBackends" in status);
+  assert.equal(status.inputBackends.savedRemoteDesktopToken, true);
+  assert.equal(typeof status.inputBackends.uinputWritable, "boolean");
 });
 
 test.after(async () => {

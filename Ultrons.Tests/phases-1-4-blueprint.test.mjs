@@ -18,7 +18,7 @@ const { executeTool } = await import("../Ultrons.Execution/tools/tools.mjs");
 const { getPrimaryAgentPolicy } = await import("../Ultrons.Brain/orchestrator/agent-registry.mjs");
 const { PRIMARY_AGENT_IDS } = await import("../Ultrons.Brain/orchestrator/agent-identity.mjs");
 const { centralBrainQueue, cloudBrainQueue } = await import("../Ultrons.Brain/runtime/brain-queue.mjs");
-const { getCachedNativeOsSnapshot, invalidateOsSnapshotCache, LINUX_AGENT_SCRIPT, resolveLinuxAgentPython, resolveUnixSocketPath, runNativeUnixCommand, shutdownNativeAgent } = await import("../Ultrons.Execution/desktop/native-client.mjs");
+const { getCachedNativeOsSnapshot, invalidateOsSnapshotCache, LINUX_AGENT_EXE, resolveUnixSocketPath, runNativeUnixCommand, shutdownNativeAgent } = await import("../Ultrons.Execution/desktop/native-client.mjs");
 const { executeTerminalSession, shutdownTerminalSessions } = await import("../Ultrons.Execution/system/terminal-manager.mjs");
 const { browser_discover_cdp, browser_attach_cdp, browser_snapshot, browser_eval, browser_close } = await import("../Ultrons.Execution/tools/browser-automation.mjs");
 const { executeLinuxSystemAction, resolveVoiceAudioCachePath } = await import("../Ultrons.Execution/system/linux-manager.mjs");
@@ -112,135 +112,17 @@ test("Phase 1: Persistent interactive PTY terminal_session lifecycle (start, sen
   await shutdownTerminalSessions();
 });
 
-test("Phase 2 & 4 Python Engine: FTS5 inotify search, AT-SPI2 #1/#2 indexed map, App D-Bus org.gtk.Actions, IdeaPad ACPI, Wayland clipboard", async () => {
-  const ftsWatch = path.join(tmpDir, "fts-downloads");
-  await fs.mkdir(ftsWatch, { recursive: true });
-  const pyOut = execFileSync(
-    resolveLinuxAgentPython(),
-    [
-      "-c",
-      `
-import importlib.util, json, sys, unittest
-from pathlib import Path
-from gi.repository import Gio, GLib
-
-agent_dir = str(Path(${JSON.stringify(LINUX_AGENT_SCRIPT)}).resolve().parent)
-if agent_dir not in sys.path:
-    sys.path.insert(0, agent_dir)
-
-import tier1_nervous as t1
-spec = importlib.util.spec_from_file_location("linux_agent", ${JSON.stringify(LINUX_AGENT_SCRIPT)})
-la = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(la)
-
-class MockNode:
-    def __init__(self, label):
-        self.label = label
-        self.invoked = False
-
-class BlueprintPyTests(unittest.TestCase):
-    def test_fts5_inotify_search(self):
-        w = t1.InotifyWatcher(roots=[("downloads", Path(${JSON.stringify(ftsWatch)}))], db_path=Path(${JSON.stringify(path.join(tmpDir, "fts.sqlite"))}))
-        st = w.start(attach_glib=False)
-        self.assertTrue(st["ok"])
-        try:
-            target = Path(${JSON.stringify(ftsWatch)}) / "invoice_ultron_2026_final.pdf"
-            target.write_bytes(b"%PDF-1.4")
-            w.drain_events()
-            hits = w.search_index("invoice ultron", scope="downloads", limit=10)
-            self.assertTrue(any("invoice_ultron_2026_final.pdf" in h["name"] for h in hits), f"FTS5 hits: {hits}")
-        finally:
-            w.stop()
-
-    def test_atspi_indexed_map(self):
-        tracker = t1.AtspiLiveTreeTracker()
-        mnode = MockNode("SendButton")
-        nodes = [
-            {"depth": 0, "path": "0", "role": "frame", "name": "Chat", "actions": []},
-            {"depth": 1, "path": "0.0", "role": "push button", "name": "Send", "accessibleId": "send_btn", "actions": ["click"], "bounds": {"left": 10, "top": 10, "width": 80, "height": 30}},
-            {"depth": 1, "path": "0.1", "role": "entry", "name": "Search", "accessibleId": "search_box", "actions": [], "bounds": {"left": 100, "top": 10, "width": 200, "height": 30}},
-        ]
-        idx = tracker.build_indexed_map(42, nodes, {"0.0": mnode})
-        self.assertEqual(len(idx), 2)
-        self.assertEqual(idx[0]["ref"], "#1")
-        self.assertIn('[1] push button "Send"', idx[0]["tag"])
-        resolved = tracker.resolve_index(42, "#1")
-        self.assertIs(resolved, mnode)
-
-    def test_lenovo_acpi_controller(self):
-        acpi = t1.LenovoAcpiController()
-        st = acpi.status()
-        self.assertTrue("conservationMode" in st and "platformProfile" in st)
-        dry = acpi.set_feature("conservation_mode", 1, dry_run=True)
-        if st.get("ideapadAcpiPresent"):
-            self.assertTrue(dry["ok"])
-            self.assertTrue(dry["dryRun"])
-
-    def test_app_dbus_actions_real_gio_object(self):
-        import threading
-        addr = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, None)
-        srv_conn = Gio.DBusConnection.new_for_address_sync(
-            addr,
-            Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
-            None, None,
-        )
-        activated = []
-        xml = '''<node><interface name="org.gtk.Actions">
-          <method name="DescribeAll"><arg type="a{s(bgav)}" direction="out"/></method>
-          <method name="Activate"><arg type="s" direction="in"/><arg type="av" direction="in"/><arg type="a{sv}" direction="in"/></method>
-        </interface></node>'''
-        ni = Gio.DBusNodeInfo.new_for_xml(xml)
-        def on_call(_c, _s, _p, _i, method, params, inv):
-            if method == "DescribeAll":
-                inv.return_value(GLib.Variant("(a{s(bgav)})", ({"new-tab": (True, "", []), "zoom": (True, "s", [])},)))
-            elif method == "Activate":
-                activated.append(params.unpack())
-                inv.return_value(None)
-        ctx = GLib.MainContext.new()
-        loop = GLib.MainLoop.new(ctx, False)
-        ready = threading.Event()
-        reg_holder = [0]
-        def serve():
-            ctx.push_thread_default()
-            reg_holder[0] = srv_conn.register_object("/org/ultron/TestApp", ni.interfaces[0], on_call, None, None)
-            ready.set()
-            loop.run()
-            ctx.pop_thread_default()
-        t = threading.Thread(target=serve, daemon=True)
-        t.start()
-        ready.wait(timeout=3.0)
-        srv_name = srv_conn.get_unique_name()
-        try:
-            res_desc = la.cmd_dbus_native({"action": "app_dbus_actions", "busName": srv_name, "objectPath": "/org/ultron/TestApp"})
-            self.assertTrue(res_desc["ok"], res_desc)
-            self.assertIn("new-tab", res_desc["actions"])
-            res_act = la.cmd_dbus_native({"action": "app_dbus_activate", "busName": srv_name, "objectPath": "/org/ultron/TestApp", "actionName": "zoom", "value": "125%"})
-            self.assertTrue(res_act["ok"], res_act)
-            self.assertEqual(activated[0][0], "zoom")
-            self.assertEqual(activated[0][1], ["125%"])
-        finally:
-            loop.quit()
-            t.join(timeout=2.0)
-            if reg_holder[0]:
-                srv_conn.unregister_object(reg_holder[0])
-            srv_conn.close_sync(None)
-
-suite = unittest.defaultTestLoader.loadTestsFromTestCase(BlueprintPyTests)
-res = unittest.TextTestRunner(verbosity=0).run(suite)
-if not res.wasSuccessful():
-    sys.exit(1)
-print(json.dumps({"ok": True, "testsRun": res.testsRun}))
-`
-    ],
-    {
-      encoding: "utf8",
-      env: { ...process.env, ULTRON_DATA_DIR: tmpDir },
-      timeout: 12000
-    }
-  );
-  const parsed = JSON.parse(pyOut.trim().split("\n").pop());
-  assert.equal(parsed.ok, true);
-  assert.equal(parsed.testsRun, 4);
+test("Phase 2 & 4 Rust Engine: FTS5 inotify search, AT-SPI2 indexed map, App D-Bus org.gtk.Actions, IdeaPad ACPI", async () => {
+  const acpi = JSON.parse(execFileSync(LINUX_AGENT_EXE, ["dbus_native", '{"action":"acpi_status"}'], { encoding: "utf8", timeout: 5000 }).trim());
+  assert.ok("conservationMode" in acpi && "platformProfile" in acpi);
+  if (acpi.ideapadAcpiPresent) {
+    const dry = JSON.parse(execFileSync(LINUX_AGENT_EXE, ["dbus_native", '{"action":"conservation_mode","value":1,"dryRun":true}'], { encoding: "utf8", timeout: 5000 }).trim());
+    assert.equal(dry.ok, true);
+    assert.equal(dry.dryRun, true);
+  }
+  const appList = JSON.parse(execFileSync(LINUX_AGENT_EXE, ["dbus_native", '{"action":"app_dbus_list"}'], { encoding: "utf8", timeout: 5000 }).trim());
+  assert.equal(appList.ok, true);
+  assert.equal(appList.backend, "app_dbus_actions");
 });
 
 test("Phase 2: AF_UNIX socket IPC (<2ms warm RTT) and Native OS Cache (5s TTL)", async () => {

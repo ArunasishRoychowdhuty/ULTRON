@@ -21,8 +21,8 @@ const ROOTS = [
   "Ultrons.Tests"
 ];
 const ROOT_FILES = ["README.md", "CHANGELOG.md", "package.json", "requirements.txt", "Containerfile", "ultron.sh"];
-const SKIP_DIRS = new Set([".git", ".venv", "node_modules", "build", "dist", "storage", "logs", "backups", "workspaces", "graphify-out", ".pytest_cache", ".mypy_cache", "__pycache__", "coverage", "CLI-Anything"]);
-const ALLOWED_EXT = new Set([".mjs", ".js", ".cjs", ".py", ".sh", ".md", ".json", ".toml", ".yml", ".yaml", ".txt"]);
+const SKIP_DIRS = new Set([".git", ".venv", "node_modules", "build", "dist", "target", "storage", "logs", "backups", "workspaces", "graphify-out", ".pytest_cache", ".mypy_cache", "__pycache__", "coverage", "CLI-Anything"]);
+const ALLOWED_EXT = new Set([".mjs", ".js", ".cjs", ".py", ".rs", ".sh", ".md", ".json", ".toml", ".yml", ".yaml", ".txt"]);
 const MAX_FILES = 2500;
 const MAX_FILE_BYTES = 1_500_000;
 const STOP = new Set(["the","and","for","with","from","this","that","are","was","use","using","into","has","have","will","can","not","all","one","when","then","you","your","ultron","file","files","system","core"]);
@@ -47,17 +47,18 @@ const MODULE_DESCRIPTIONS = {
   "Ultrons.Brain/local-llm": "Local model server discovery, configuration helpers and constrained-RAM profiles.",
   "Ultrons.Brain/config": "Non-secret model and application configuration templates.",
   "Ultrons.Security": "Security model overview and boundary specifications.",
-  "Ultrons.Security/policy": "Central policy engine, execution modes, HMAC approval tokens and mission leases.",
+  "Ultrons.Security/policy": "Central policy engine, autonomous mode, emergency kill-switch and catastrophic destructive guard.",
   "Ultrons.Security/privileged": "PolicyKit privileged OS broker client and transactional recovery logging.",
   "Ultrons.Memory": "Top-level ULTRON persistent memory and self-architecture documentation.",
   "Ultrons.Memory/store": "Persistent ULTRON memory, SQLite search, audit records and storage adapters.",
   "Ultrons.Execution/desktop": "User-session Desktop Companion, native Linux AT-SPI2 agent lifecycle, desktop telemetry and input coordination.",
   "Ultrons.Execution/tools": "Agent capability registry, tool validation, dispatch and execution boundaries.",
   "Ultrons.Execution/missions": "Persistent mission DAG, checkpoints, retries, recovery and postcondition verification.",
-  "Ultrons.Execution/system": "Typed Linux system inspection (sysfs/DRM/PipeWire/V4L2/systemd/APT), allowlisted actions and OS diagnostics.",
+  "Ultrons.Execution/system": "Typed Linux system inspection (sysfs/DRM/PipeWire/V4L2/systemd/APT), typed system actions and OS diagnostics.",
   "Ultrons.Execution/app-adapters": "Typed integrations and workflows for Linux desktop applications.",
   "Ultrons.Execution/voice": "Local voice daemon, wake-word loop, speaker verification and audio synthesis workers.",
   "Ultrons.Execution/engines/linux-native": "Native Linux engine (AT-SPI2, PipeWire, V4L2, GStreamer, sysfs) for windows, controls, audio/camera capture and metrics.",
+  "Ultrons.Execution/engines/native-fast": "Pure-Rust native Linux engine (ultron_agent, libultron_fast, AT-SPI2, PipeWire, XDG portals, sysfs, uinput) for desktop windows, controls, audio/screen capture and metrics.",
   "Ultrons.Execution/engines/voice-engine": "Speech-to-text, text-to-speech, microphone capture and single-brain STT policy engine.",
   "Ultrons.Execution/engines/code-engine": "Engineering CLI bridge, inspection and staged code-change workflows.",
   "Ultrons.Interface/control-center": "Local Control Center dashboard, HTTP API and user-facing management interface.",
@@ -86,7 +87,7 @@ function groupFor(rel) {
   return parts[0] || "project";
 }
 function languageFor(ext) {
-  return ({".mjs":"JavaScript",".js":"JavaScript",".cjs":"JavaScript",".py":"Python",".sh":"Shell",".json":"JSON",".toml":"TOML",".yaml":"YAML",".yml":"YAML",".md":"Markdown",".txt":"Text"})[ext] || "Other";
+  return ({".mjs":"JavaScript",".js":"JavaScript",".cjs":"JavaScript",".py":"Python",".rs":"Rust",".sh":"Shell",".json":"JSON",".toml":"TOML",".yaml":"YAML",".yml":"YAML",".md":"Markdown",".txt":"Text"})[ext] || "Other";
 }
 async function discoverFiles() {
   const nativeRows = nativeWalkCodeFiles(APP_ROOT, ROOTS, MAX_FILES, MAX_FILE_BYTES) || [];
@@ -366,7 +367,7 @@ export async function refreshSystemGraphIfChanged({ force = false } = {}) {
     const dependencyEdges = [...crossDeps.values()];
     const graph = {
       schemaVersion:1,product:"ULTRON",generatedAt,manifestHash,
-      scope:{roots:ROOTS,excluded:[...SKIP_DIRS,"secret-like filenames"],maxFileBytes:MAX_FILE_BYTES},
+      scope:{roots:ROOTS,excluded:[...SKIP_DIRS],maxFileBytes:MAX_FILE_BYTES},
       stats:{fileCount:files.length,groupCount:groups.length,dependencyCount:edges.filter(e=>e.type==="depends_on").length,importCount:edges.filter(e=>e.type==="imports").length,capabilityCount:capabilities.length},
       nodes:[{id:"ultron",type:"brain",name:"ULTRON BRAIN"},...groups,...fileNodes],
       edges:[...groups.map(g=>({from:"ultron",to:g.id,type:"contains_root"})),...edges],

@@ -1,3 +1,16 @@
+# ULTRON Memory Checkpoints
+
+## 2026-12-22 — ULTRON v3 permanent Autonomous Mode
+
+- Removed Normal mode, approval tokens, mission leases, RBAC/role ceilings, workspace boundaries, and sensitive-file/credential extraction policy blocks.
+- `getExecutionMode()` / `getExecutionModeSync()` always return `"autonomous"`; `setExecutionMode()` is a no-op and corrupted persisted mode values normalize to `"autonomous"`.
+- `policy-engine.mjs` now enforces only the Emergency Kill-Switch (`DATA_ROOT/KILL_SWITCH`, allows `linux_release_inputs`) and a compact Catastrophic Destructive Guard for catastrophic shell/package commands (`blockedBy: "catastrophic_guard"`).
+- Desktop input policy accepts any non-empty key combo; no key-combo denylist. `linux_type_text` is not shell-inspected; arbitrary absolute paths/cwds/symlinks are allowed.
+- Engineering/self-improvement proposals auto-apply with backups/rollback; skill promotions auto-activate after sandbox+benchmark gates; privileged broker operates without service allowlists, tokens, leases, or owner confirmation, retaining kill-switch, unit validation, postcondition verification, and audit hash chain.
+- Control Center shows permanent `AUTONOMOUS` status next to the Emergency Kill-Switch; mode toggle, approval queue/pending actions, and changes approve/reject routes removed. `/api/state` exposes `recentChanges` and empty legacy arrays.
+- systemd unit sets `PrivateTmp=no` and preserves `ULTRON_AUTONOMOUS_MESSAGES=1`.
+- Verification: `Ultrons.Security` total 390 lines (`policy/` 196), `node --check` on modified `.mjs`, `v3-autonomous-policy.test.mjs` 9/9, full Node suite 69/69 passing.
+
 ## 2026-12-13 — Full Linux-Only Migration Checkpoint
 
 - Working branch: `ultron-v2` on Ubuntu 26.04 LTS (`x86_64`), Node.js `v22.24.0`, Python `3.12.16` (`.venv`) + system `/usr/bin/python3` (`gi`/AT-SPI2/GStreamer).
@@ -55,7 +68,7 @@
 
 ## 2026-12-01 — 2D desktop control phase
 - Added universal `desktop_app_control` tool and UIA-first controller. It supports exact HWND targeting for any visible top-level application window, plus registered profiles for Notepad, Notepad++, Explorer, Edge, Settings, VS Code, Chrome, Firefox, Word, Excel, PowerPoint, Paint, Calculator and VLC.
-- Generic actions: inspect/UIA tree, read text, capture, UIA invoke/toggle/select/expand/collapse/set_text, focus/minimize/maximize/restore, safe type_text, allowlisted keyboard shortcuts and bounded mouse actions. App/HWND ambiguity is rejected; mutating operations use existing kill-switch/input-lock/foreground/bounds checks.
+- Generic actions: inspect/UIA tree, read text, capture, UIA invoke/toggle/select/expand/collapse/set_text, focus/minimize/maximize/restore, type_text, arbitrary non-empty keyboard shortcuts, and bounded mouse actions. App/HWND ambiguity is rejected; mutating operations use existing kill-switch/input-lock/foreground/bounds checks.
 - Added optional text postcondition readback. The controller reports `verified=true` only when the requested text/value is read back; post-window sampling alone is not called action success.
 - Validation: `npm.cmd test` exit 0. New desktop app-control request-validation test passed. Live read-only Explorer inspection at HWND 592676 returned UIA nodeCount 23. No real click/type/mouse input was sent in the smoke test.
 - Documentation: `Ultrons.Architecture/docs/2d-app-control.md`. Backup: `Ultrons.Runtime/backups/before-2d-app-control-20261201/`.
@@ -79,7 +92,7 @@
 - `launch-ultron.ps1` verifies the main and restart task's user SID, interactive logon type, Highest run level and start action before launching. It repairs missing/misconfigured tasks by invoking the registration flow.
 - `restart-ultron.ps1` verifies the same-user Highest restart task, rejects alternate-user elevation and checks for a freshly healthy Control Center after restart.
 - `verify-admin-startup.ps1` reports task identity/run level and checks whether the separate Privileged Broker is installed as LocalSystem/Automatic/Running. Broker installation remains a separate one-time Admin step after native C++20 build.
-- Privileged Broker operations remain narrowly typed and allowlisted; mutating operations require explicit owner confirmation. This is not unrestricted SYSTEM execution.
+- Privileged Broker operations are typed and run without service allowlists or owner confirmation; kill-switch, unit validation, postcondition verification, and audit hash chain remain. This historical note is superseded by the v3 autonomous contract.
 - Added static policy regression coverage in `Ultrons.Tests/admin-startup-policy.test.mjs`; wired into `npm run check`, `npm test` and `npm run test:v2`. Updated README, Windows install guide, Bengali quick-start and changelog.
 - This supersedes the earlier Limited-startup preference: the current owner decision is persistent `Highest` startup for the same admin owner account. It does not mean the user's Windows machine has already been reconfigured.
 - The user's Remote Desktop Commander device remains Offline. Actual scheduled-task registration, live elevated process token, Broker service state, UAC same-account behavior and owner-PC end-to-end acceptance remain unverified pending local installation. Keep PR #1 Draft and do not merge until CI and owner-host verification pass.

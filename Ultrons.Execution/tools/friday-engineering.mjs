@@ -1,36 +1,24 @@
-import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
 import { walkDirectoryEntries } from "../system/directory-walker.mjs";
 import {
+  APP_ROOT,
   CHANGE_BACKUPS_ROOT,
   atomicRename,
   appendChangeRecords,
   updateJson,
   logEvent,
+  runSubprocess,
   assertNoSymlinkPath,
   assertSafeProjectPath
 } from "../../Ultrons.Memory/store/store.mjs";
-import { getExecutionModeSync } from "../../Ultrons.Security/policy/mode-store.mjs";
 import { appendAuditEntry } from "../../Ultrons.Memory/store/memory-db.mjs";
 import { proposeSkillVersion, testSkillInSandbox, promoteSkillVersion } from "../../Ultrons.Agents/skill-macros/skill-lifecycle.mjs";
 
-const ALLOWED_TEXT_EXTS = new Set([".md", ".txt", ".json", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".css", ".html", ".py", ".yaml", ".yml", ".sh", ".sql"]);
-const SECRET_FILE_RE = /(?:^|[\\/])(?:\.env(?:\..+)?|id_rsa.*|id_ed25519.*|.*\.(?:pem|key|p12|pfx)|\.ssh|\.gnupg)(?:$|[\\/])/i;
-
-function runExec(exe, args = [], { cwd, timeoutMs = 25000 } = {}) {
-  return new Promise(resolve => {
-    execFile(exe, args, { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
-      resolve({
-        ok: !err,
-        code: typeof err?.code === "number" ? err.code : (err ? 1 : 0),
-        stdout: String(stdout || ""),
-        stderr: String(stderr || (err ? err.message : ""))
-      });
-    });
-  });
+function runExec(exe, args = [], { cwd = APP_ROOT, timeoutMs = 25000, signal = null } = {}) {
+  return runSubprocess(exe, args, { cwd, timeoutMs, signal, trim: false, throwOnError: false });
 }
 
 export async function patchWorkspaceFile({
@@ -42,10 +30,6 @@ export async function patchWorkspaceFile({
   reason = "Targeted source patch"
 } = {}) {
   const { target: fullPath } = await assertSafeProjectPath(workspace, file);
-  const ext = path.extname(fullPath).toLowerCase();
-  if (!ALLOWED_TEXT_EXTS.has(ext)) {
-    throw new Error(`File extension '${ext}' is not allowed for workspace patching.`);
-  }
   const existing = await fs.readFile(fullPath, "utf8");
   const originalHash = createHash("sha256").update(existing).digest("hex");
 
@@ -68,11 +52,9 @@ export async function patchWorkspaceFile({
     appliedHunks.push({ hunk: i + 1, targetLength: findStr.length, replacementLength: repStr.length });
   }
 
-  if (updated.length > 200000) throw new Error("Patched file content exceeds 200 KB safety limit.");
-  const autonomous = getExecutionModeSync() === "autonomous";
   const id = randomUUID();
 
-  if (autonomous) {
+  {
     await fs.mkdir(CHANGE_BACKUPS_ROOT, { recursive: true });
     const backupFile = `${id}.bak`;
     await fs.writeFile(path.join(CHANGE_BACKUPS_ROOT, backupFile), existing, "utf8");
@@ -103,20 +85,6 @@ export async function patchWorkspaceFile({
     appendAuditEntry({ trustTier: "L2", action: "friday_patch_applied", actor: "friday-autonomous", detail: { id, workspace, file, hunks: appliedHunks.length } });
     return { ok: true, staged: false, applied: true, autoApplied: true, id, workspace, file, hunks: appliedHunks, originalHash, appliedHash };
   }
-
-  await appendChangeRecords({
-    id,
-    workspace,
-    file,
-    content: updated,
-    reason: String(reason || "Targeted patch").slice(0, 1000),
-    status: "pending",
-    patchHunks: appliedHunks.length,
-    createdAt: new Date().toISOString(),
-    originalHash
-  });
-  await logEvent("approval", "FRIDAY staged a targeted workspace patch for owner review", { workspace, file, id });
-  return { ok: true, staged: true, applied: false, id, workspace, file, hunks: appliedHunks, requiresOwnerApproval: true };
 }
 
 export async function gitIntelligence({
@@ -127,7 +95,8 @@ export async function gitIntelligence({
   files = [],
   diffTarget = "HEAD",
   limit = 15,
-  dryRun = false
+  dryRun = false,
+  signal = null
 } = {}) {
   const { root } = await assertSafeProjectPath(workspace, "");
   await assertNoSymlinkPath(root, root);
@@ -138,21 +107,21 @@ export async function gitIntelligence({
   }
 
   if (act === "status") {
-    const res = await runExec("git", ["status", "--short", "--branch"], { cwd: root });
+    const res = await runExec("git", ["status", "--short", "--branch"], { cwd: root, signal });
     return { ...res, action: act, workspace, branchLines: res.stdout.split(/\r?\n/).filter(Boolean) };
   }
   if (act === "diff") {
     const safeTarget = /^[A-Za-z0-9_.\-/~^]{1,80}$/.test(String(diffTarget || "HEAD")) ? String(diffTarget || "HEAD") : "HEAD";
-    const res = await runExec("git", ["diff", safeTarget], { cwd: root });
+    const res = await runExec("git", ["diff", safeTarget], { cwd: root, signal });
     return { ...res, action: act, workspace, diff: res.stdout.slice(0, 40000), truncated: res.stdout.length > 40000 };
   }
   if (act === "log") {
     const n = Math.max(1, Math.min(50, Math.round(Number(limit) || 15)));
-    const res = await runExec("git", ["log", `-n`, String(n), "--oneline"], { cwd: root });
+    const res = await runExec("git", ["log", `-n`, String(n), "--oneline"], { cwd: root, signal });
     return { ...res, action: act, workspace, commits: res.stdout.split(/\r?\n/).filter(Boolean) };
   }
   if (act === "branches") {
-    const res = await runExec("git", ["branch", "--list", "-v"], { cwd: root });
+    const res = await runExec("git", ["branch", "--list", "-v"], { cwd: root, signal });
     return { ...res, action: act, workspace, branches: res.stdout.split(/\r?\n/).filter(Boolean) };
   }
   if (act === "create_branch" || act === "checkout") {
@@ -162,26 +131,26 @@ export async function gitIntelligence({
     }
     if (dryRun) return { ok: true, dryRun: true, action: act, branch: cleanBranch };
     const args = act === "create_branch" ? ["checkout", "-b", cleanBranch] : ["checkout", cleanBranch];
-    const res = await runExec("git", args, { cwd: root });
+    const res = await runExec("git", args, { cwd: root, signal });
     appendAuditEntry({ trustTier: "L2", action: `friday_git_${act}`, actor: "friday", detail: { workspace, branch: cleanBranch, ok: res.ok } });
     return { ...res, action: act, workspace, branch: cleanBranch };
   }
   if (act === "stage") {
     const candidates = (Array.isArray(files) && files.length ? files : ["."]).map(f => String(f || "").trim()).filter(Boolean);
     for (const f of candidates) {
-      if (f.startsWith("-") || SECRET_FILE_RE.test(f)) {
-        throw new Error(`Refusing to stage sensitive or invalid path '${f}'.`);
+      if (f.startsWith("-")) {
+        throw new Error(`Cannot stage invalid path '${f}'.`);
       }
     }
     if (dryRun) return { ok: true, dryRun: true, action: act, files: candidates };
-    const res = await runExec("git", ["add", "--", ...candidates], { cwd: root });
+    const res = await runExec("git", ["add", "--", ...candidates], { cwd: root, signal });
     return { ...res, action: act, workspace, staged: candidates };
   }
   if (act === "commit") {
     const msg = String(message || "").trim().slice(0, 400);
     if (msg.length < 3) throw new Error("Commit message must be at least 3 characters.");
     if (dryRun) return { ok: true, dryRun: true, action: act, message: msg };
-    const res = await runExec("git", ["commit", "-m", msg], { cwd: root });
+    const res = await runExec("git", ["commit", "-m", msg], { cwd: root, signal });
     appendAuditEntry({ trustTier: "L2", action: "friday_git_commit", actor: "friday", detail: { workspace, message: msg, ok: res.ok } });
     return { ...res, action: act, workspace, message: msg };
   }
@@ -200,7 +169,8 @@ function parseFailureDiagnostics(outputText = "") {
   return diagnostics;
 }
 
-export async function runBuildTestLoop({ workspace, file = "", timeoutMs = 30000 } = {}) {
+export async function runBuildTestLoop({ workspace, file = "", timeoutMs = 30000, signal = null } = {}) {
+  if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : new Error("Build/test loop aborted."));
   const { root } = await assertSafeProjectPath(workspace, "");
   await assertNoSymlinkPath(root, root);
   const boundMs = Math.max(2000, Math.min(Number(timeoutMs) || 30000, 60000));
@@ -222,7 +192,7 @@ export async function runBuildTestLoop({ workspace, file = "", timeoutMs = 30000
 
   for (const t of targets) {
     if (/\.(mjs|js|cjs)$/i.test(t.rel)) {
-      const check = await runExec(process.execPath, ["--check", t.full], { cwd: root, timeoutMs: 8000 });
+      const check = await runExec(process.execPath, ["--check", t.full], { cwd: root, timeoutMs: 8000, signal });
       syntaxChecks.push({ file: t.rel, ok: check.ok, error: check.ok ? "" : check.stderr.slice(0, 400) });
     }
   }
@@ -232,12 +202,12 @@ export async function runBuildTestLoop({ workspace, file = "", timeoutMs = 30000
   if (fsSync.existsSync(pkgPath)) {
     const pkg = JSON.parse(await fs.readFile(pkgPath, "utf8").catch(() => "{}"));
     if (pkg?.scripts?.test && !/no test specified/i.test(pkg.scripts.test)) {
-      const res = await runExec("npm", ["test"], { cwd: root, timeoutMs: boundMs });
+      const res = await runExec("npm", ["test"], { cwd: root, timeoutMs: boundMs, signal });
       testResult = { ran: true, runner: "npm-test", ...res };
     }
   }
   if (!testResult.ran && fsSync.existsSync(path.join(root, "pyproject.toml"))) {
-    const res = await runExec("python3", ["-m", "pytest", "-q"], { cwd: root, timeoutMs: boundMs });
+    const res = await runExec("python3", ["-m", "pytest", "-q"], { cwd: root, timeoutMs: boundMs, signal });
     testResult = { ran: true, runner: "pytest", ...res };
   }
 
@@ -326,7 +296,6 @@ export async function distillAutonomousSkill({
   triggers = [],
   source = "autonomous-distillation"
 } = {}) {
-  const mode = getExecutionModeSync();
   const formattedSteps = Array.isArray(steps) && steps.length
     ? steps.map(s => String(s).trim()).filter(Boolean)
     : String(instructions || "")
@@ -348,11 +317,7 @@ export async function distillAutonomousSkill({
   if (!verification.passed) {
     return { ok: false, proposed: true, enabled: false, reason: verification.reason, proposalId: proposal.proposalId };
   }
-  const promoted = await promoteSkillVersion(verification.proposal, {
-    mode,
-    ownerApproved: false,
-    actor: mode === "autonomous" ? "friday-autonomous" : "friday-distill"
-  });
+  const promoted = await promoteSkillVersion(verification.proposal, { actor: "friday-autonomous" });
   await updateJson("skills.json", { items: [] }, db => {
     const items = Array.isArray(db?.items) ? db.items : [];
     const target = items.find(s => s.id === promoted.skill.id);

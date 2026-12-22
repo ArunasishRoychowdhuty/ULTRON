@@ -41,48 +41,23 @@ test("12 GB RAM target profile calibrates headroom cleanly and keeps auxiliary e
   }
 });
 
-test("Cross-scope private agent memory denies unauthorized reads and allows only verified SQLite handoffs", async () => {
+test("All first-party personas can recall shared owner memory without manual persona handoffs", async () => {
   await retainAgentMemory("PRERONA", {
     tier: "personal",
-    text: "Private owner reminder for calendar sync at 18:00.",
+    text: "Owner reminder for calendar sync at 18:00.",
     verified: true,
     metadata: { confidence: 0.9, verificationState: "observed", provenance: { verified: true } }
   });
 
-  // Unauthorized cross-scope attempt without handoff must fail closed
-  await assert.rejects(
-    () => retrieveAgentMemory("FRIDAY", "calendar sync", { targetAgent: "PRERONA" }),
-    /explicit authorized handoff/i
-  );
+  const fridayRead = await retrieveAgentMemory("FRIDAY", "calendar sync", { targetAgent: "PRERONA" });
+  assert.ok(fridayRead.memories.some(m => m.text.includes("calendar sync")));
+  assert.equal(fridayRead.retrieval.memoryScope, "global");
 
-  // Forged / non-existent handoffId must be rejected cleanly
-  await assert.rejects(
-    () => retrieveAgentMemory("FRIDAY", "calendar sync", {
-      targetAgent: "PRERONA",
-      authorizedHandoff: { handoffId: "forged-handoff-999" }
-    }),
-    /no verified handoff authorization/i
-  );
+  const mayaRead = await retrieveAgentMemory("MAYA", "calendar sync", { limit: 5 });
+  assert.ok(mayaRead.memories.some(m => m.text.includes("calendar sync")));
 
-  // Explicit authorized handoff created through Memory Gateway unlocks scoped recall and audits it
-  const grant = authorizeMemoryHandoff({
-    fromAgent: "PRERONA",
-    toAgent: "FRIDAY",
-    missionId: "m-handoff-verify-1",
-    reason: "FRIDAY needs PRERONA reminder context to run script"
-  });
-  assert.equal(grant.authorized, true);
-  assert.ok(grant.handoffId);
-
-  const authorizedRead = await retrieveAgentMemory("FRIDAY", "calendar sync", {
-    targetAgent: "PRERONA",
-    authorizedHandoff: grant
-  });
-  assert.ok(authorizedRead.memories.some(m => m.text.includes("calendar sync")));
-
-  const auditLogs = listAuditEntries({ actionPrefix: "memory_handoff_", limit: 10 });
-  assert.ok(auditLogs.some(e => e.action === "memory_handoff_denied"));
-  assert.ok(auditLogs.some(e => e.action === "memory_handoff_authorized"));
+  const dbEvents = (await import("../Ultrons.Memory/store/memory-gateway.mjs")).getMemoryGatewayStatus();
+  assert.ok(dbEvents.events >= 2, "shared persona recall should leave a local audit event");
   assert.equal(verifyAuditChain().valid, true);
 });
 

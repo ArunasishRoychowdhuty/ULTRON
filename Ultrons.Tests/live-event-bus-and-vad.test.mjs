@@ -98,7 +98,7 @@ print(f"VAD_OK onset_ms={onset_ms}")
   assert.match(stdout, /VAD_OK onset_ms=60/);
 });
 
-test("Irreversible Safety Backstop permanently blocks catastrophic shell commands even in autonomous mode", async () => {
+test("Catastrophic Destructive Guard permanently blocks catastrophic shell commands", async () => {
   const { executeTool, toolDefinitions } = await import("../Ultrons.Execution/tools/tools.mjs");
   const names = new Set(toolDefinitions.map(t => t.function?.name));
   assert.equal(names.has("linux_dbus_native"), true);
@@ -106,14 +106,14 @@ test("Irreversible Safety Backstop permanently blocks catastrophic shell command
 
   await assert.rejects(
     () => executeTool("run_shell_command", { command: "rm -rf /", dryRun: true }, { actorRole: "orchestrator" }),
-    /Irreversible Safety Backstop|safety guard/i
+    /Catastrophic Destructive Guard|safety guard/i
   );
   await assert.rejects(
     () => executeTool("run_shell_command", { command: "mkfs.ext4 /dev/sda1", dryRun: true }, { actorRole: "orchestrator" }),
-    /Irreversible Safety Backstop|safety guard/i
+    /Catastrophic Destructive Guard|safety guard/i
   );
   await assert.rejects(
     () => executeTool("run_shell_command", { command: ":(){ :|:& };:", dryRun: true }, { actorRole: "orchestrator" }),
-    /Irreversible Safety Backstop|safety guard/i
+    /Catastrophic Destructive Guard|safety guard/i
   );
 });

@@ -1,0 +1,1772 @@
+{
+  ".github/workflows/ultron-linux-ci.yml": {
+    "mtime": 1797850347.3738627,
+    "seen": 1797911354.7938433,
+    "ast_hash": "1e75bdb862570f796e62ed8b1798c60a",
+    "semantic_hash": "1e75bdb862570f796e62ed8b1798c60a"
+  },
+  "package.json": {
+    "mtime": 1797912414.3684916,
+    "seen": 1797912484.9908075,
+    "ast_hash": "651c02d62cf8f2b229d6a29cfdbb9b86",
+    "semantic_hash": ""
+  },
+  "ultron.sh": {
+    "mtime": 1797305047.293566,
+    "seen": 1797305356.469611,
+    "ast_hash": "c0122198f4df7d546c1ca4575a276f3c",
+    "semantic_hash": ""
+  },
+  "CHANGELOG.md": {
+    "mtime": 1797878592.4239056,
+    "seen": 1797911354.794073,
+    "ast_hash": "08483e742842d89124c84cfb0a1b2ea8",
+    "semantic_hash": ""
+  },
+  "README.md": {
+    "mtime": 1797878592.4239056,
+    "seen": 1797911354.794074,
+    "ast_hash": "ec2f835c55766936680833b52ec78dfa",
+    "semantic_hash": ""
+  },
+  "requirements.txt": {
+    "mtime": 1797175642.9229963,
+    "seen": 1797213339.707252,
+    "ast_hash": "5ee6e8516e62e8c1bf2e158ecfdb665a",
+    "semantic_hash": "5ee6e8516e62e8c1bf2e158ecfdb665a"
+  },
+  "Ultrons.Agents/profiles/ecosystem.json": {
+    "mtime": 1797303108.4534466,
+    "seen": 1797305356.4694672,
+    "ast_hash": "e2bd34e8d97fe9dfeb2d08471c0ad54d",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/profiles/registry.json": {
+    "mtime": 1797231892.2664444,
+    "seen": 1797305356.4694698,
+    "ast_hash": "782417b3005bddd74fff96abbce8c18a",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/skill-macros/agent-skills.mjs": {
+    "mtime": 1797913974.2011805,
+    "seen": 1797914037.6839404,
+    "ast_hash": "2dce3b43806a6fdc897557808a564fb7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/skill-macros/auto-macro-detector.mjs": {
+    "mtime": 1797305047.365712,
+    "seen": 1797305356.4694722,
+    "ast_hash": "518bfe3b8a0f54ade0dc30ec7e9a7c0f",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/skill-macros/macro-compiler.mjs": {
+    "mtime": 1797327241.7018356,
+    "seen": 1797331030.9824493,
+    "ast_hash": "96aa7ff3b9e58c183ac63ac5cf8b1107",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/skill-macros/skill-lifecycle.mjs": {
+    "mtime": 1797911025.7154562,
+    "seen": 1797911354.793871,
+    "ast_hash": "fa4af701249a73a91a2352d31cccefc3",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/knowledge/system-graph.mjs": {
+    "mtime": 1797930600.1872022,
+    "seen": 1797930728.5077112,
+    "ast_hash": "db6e9e3ffbe85524570fc4d9e017a7e4",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/local-llm/hybrid-streamer.mjs": {
+    "mtime": 1797359329.6900642,
+    "seen": 1797360167.4460294,
+    "ast_hash": "201c6b5c9ace3c04c159dff326d8012b",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/local-llm/index.mjs": {
+    "mtime": 1797248837.8041883,
+    "seen": 1797305356.4694884,
+    "ast_hash": "1d794592e77187d511d03e4346ec2475",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/local-llm/probe.mjs": {
+    "mtime": 1797910716.738032,
+    "seen": 1797911354.7938786,
+    "ast_hash": "a160614e0efb8043d3840aef89b1c541",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/local-llm/server-helper.mjs": {
+    "mtime": 1797305047.4161994,
+    "seen": 1797305356.4694903,
+    "ast_hash": "7bc92beaef462200adda875cde6308d6",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/model-router/providers.mjs": {
+    "mtime": 1797910716.7490323,
+    "seen": 1797911354.7938817,
+    "ast_hash": "ca5c19bdaa960572c65c17d9649c7260",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/model-router/specialist-roles.mjs": {
+    "mtime": 1797301326.9195426,
+    "seen": 1797305356.4694917,
+    "ast_hash": "ea4f57d3c7fe2987b357fe5c3793c888",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/orchestrator/adaptive-recovery.mjs": {
+    "mtime": 1797911025.6924562,
+    "seen": 1797911354.7938848,
+    "ast_hash": "e443f354d8180ea26e56daaf40c634c6",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/orchestrator/agent-constitution.mjs": {
+    "mtime": 1797913377.4270341,
+    "seen": 1797913460.4082556,
+    "ast_hash": "1ba005c3a883ef0a16dc10fbe2be48c3",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/orchestrator/agent-handoff.mjs": {
+    "mtime": 1797305047.3444636,
+    "seen": 1797305356.469494,
+    "ast_hash": "88243e7082b30406e9318035ffa06042",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/orchestrator/agent-identity.mjs": {
+    "mtime": 1797913408.727061,
+    "seen": 1797913460.4082596,
+    "ast_hash": "3f9a0333ba93f85f40681e76e0c38fb4",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/orchestrator/agent-registry.mjs": {
+    "mtime": 1797913959.6941516,
+    "seen": 1797914037.6839554,
+    "ast_hash": "3ffbb5a5be3928b4766512521b1beddb",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/orchestrator/agents.mjs": {
+    "mtime": 1797913959.6711516,
+    "seen": 1797914037.6839561,
+    "ast_hash": "f1882e175c60b6bbed07a61797263441",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/orchestrator/core-tools.mjs": {
+    "mtime": 1797913914.3000617,
+    "seen": 1797914037.6839578,
+    "ast_hash": "f524f074d73c5663cfae232e56acebd1",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/orchestrator/ecosystem-mission.mjs": {
+    "mtime": 1797913355.3060186,
+    "seen": 1797913460.4082694,
+    "ast_hash": "de3009227ea6d9ee4a8db9a9ecbc50a8",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/orchestrator/fast-command-router.mjs": {
+    "mtime": 1797396937.2846897,
+    "seen": 1797398137.6363254,
+    "ast_hash": "75d031cbf90582d3ad0134c73358952b",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/orchestrator/goal-dag-planner.mjs": {
+    "mtime": 1797876668.8065789,
+    "seen": 1797911354.793899,
+    "ast_hash": "54b7cbef08f5c7217186e5aea65caf80",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/orchestrator/goal-workflow.mjs": {
+    "mtime": 1797876668.8071544,
+    "seen": 1797911354.7939003,
+    "ast_hash": "5949a1b0d2beaf51d8ba129dfee95356",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/orchestrator/prerona-companion.mjs": {
+    "mtime": 1797913322.2199955,
+    "seen": 1797913460.4082801,
+    "ast_hash": "997f405c33c442cf068ba55e55f279fc",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/orchestrator/task-router.mjs": {
+    "mtime": 1797876870.7424176,
+    "seen": 1797911354.7939045,
+    "ast_hash": "60159811fe55f9afe7a4624a3282ab5c",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/runtime/agent-event-bus.mjs": {
+    "mtime": 1797326750.2852101,
+    "seen": 1797331030.982482,
+    "ast_hash": "70f3a80b1b91f4f4db0cad8439e8a529",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/runtime/agent-runtime-manager.mjs": {
+    "mtime": 1797930003.1171365,
+    "seen": 1797930728.5077584,
+    "ast_hash": "9e21fac2ac9b081ada899d07daafc52e",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/runtime/brain-queue.mjs": {
+    "mtime": 1797331977.6201282,
+    "seen": 1797334085.9956841,
+    "ast_hash": "2aaf7d0110c90f05d547000bfafca575",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/runtime/conversation-store.mjs": {
+    "mtime": 1797840606.7608457,
+    "seen": 1797911354.7939107,
+    "ast_hash": "955ef9ea1419048b6032c1ddd4937951",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/runtime/gateway.mjs": {
+    "mtime": 1797876949.8769662,
+    "seen": 1797911354.7939122,
+    "ast_hash": "2ea536e503a176c017801b39195a348a",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/runtime/task-dispatcher.mjs": {
+    "mtime": 1797301326.9165425,
+    "seen": 1797305356.4695077,
+    "ast_hash": "83eabcd28398e2deac83c51cc537ba3c",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/app-adapters/adapters.mjs": {
+    "mtime": 1797877113.218392,
+    "seen": 1797911354.793915,
+    "ast_hash": "cbd9462c28caafa9150920988150dcbb",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/app-adapters/desktop-control.mjs": {
+    "mtime": 1797876668.8148506,
+    "seen": 1797911354.7939167,
+    "ast_hash": "3d6927e1b27ff95956bfa87a8b7152e5",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/desktop/companion.mjs": {
+    "mtime": 1797305047.3272753,
+    "seen": 1797305356.46951,
+    "ast_hash": "e111c26be469990668efaf78dddfa7c0",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/desktop/native-client.mjs": {
+    "mtime": 1797930003.0691366,
+    "seen": 1797930728.5077732,
+    "ast_hash": "261d58106d57988140f7e67dc8148b5f",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/code-engine/bridge.mjs": {
+    "mtime": 1797930003.1451364,
+    "seen": 1797930728.507775,
+    "ast_hash": "b81c01908910dc6dce78875ac63ddb86",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/voice-engine/linux_mic_capture.py": {
+    "mtime": 1797398382.2122285,
+    "seen": 1797398439.43034,
+    "ast_hash": "b3cdef0b79a1f2a5b01cc6ea1e14527b",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/voice-engine/tests/test_single_brain_stt_policy.py": {
+    "mtime": 1797176983.743235,
+    "seen": 1797305356.46952,
+    "ast_hash": "2a3378245ebf19c8be6ca0bcff61b6aa",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/missions/mission-supervisor.mjs": {
+    "mtime": 1797877212.0970385,
+    "seen": 1797911354.7939413,
+    "ast_hash": "7bbf63a1c63dc8c22d00a2c4956836b6",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/system/autopilot-scheduler.mjs": {
+    "mtime": 1797400199.9655678,
+    "seen": 1797911354.7939422,
+    "ast_hash": "eb7f593175a43bbb1c014383910e0c24",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/system/daily-os-tools.mjs": {
+    "mtime": 1797877113.2178733,
+    "seen": 1797911354.7939434,
+    "ast_hash": "d805de522759af0e8a33d30731541fa4",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/system/linux-manager.mjs": {
+    "mtime": 1797876597.929435,
+    "seen": 1797911354.7939472,
+    "ast_hash": "bbb8c97b4d134cb462e7bb88654bffc0",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/system/proactive-engine.mjs": {
+    "mtime": 1797400203.3365693,
+    "seen": 1797911354.7939491,
+    "ast_hash": "f5167ee21f124c2b0b2b12156c409460",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/system/process-monitor.mjs": {
+    "mtime": 1797398312.2780201,
+    "seen": 1797398439.4303496,
+    "ast_hash": "1724bf1d805ac075571a6c73a7787a06",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/tools/browser-automation.mjs": {
+    "mtime": 1797400244.638478,
+    "seen": 1797911354.7939532,
+    "ast_hash": "49a711521b4046eafdf2989dc7332465",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/tools/diff.mjs": {
+    "mtime": 1797398311.9770212,
+    "seen": 1797398439.4303522,
+    "ast_hash": "4ae8c475a47b26099974e9d8505f6e42",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/tools/execution-contract.mjs": {
+    "mtime": 1797840621.688117,
+    "seen": 1797911354.793956,
+    "ast_hash": "37b5cc632af675269a5cff507e3b2f81",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/tools/friday-engineering.mjs": {
+    "mtime": 1797876560.454605,
+    "seen": 1797911354.7939565,
+    "ast_hash": "81df3fe16f72a92ae7e694f3afab5958",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/tools/maya-web-intel.mjs": {
+    "mtime": 1797393501.1247795,
+    "seen": 1797393680.4864912,
+    "ast_hash": "6b4a0b32e3a21791226eae91acbc0426",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/tools/native-and-agy.mjs": {
+    "mtime": 1797930003.0871365,
+    "seen": 1797930728.5078695,
+    "ast_hash": "e07ffe23195b01092d0100720d3396bb",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/tools/postcondition-verifiers.mjs": {
+    "mtime": 1797910912.7703013,
+    "seen": 1797911354.7939608,
+    "ast_hash": "32842bf2aba9e7395a8346c1993fb4d6",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/tools/tools.mjs": {
+    "mtime": 1797913914.2820618,
+    "seen": 1797914037.6840127,
+    "ast_hash": "d983d58a9fb79e2cd1e99ea3a707f3d3",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/voice/voice-service.mjs": {
+    "mtime": 1797876668.813768,
+    "seen": 1797911354.7939622,
+    "ast_hash": "952a1c8fbe17876eaf1f2de363ac34de",
+    "semantic_hash": ""
+  },
+  "Ultrons.Interface/control-center/server/http-utils.mjs": {
+    "mtime": 1797400374.1417196,
+    "seen": 1797911354.7939632,
+    "ast_hash": "244b30c357960a65ce3d9a223890857d",
+    "semantic_hash": ""
+  },
+  "Ultrons.Interface/control-center/server/routes/bridges.mjs": {
+    "mtime": 1797876269.2870777,
+    "seen": 1797911354.7939641,
+    "ast_hash": "9463c020e46ded2e267f8b3773498a24",
+    "semantic_hash": ""
+  },
+  "Ultrons.Interface/control-center/server/routes/changes.mjs": {
+    "mtime": 1797876949.8784175,
+    "seen": 1797911354.7939649,
+    "ast_hash": "e4414204ec1d8421fb0a29b77b244dd3",
+    "semantic_hash": ""
+  },
+  "Ultrons.Interface/control-center/server/routes/computer.mjs": {
+    "mtime": 1797876028.7458594,
+    "seen": 1797911354.7939656,
+    "ast_hash": "cfdc1cd6802ac69e5603ec3582bafd93",
+    "semantic_hash": ""
+  },
+  "Ultrons.Interface/control-center/server/routes/missions-and-skills.mjs": {
+    "mtime": 1797876949.878103,
+    "seen": 1797911354.7939665,
+    "ast_hash": "81681e8af0da347b0c9f5f87b2424dfa",
+    "semantic_hash": ""
+  },
+  "Ultrons.Interface/control-center/server/server.mjs": {
+    "mtime": 1797910912.7553012,
+    "seen": 1797911354.7939677,
+    "ast_hash": "1c39c54b87c7972ef5ff14377b8f079d",
+    "semantic_hash": ""
+  },
+  "Ultrons.Interface/control-center/web/app.js": {
+    "mtime": 1797876870.7616403,
+    "seen": 1797911354.7939684,
+    "ast_hash": "d88478529d9a25262847010799cd601d",
+    "semantic_hash": ""
+  },
+  "Ultrons.Interface/control-center/web/ecosystem-ui.js": {
+    "mtime": 1797311246.6064415,
+    "seen": 1797320484.2360115,
+    "ast_hash": "d85729738ecbc628337462379cf7f9f9",
+    "semantic_hash": ""
+  },
+  "Ultrons.Interface/control-center/web/style.css": {
+    "mtime": 1797303174.3335726,
+    "seen": 1797305356.46954,
+    "ast_hash": "60b7ced2e6446d2c9b7b7e15664c4d50",
+    "semantic_hash": ""
+  },
+  "Ultrons.Interface/desktop-ui/ultron_minimal.py": {
+    "mtime": 1797305047.3195395,
+    "seen": 1797305356.4695415,
+    "ast_hash": "ccdeea456225e74fd82382607a680ef2",
+    "semantic_hash": ""
+  },
+  "Ultrons.Memory/store/memory-db.mjs": {
+    "mtime": 1797911287.016809,
+    "seen": 1797911354.793972,
+    "ast_hash": "a168d4444e8700f1f4641cd8a6ce533a",
+    "semantic_hash": ""
+  },
+  "Ultrons.Memory/store/memory-gateway.mjs": {
+    "mtime": 1797911286.979809,
+    "seen": 1797911354.7939727,
+    "ast_hash": "2961b76c15eb9b99612de17c1b9cc8e5",
+    "semantic_hash": ""
+  },
+  "Ultrons.Memory/store/mode-policy.mjs": {
+    "mtime": 1797875960.6886024,
+    "seen": 1797911354.7939737,
+    "ast_hash": "762fae84a45a02abc5a98dadf696f9fc",
+    "semantic_hash": ""
+  },
+  "Ultrons.Memory/store/owner-profile.mjs": {
+    "mtime": 1797175642.931996,
+    "seen": 1797305356.4695454,
+    "ast_hash": "d10647466a9972f52e04311f194c94a7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Memory/store/store.mjs": {
+    "mtime": 1797911025.6444561,
+    "seen": 1797911354.7939756,
+    "ast_hash": "98215e3008898d0e07a6504fa9e5269f",
+    "semantic_hash": ""
+  },
+  "Ultrons.Memory/store/vector-memory.mjs": {
+    "mtime": 1797855011.1008067,
+    "seen": 1797911354.7939765,
+    "ast_hash": "6e53cf5bbb49ae08acdb813a91ab61f0",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/check-health.sh": {
+    "mtime": 1797305737.8346486,
+    "seen": 1797305784.602006,
+    "ast_hash": "018918dc6d564c5df7371e24567062b0",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/install-systemd-service.sh": {
+    "mtime": 1797308398.5576527,
+    "seen": 1797320484.2360342,
+    "ast_hash": "6d9317d4bc5ab6984c8ddc0704aaf8a3",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/launch-desktop-ui.sh": {
+    "mtime": 1797359442.4903789,
+    "seen": 1797360167.446149,
+    "ast_hash": "66fc03b43163bc5c0303caafb49d125a",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/podman-sandbox.sh": {
+    "mtime": 1797305745.18366,
+    "seen": 1797305784.6020088,
+    "ast_hash": "d0d43eca81959c12a2704dfbfb33f2d9",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/preflight.sh": {
+    "mtime": 1797305737.8276486,
+    "seen": 1797305784.6020095,
+    "ast_hash": "8be43aee742fb6f6b23657faa39274f9",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/restart-ultron.sh": {
+    "mtime": 1797176521.9087632,
+    "seen": 1797305356.4695516,
+    "ast_hash": "4bbe9f82fc1e86718df96ddb7928f867",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/run-python-tests.mjs": {
+    "mtime": 1797369667.525966,
+    "seen": 1797393680.4865317,
+    "ast_hash": "11db538971630983cf015379008acb66",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/setup-ubuntu-control.sh": {
+    "mtime": 1797312877.3299222,
+    "seen": 1797320484.2360446,
+    "ast_hash": "21092c861ca71dc8ebb2c799e5613001",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/start-ultron.sh": {
+    "mtime": 1797305737.8146486,
+    "seen": 1797305784.602013,
+    "ast_hash": "bada4a4309119086cac40e089748b414",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/stop-ultron.sh": {
+    "mtime": 1797305737.8216486,
+    "seen": 1797305784.602014,
+    "ast_hash": "00533f1f6c21aa71a72bec1f4a27c4a5",
+    "semantic_hash": ""
+  },
+  "Ultrons.Security/policy/index.mjs": {
+    "mtime": 1797875960.6876025,
+    "seen": 1797911354.7940023,
+    "ast_hash": "4611e8bcce1da4d7285e1444a6fe7461",
+    "semantic_hash": ""
+  },
+  "Ultrons.Security/policy/mode-store.mjs": {
+    "mtime": 1797875960.6886024,
+    "seen": 1797911354.7940032,
+    "ast_hash": "f841eacbb05c2053936acf4faebe1e2a",
+    "semantic_hash": ""
+  },
+  "Ultrons.Security/policy/policy-engine.mjs": {
+    "mtime": 1797877182.9243093,
+    "seen": 1797911354.794004,
+    "ast_hash": "5631d88fc9661c87bcde08998d58246c",
+    "semantic_hash": ""
+  },
+  "Ultrons.Security/privileged/privileged-broker.mjs": {
+    "mtime": 1797876977.3749413,
+    "seen": 1797911354.794005,
+    "ast_hash": "cd286d82f3d6120ab1d4308388437141",
+    "semantic_hash": ""
+  },
+  "Ultrons.Security/privileged/privileged-operations.mjs": {
+    "mtime": 1797876977.375317,
+    "seen": 1797911354.7940059,
+    "ast_hash": "11b7052d7df36aa1bba9736e0c2bb897",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/adaptive-recovery.test.mjs": {
+    "mtime": 1797877536.6498404,
+    "seen": 1797911354.7940075,
+    "ast_hash": "38be78f5d1f8a4b574f3bf8c1ef518fe",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/agent-constitution.test.mjs": {
+    "mtime": 1797913392.6730447,
+    "seen": 1797913460.4084961,
+    "ast_hash": "a2990daf134378d7d60111ee1315da01",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/agent-pipeline.test.mjs": {
+    "mtime": 1797877536.6188402,
+    "seen": 1797911354.7940094,
+    "ast_hash": "e745f313e4a4239de80c9803069f458a",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/agent-registry.test.mjs": {
+    "mtime": 1797877212.0991802,
+    "seen": 1797911354.7940102,
+    "ast_hash": "9256d5f67257637c8ef882a9f2dca547",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/approval-flow.test.mjs": {
+    "mtime": 1797877933.2698658,
+    "seen": 1797911354.794011,
+    "ast_hash": "df768f2f035aa4387f52a477cb5295db",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/auto-macro-proactive.test.mjs": {
+    "mtime": 1797305047.425813,
+    "seen": 1797305356.4695652,
+    "ast_hash": "3d9509fa8ae2ed93e008c18269de7c4b",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/autonomous-5agent-team.test.mjs": {
+    "mtime": 1797930061.1789408,
+    "seen": 1797930728.507976,
+    "ast_hash": "4c3d3152a69dabefdf9f76e78715acfb",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/autonomy-envelope.test.mjs": {
+    "mtime": 1797877890.330863,
+    "seen": 1797911354.7940145,
+    "ast_hash": "c67dc504ec569bb5072211f2aa138912",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/browser-automation.test.mjs": {
+    "mtime": 1797305047.4279025,
+    "seen": 1797305356.4695675,
+    "ast_hash": "b3f0c6210fc524dec717a11beaf68a9b",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/control-center-v2.test.mjs": {
+    "mtime": 1797877643.353847,
+    "seen": 1797911354.794018,
+    "ast_hash": "ef9ce04f7f1cfa2c4b910f9e59253b93",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/daily-os-tools.test.mjs": {
+    "mtime": 1797877700.5308506,
+    "seen": 1797911354.7940187,
+    "ast_hash": "de3a90730d21f99d90f225476ae09a5e",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/desktop-app-control.test.mjs": {
+    "mtime": 1797877643.324847,
+    "seen": 1797911354.79402,
+    "ast_hash": "c5b288435467807be1583e49710b1593",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/dual-mode.test.mjs": {
+    "mtime": 1797877933.2788656,
+    "seen": 1797911354.7940207,
+    "ast_hash": "3886c52a7f7bb28aaada688a9f7115aa",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/ecosystem-v5.test.mjs": {
+    "mtime": 1797877643.324847,
+    "seen": 1797911354.7940216,
+    "ast_hash": "3cc5040a72b2943ec8dfe4e0f4deb164",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/execution-contract.test.mjs": {
+    "mtime": 1797841499.9848905,
+    "seen": 1797911354.7940223,
+    "ast_hash": "a90d79387875622d6f1ebac02e14c248",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/full-30-upgrades-e2e.test.mjs": {
+    "mtime": 1797878074.5718746,
+    "seen": 1797911354.7940233,
+    "ast_hash": "0f42bc66a7d32872cfe4e8c44c1aedd6",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/goal-dag-planner.test.mjs": {
+    "mtime": 1797877536.6188402,
+    "seen": 1797911354.794024,
+    "ast_hash": "6e3b70727a7b4880357ed1dd2e787a9f",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/goal-profile-upgrade.test.mjs": {
+    "mtime": 1797305047.4329655,
+    "seen": 1797305356.4695742,
+    "ast_hash": "31092eece8401045ffe44e0ee1ca99b5",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/hindsight-memory.test.mjs": {
+    "mtime": 1797854902.6557772,
+    "seen": 1797911354.794026,
+    "ast_hash": "5c522b1674e3842fcc53937f0af1674e",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/hybrid-streamer.test.mjs": {
+    "mtime": 1797305047.4337902,
+    "seen": 1797305356.4695756,
+    "ast_hash": "09353b390646795dd18d26e21a85d346",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/linux-secrets.test.mjs": {
+    "mtime": 1797305047.434057,
+    "seen": 1797305356.4695764,
+    "ast_hash": "4f2a11a3784538f442ceb8f3ee20225a",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/live-replanner.test.mjs": {
+    "mtime": 1797305047.4344354,
+    "seen": 1797305356.4695773,
+    "ast_hash": "95f50adfb8226e9bef327adc86804567",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/local-llm.test.mjs": {
+    "mtime": 1797877536.6228402,
+    "seen": 1797911354.7940304,
+    "ast_hash": "65ea616bd944da84b7add7215f6c7080",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/macro-optimizer.test.mjs": {
+    "mtime": 1797877536.6558402,
+    "seen": 1797911354.7940311,
+    "ast_hash": "4d1b41f1eec6ff23b6ba5809c6dd2cce",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/memory-db.test.mjs": {
+    "mtime": 1797369734.389645,
+    "seen": 1797393680.4865878,
+    "ast_hash": "9fd4d1c9899b6ab859dfef22477fa10f",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/memory-gateway.test.mjs": {
+    "mtime": 1797855631.3144124,
+    "seen": 1797911354.794034,
+    "ast_hash": "4c4e9e0ed93408563fa99fe2466b2c08",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/memory-migration.test.mjs": {
+    "mtime": 1797305047.4373164,
+    "seen": 1797305356.469581,
+    "ast_hash": "59880585907529866b7ca44acc698f2a",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/model-lifecycle.test.mjs": {
+    "mtime": 1797305047.437472,
+    "seen": 1797305356.4695814,
+    "ast_hash": "398ae64cb44f5f92d7dc2d5088839414",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/native-client.test.mjs": {
+    "mtime": 1797930061.1449409,
+    "seen": 1797930728.5080256,
+    "ast_hash": "6632294c565bed050c75d61cdc7b8a26",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/orchestrator-v2.test.mjs": {
+    "mtime": 1797877536.6498404,
+    "seen": 1797911354.7940383,
+    "ast_hash": "edf4e49e6e7d503d71bb26b9226d8dc6",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/policy-mode.test.mjs": {
+    "mtime": 1797877975.9518683,
+    "seen": 1797911354.7940412,
+    "ast_hash": "b92561667135f65e75dd735a831e45a2",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/privileged-operations.test.mjs": {
+    "mtime": 1797877944.9188664,
+    "seen": 1797911354.7940419,
+    "ast_hash": "3acfeaf6e15c2bba9d068a5fd94b5316",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/process-monitor.test.mjs": {
+    "mtime": 1797305047.439975,
+    "seen": 1797305356.4695852,
+    "ast_hash": "dda1d8cabebf6aca13e1f0b876c35017",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/self-test.mjs": {
+    "mtime": 1797908155.6395469,
+    "seen": 1797911354.7940435,
+    "ast_hash": "c619df6acc42aa3f162ed7878141fa29",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/skill-lifecycle.test.mjs": {
+    "mtime": 1797877652.9678476,
+    "seen": 1797911354.7940445,
+    "ast_hash": "de220a4e9f7391540b3e9d1c537c6315",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/specialist-roles.test.mjs": {
+    "mtime": 1797305047.4411204,
+    "seen": 1797305356.4695876,
+    "ast_hash": "9d60304ac9fca3183574852beba1f1a0",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/system-bridge.test.mjs": {
+    "mtime": 1797305047.4413526,
+    "seen": 1797305356.4695883,
+    "ast_hash": "2919a827225e3db6bdb5ec299429ad8f",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/system-graph.test.mjs": {
+    "mtime": 1797930600.1982024,
+    "seen": 1797930728.5080452,
+    "ast_hash": "ed96c7bc6081e290849ba7197d99ae66",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/system-mission-runtime.test.mjs": {
+    "mtime": 1797930391.1628287,
+    "seen": 1797930728.508047,
+    "ast_hash": "12495435a4cd6638e9497a1a7dbfe451",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/task-agent-permissions.test.mjs": {
+    "mtime": 1797877212.0995214,
+    "seen": 1797911354.794049,
+    "ast_hash": "b3765ac6f9ade83eb1de8303ce06ef11",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/task-brain-queue-orchestration.test.mjs": {
+    "mtime": 1797305047.443396,
+    "seen": 1797305356.4695914,
+    "ast_hash": "68b422cd04105ec2706cae70448ce680",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/task-coding-sandbox.test.mjs": {
+    "mtime": 1797877643.3258471,
+    "seen": 1797911354.7940505,
+    "ast_hash": "a9df126800032dbaf35147561375a416",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/task-desktop-actor-and-memory-handoff.test.mjs": {
+    "mtime": 1797854906.9577785,
+    "seen": 1797911354.7940514,
+    "ast_hash": "b3037c47db4843d989312a03652f6c17",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/task-execution-modes.test.mjs": {
+    "mtime": 1797877890.330863,
+    "seen": 1797911354.7940521,
+    "ast_hash": "e84c7a69cbae8d354bf6467418fab3a5",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/task-jarvis-system-monitor.test.mjs": {
+    "mtime": 1797930583.2401981,
+    "seen": 1797930728.5080576,
+    "ast_hash": "967a766642732f09e00bf4b5102d21e1",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/task-linux-desktop-control.test.mjs": {
+    "mtime": 1797877643.3258471,
+    "seen": 1797911354.794054,
+    "ast_hash": "8def6cbd50b1437ed1dd143f18ace731",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/task-memory-lifecycle.test.mjs": {
+    "mtime": 1797855048.606817,
+    "seen": 1797911354.794055,
+    "ast_hash": "8d78cdfbc9c576aef6fc5cb6d5b6b3bc",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/task-mission-recovery.test.mjs": {
+    "mtime": 1797305047.4452999,
+    "seen": 1797305356.4695964,
+    "ast_hash": "6483fcdb486ab2b5835c1824bb4c6c3e",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/task-prerona-conversation.test.mjs": {
+    "mtime": 1797913392.788045,
+    "seen": 1797913460.4086008,
+    "ast_hash": "f6239156281e3b670a39e2143c3986b2",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/task-security-audit-telemetry.test.mjs": {
+    "mtime": 1797305047.4456558,
+    "seen": 1797305356.469598,
+    "ast_hash": "fe8295d2996aa860b2b51da4bbf33993",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/task-self-improvement-skills.test.mjs": {
+    "mtime": 1797877643.3258471,
+    "seen": 1797911354.7940586,
+    "ast_hash": "5d0e6e2fe0d62b496ff4d5b445915e82",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/task-web-research-maya.test.mjs": {
+    "mtime": 1797305047.4460862,
+    "seen": 1797305356.4696014,
+    "ast_hash": "1db193830b0aadd7bb3dbfa0ccda6bd7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/ten-tasks-suite.test.mjs": {
+    "mtime": 1797305047.4471436,
+    "seen": 1797305356.469602,
+    "ast_hash": "96cdb57a8aaecb4c7dfdd7396fe8da9e",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/three-layer-agent-identities.test.mjs": {
+    "mtime": 1797913392.7350447,
+    "seen": 1797913460.40861,
+    "ast_hash": "5e6b3b87133e3ffb9521e6b44e22462b",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/tool-postconditions.test.mjs": {
+    "mtime": 1797305047.4480495,
+    "seen": 1797305356.4696035,
+    "ast_hash": "260b3e63cdb2226ae5537d7f86a1320f",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/v2-architecture.test.mjs": {
+    "mtime": 1797877212.0987642,
+    "seen": 1797911354.7940645,
+    "ast_hash": "92c86dd2699cff79f41f425aea1579d3",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/v2-upgrade-integration.test.mjs": {
+    "mtime": 1797878096.722876,
+    "seen": 1797911354.7940657,
+    "ast_hash": "e377dafbab85a0e6666911df46dcc44c",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/voice-capture.test.mjs": {
+    "mtime": 1797305047.4496937,
+    "seen": 1797305356.4696057,
+    "ast_hash": "d91ff44d0f1b301f7b9979d470b15360",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/warm-model-reuse.test.mjs": {
+    "mtime": 1797305047.4499743,
+    "seen": 1797305356.4696064,
+    "ast_hash": "82a068f2693e171e25af5be91bcb9072",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/wayland-desktop.test.mjs": {
+    "mtime": 1797930115.3057585,
+    "seen": 1797930728.5080907,
+    "ast_hash": "7ae7274a9d97210aeb99b6d26d786e8a",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/profiles/coding/AGENT.md": {
+    "mtime": 1797913974.0641801,
+    "seen": 1797914037.684127,
+    "ast_hash": "9cccad7d252b79750b89f05e58dead24",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/profiles/computer/AGENT.md": {
+    "mtime": 1797913974.1601803,
+    "seen": 1797914037.684128,
+    "ast_hash": "29196a9348d8f72fe462c90b78bb372d",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/profiles/daily/AGENT.md": {
+    "mtime": 1797913974.1801803,
+    "seen": 1797914037.6841288,
+    "ast_hash": "6a3150e5f45b78e9e02b56c650c80489",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/profiles/memory/AGENT.md": {
+    "mtime": 1797369667.7049687,
+    "seen": 1797393680.4866633,
+    "ast_hash": "9eb50de8f184d46d991ef0fa47f9e131",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/profiles/orchestrator/AGENT.md": {
+    "mtime": 1797878515.0999022,
+    "seen": 1797911354.7940793,
+    "ast_hash": "41ee62f7e82bfb72e7a58b0bf4840068",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/profiles/planner/AGENT.md": {
+    "mtime": 1797913974.0971801,
+    "seen": 1797914037.6841311,
+    "ast_hash": "7221e492e8a573d53279a42bd5e83e24",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/profiles/recovery/AGENT.md": {
+    "mtime": 1797913974.04218,
+    "seen": 1797914037.684132,
+    "ast_hash": "408ab8e4e3485324e0ea8fd139383895",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/profiles/research/AGENT.md": {
+    "mtime": 1797302261.4871738,
+    "seen": 1797305356.4696207,
+    "ast_hash": "c7db6bb14d1fa626b4f0094e75e78bcb",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/profiles/system/AGENT.md": {
+    "mtime": 1797913974.0281801,
+    "seen": 1797914037.6841335,
+    "ast_hash": "3d4e07810b9b4f9803ad109ad2d69f62",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/profiles/verifier/AGENT.md": {
+    "mtime": 1797913974.1181803,
+    "seen": 1797914037.6841345,
+    "ast_hash": "38257009b646ec48651177174c7c5418",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/profiles/vision/AGENT.md": {
+    "mtime": 1797913974.1391802,
+    "seen": 1797914037.6841352,
+    "ast_hash": "27de259c85cc9df972d4102d5b49c9d4",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/profiles/web/AGENT.md": {
+    "mtime": 1797302261.469174,
+    "seen": 1797305356.4696238,
+    "ast_hash": "fb121824c8f2dd807ba96a706e0265bf",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/skills/engineering/SKILL.md": {
+    "mtime": 1797913974.2291803,
+    "seen": 1797914037.6841369,
+    "ast_hash": "6c13ccfde0274ec07ead7a08c57cdc36",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/skills/friday/SKILL.md": {
+    "mtime": 1797878500.1879013,
+    "seen": 1797911354.794087,
+    "ast_hash": "a03bcb3f7ca5d563e785f23a709bd7e3",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/skills/jarvis/SKILL.md": {
+    "mtime": 1797913974.2551804,
+    "seen": 1797914037.6841388,
+    "ast_hash": "b225f2d8927b679d5675d88f8b94480f",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/skills/maya/SKILL.md": {
+    "mtime": 1797878500.1999013,
+    "seen": 1797911354.7940886,
+    "ast_hash": "9856448ac705f3a01918bcf42a390475",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/skills/prerona/SKILL.md": {
+    "mtime": 1797913355.1520185,
+    "seen": 1797913460.4086735,
+    "ast_hash": "b3f459071ddb7b1fd233d2df41bd2abe",
+    "semantic_hash": ""
+  },
+  "Ultrons.Agents/skills/ultron/SKILL.md": {
+    "mtime": 1797269213.4622574,
+    "seen": 1797305356.469631,
+    "ast_hash": "904814834b4abd109625bbee589685ce",
+    "semantic_hash": ""
+  },
+  "Ultrons.Architecture/ARCHITECTURE.md": {
+    "mtime": 1797878422.584897,
+    "seen": 1797911354.7940915,
+    "ast_hash": "a03dd07ca4e758602be1c25dfc7ca77a",
+    "semantic_hash": ""
+  },
+  "Ultrons.Architecture/docs/2d-app-control.md": {
+    "mtime": 1797175642.9399962,
+    "seen": 1797305356.4696326,
+    "ast_hash": "c485e4ce5484a65a1b35c04221e68d5b",
+    "semantic_hash": ""
+  },
+  "Ultrons.Architecture/docs/README.md": {
+    "mtime": 1797878422.567897,
+    "seen": 1797911354.7940936,
+    "ast_hash": "1b26bc0b18d896e56d14219184c2e835",
+    "semantic_hash": ""
+  },
+  "Ultrons.Architecture/docs/adaptive-recovery.md": {
+    "mtime": 1797878569.6829045,
+    "seen": 1797911354.7940965,
+    "ast_hash": "0ea2e0fb646df5ab76d487c05d0fce80",
+    "semantic_hash": ""
+  },
+  "Ultrons.Architecture/docs/feature-merge.md": {
+    "mtime": 1797878500.2089014,
+    "seen": 1797911354.7940972,
+    "ast_hash": "55912d51b275d9f54ca70082d393e713",
+    "semantic_hash": ""
+  },
+  "Ultrons.Architecture/docs/full-operator-architecture.md": {
+    "mtime": 1797878551.1509037,
+    "seen": 1797911354.7940981,
+    "ast_hash": "95a9abe76855bae7db1b86e788748470",
+    "semantic_hash": ""
+  },
+  "Ultrons.Architecture/docs/install-linux.md": {
+    "mtime": 1797878500.1859014,
+    "seen": 1797911354.7940989,
+    "ast_hash": "74e8103cd07cae8bc474f22f17ca37e6",
+    "semantic_hash": ""
+  },
+  "Ultrons.Architecture/docs/privileged-bridges.md": {
+    "mtime": 1797878569.6999044,
+    "seen": 1797911354.7941,
+    "ast_hash": "82079efc83a7d7576687c7e9a91c62a3",
+    "semantic_hash": ""
+  },
+  "Ultrons.Architecture/docs/roadmaps/ULTRON-V2-MASTER-UPGRADE.md": {
+    "mtime": 1797878569.6959045,
+    "seen": 1797911354.794101,
+    "ast_hash": "6ed5f6a4a32b3387465974fd73413a4b",
+    "semantic_hash": ""
+  },
+  "Ultrons.Architecture/docs/start-here-bn.md": {
+    "mtime": 1797878569.6809044,
+    "seen": 1797911354.7941017,
+    "ast_hash": "df1acc5f3a70629a84877038e8f99014",
+    "semantic_hash": ""
+  },
+  "Ultrons.Architecture/docs/system-brain.md": {
+    "mtime": 1797878569.6809044,
+    "seen": 1797911354.7941027,
+    "ast_hash": "6a50ca898973b38c0c2eca9109853852",
+    "semantic_hash": ""
+  },
+  "Ultrons.Architecture/docs/third-party-runtimes.md": {
+    "mtime": 1797305047.3938968,
+    "seen": 1797305356.4696436,
+    "ast_hash": "c5a44ae1021873d93a6e17d1e027ddd8",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/config/README.md": {
+    "mtime": 1797175642.9289963,
+    "seen": 1797305356.4696445,
+    "ast_hash": "d0c2720dd0beed5187fb16019402dbde",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/local-llm/README.md": {
+    "mtime": 1797305047.4142258,
+    "seen": 1797305356.4696453,
+    "ast_hash": "8c4f084b6959d6275e179c630de3e370",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/code-engine/README.md": {
+    "mtime": 1797878422.574897,
+    "seen": 1797911354.7941065,
+    "ast_hash": "bd48e9b4d416e76ffb1a9ed053e0090a",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/voice-engine/README.md": {
+    "mtime": 1797176983.7722352,
+    "seen": 1797305356.469649,
+    "ast_hash": "065c5ad97d73fda7579bb85c872caebd",
+    "semantic_hash": ""
+  },
+  "Ultrons.Interface/control-center/web/index.html": {
+    "mtime": 1797876870.753812,
+    "seen": 1797911354.7941084,
+    "ast_hash": "3023e2173dcb34594d2f1f9c71b3f846",
+    "semantic_hash": ""
+  },
+  "Ultrons.Memory/AGENT_MEMORY.md": {
+    "mtime": 1797878551.1509037,
+    "seen": 1797911354.7941093,
+    "ast_hash": "088de8a8b6c6c3f934c9b4cffed08af4",
+    "semantic_hash": ""
+  },
+  "Ultrons.Memory/MEMORY.md": {
+    "mtime": 1797878551.1539037,
+    "seen": 1797911354.7941103,
+    "ast_hash": "d4a275c467fd95324a5327b3c7470a8f",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/AGENTS.md": {
+    "mtime": 1797175643.0340974,
+    "seen": 1797305356.4696555,
+    "ast_hash": "73db99ecf507a1b8c13a9d462cfd4c61",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/README.md": {
+    "mtime": 1797175643.0341458,
+    "seen": 1797305356.4696562,
+    "ast_hash": "c5c57e55281c1d8c7bbbabdff9d841ba",
+    "semantic_hash": ""
+  },
+  "Ultrons.Security/README.md": {
+    "mtime": 1797876977.37428,
+    "seen": 1797911354.7941244,
+    "ast_hash": "8aaebeb630b7e6222f9966906c70bfbe",
+    "semantic_hash": ""
+  },
+  "Ultrons.Security/security.md": {
+    "mtime": 1797876977.3745396,
+    "seen": 1797911354.794125,
+    "ast_hash": "85a2ee59cdcf50da3f5d41875aea0546",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/system/os-event-daemon.mjs": {
+    "mtime": 1797398312.1930203,
+    "seen": 1797398439.4303477,
+    "ast_hash": "423f8ff8ab454e192973c55cb8971520",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/autonomous-agent-message-consumer.test.mjs": {
+    "mtime": 1797308496.2487967,
+    "seen": 1797320484.236075,
+    "ast_hash": "0bd1d0a713bf1a98bf094be00fa26dc7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/live-event-bus-and-vad.test.mjs": {
+    "mtime": 1797877536.6558402,
+    "seen": 1797911354.7940285,
+    "ast_hash": "c3081412da2e976d3bcc83d3da5ca3e5",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/persistent-startup-security.test.mjs": {
+    "mtime": 1797308531.2758484,
+    "seen": 1797320484.2361217,
+    "ast_hash": "725b3fd042af3fdd36d7f9338d9239f9",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/unified-6-fixes-routing-voice-skills.test.mjs": {
+    "mtime": 1797839107.1569965,
+    "seen": 1797911354.7940638,
+    "ast_hash": "250105995e7b9c1b12a09b3234e32d8c",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/gnome-extension/install-extension.sh": {
+    "mtime": 1797327977.7587955,
+    "seen": 1797331030.9825022,
+    "ast_hash": "3557a7484c898b44c59d09250801568a",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/gnome-extension/ultron-compositor@ultron.ai/extension.js": {
+    "mtime": 1797400672.7876105,
+    "seen": 1797911354.7939394,
+    "ast_hash": "60c7f45f9fe747507d87efb758b59633",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/gnome-extension/ultron-compositor@ultron.ai/metadata.json": {
+    "mtime": 1797327977.7487955,
+    "seen": 1797331030.982504,
+    "ast_hash": "d30996ba0b95c1122cbd95687b201370",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/tier1-nervous-system.test.mjs": {
+    "mtime": 1797930061.2139406,
+    "seen": 1797930728.508075,
+    "ast_hash": "e9859287d35eecd92a37d44bcabca586",
+    "semantic_hash": ""
+  },
+  "ULTRON_GOAL.md": {
+    "mtime": 1797878413.1318963,
+    "seen": 1797911354.7940748,
+    "ast_hash": "0b5fe9c55946b57aeacc498eb14d16d4",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/system/terminal-manager.mjs": {
+    "mtime": 1797876870.745307,
+    "seen": 1797911354.7939525,
+    "ast_hash": "47923f77308587b8df67b9d9ecd5a159",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/phases-1-4-blueprint.test.mjs": {
+    "mtime": 1797930061.2359405,
+    "seen": 1797930728.5080311,
+    "ast_hash": "69721cd733bdc5fd6d39a6c8144b0958",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/Cargo.toml": {
+    "mtime": 1797929726.674068,
+    "seen": 1797930728.5077772,
+    "ast_hash": "107e4bd1fdd1592bed89549972ca4c44",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/build.sh": {
+    "mtime": 1797929551.319659,
+    "seen": 1797930728.5077791,
+    "ast_hash": "a752395abd72893a04f3dd1d00a54fcd",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/index.mjs": {
+    "mtime": 1797400580.1025116,
+    "seen": 1797911354.793926,
+    "ast_hash": "15a92ad4338ecfa8714cc188cf6b5ba5",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/src/lib.rs": {
+    "mtime": 1797929658.2382987,
+    "seen": 1797930728.5078087,
+    "ast_hash": "1f62abfa79567c75f1f7e78244ecf1ab",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/ultron_fast.c": {
+    "mtime": 1797396734.6043315,
+    "seen": 1797398137.6363544,
+    "ast_hash": "6269b3f895c5e30590118702d5364814",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/src/audio.rs": {
+    "mtime": 1797395496.2850196,
+    "seen": 1797395875.3096285,
+    "ast_hash": "dadbf34e55206a33db5c7ee96dfe2735",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/src/events.rs": {
+    "mtime": 1797395496.3580194,
+    "seen": 1797395875.3096306,
+    "ast_hash": "289bd57ef197a73a338cfeaaf2e41bbe",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/src/sys_fs.rs": {
+    "mtime": 1797396611.5636306,
+    "seen": 1797398137.636353,
+    "ast_hash": "5a10a981e816c03a601b203df4666d74",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/src/vector.rs": {
+    "mtime": 1797396611.5806305,
+    "seen": 1797398137.6363537,
+    "ast_hash": "2ff90c555e5c950638bd36309355ed62",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/src/bin/ultron_pty.rs": {
+    "mtime": 1797397114.9886343,
+    "seen": 1797398137.636347,
+    "ast_hash": "752f3db76f39810c182c456354999e10",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/src/crypto.rs": {
+    "mtime": 1797396409.0421228,
+    "seen": 1797398137.6363485,
+    "ast_hash": "77684bf69a576f4c08449be9b0867f17",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/src/diff_engine.rs": {
+    "mtime": 1797396734.5943315,
+    "seen": 1797398137.6363492,
+    "ast_hash": "0023f26cb50b5d80d56749bfefa64778",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/src/fs_scan.rs": {
+    "mtime": 1797930600.1792023,
+    "seen": 1797930728.5078013,
+    "ast_hash": "f057959f3014732c6d2af283f5a3ebb9",
+    "semantic_hash": ""
+  },
+  ".agents/rules/edit-log.md": {
+    "mtime": 1797399147.4509237,
+    "seen": 1797399157.544657,
+    "ast_hash": "900e5807f809845dcd9df1539c0477e8",
+    "semantic_hash": ""
+  },
+  "edit.md": {
+    "mtime": 1797930656.6892161,
+    "seen": 1797930728.5082448,
+    "ast_hash": "4813b7d83030bd04013d5c39cd0dd54a",
+    "semantic_hash": ""
+  },
+  ".github/workflows/ultron-windows-ci.yml": {
+    "mtime": 1797849782.4038162,
+    "seen": 1797911354.7938516,
+    "ast_hash": "a9357229ff000709055b399a6eda1a63",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/orchestrator/central-brain.mjs": {
+    "mtime": 1797913355.2580185,
+    "seen": 1797913460.4082656,
+    "ast_hash": "a1f1607c499c97e4b90e216e5dfadfe5",
+    "semantic_hash": ""
+  },
+  "Ultrons.Brain/orchestrator/json-utils.mjs": {
+    "mtime": 1797400580.1006613,
+    "seen": 1797911354.793902,
+    "ast_hash": "95c7b311e86d82622be156b7a0bf5b1d",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/system/date-utils.mjs": {
+    "mtime": 1797400185.9325614,
+    "seen": 1797911354.7939444,
+    "ast_hash": "3f67a3a65eb51db87ed3cba564aa32d7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/system/directory-walker.mjs": {
+    "mtime": 1797400638.828653,
+    "seen": 1797911354.7939453,
+    "ast_hash": "caaf58b50d1eb4e15cda249a0b0c5aa5",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/system/json-utils.mjs": {
+    "mtime": 1797400580.1007097,
+    "seen": 1797911354.793946,
+    "ast_hash": "1c4468efaa3fa9b0d5de0215af6c5a88",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/system/process-utils.mjs": {
+    "mtime": 1797400116.7045298,
+    "seen": 1797911354.7939513,
+    "ast_hash": "9840a9d0f070d55459b8f8bd4ca65e45",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/tools/browser-paths.mjs": {
+    "mtime": 1797400187.8805623,
+    "seen": 1797911354.7939541,
+    "ast_hash": "8b88a2c69df9974d512e93b5937845a2",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/tools/input-policy.mjs": {
+    "mtime": 1797876269.2866092,
+    "seen": 1797911354.7939575,
+    "ast_hash": "81a3cb1ad9d3fb7dd2816a5c636d9363",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/apply-audio-screenshot-refactors.py": {
+    "mtime": 1797400669.8306289,
+    "seen": 1797911354.7939775,
+    "ast_hash": "d91501cf5d69ce4ad9864c3b4ece9ccb",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/apply-command-policy-core.py": {
+    "mtime": 1797401759.1590607,
+    "seen": 1797911354.7939787,
+    "ast_hash": "09cf772c895f05fef26ab85dbe186211",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/apply-command-policy.py": {
+    "mtime": 1797402103.6648598,
+    "seen": 1797911354.7939794,
+    "ast_hash": "1b312d8f0d6e190de771337405a9eb01",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/apply-directory-walker-refactor.py": {
+    "mtime": 1797400635.4806993,
+    "seen": 1797911354.7939801,
+    "ast_hash": "6dc2035a8dd7725df7b949e535f91eaf",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/apply-mission-atspi-refactors.py": {
+    "mtime": 1797400730.0765052,
+    "seen": 1797911354.793981,
+    "ast_hash": "cd3fd9d04ac2e487592cc95fce5b4810",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/apply-remaining-refactors.py": {
+    "mtime": 1797400576.2038212,
+    "seen": 1797911354.793982,
+    "ast_hash": "957f11b450902dc537fd250f86049f0f",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/apply-service-policy-helper.py": {
+    "mtime": 1797401609.9376466,
+    "seen": 1797911354.7939827,
+    "ast_hash": "b35336ae687854797d66b8cd18acfb0f",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/enable-nondestructive-shell-both-modes.py": {
+    "mtime": 1797402440.2142124,
+    "seen": 1797911354.7939844,
+    "ast_hash": "b78ef6d5699889b5fa8dec26b433f681",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/finalize-shared-service-map.py": {
+    "mtime": 1797402127.4051707,
+    "seen": 1797911354.7939854,
+    "ast_hash": "669a63df29a5d6399261e41d4b1048d0",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/fix-bridge-regex.py": {
+    "mtime": 1797402235.4609818,
+    "seen": 1797911354.793986,
+    "ast_hash": "8593765ecdcb0816ccc1a2e52a38e364",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/fix-command-policy-small.z.py": {
+    "mtime": 1797401940.7281048,
+    "seen": 1797911354.793987,
+    "ast_hash": "08b0556a5126dd8890539ded6ac94063",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/fix-command-policy.py": {
+    "mtime": 1797401880.8721738,
+    "seen": 1797911354.7939878,
+    "ast_hash": "81c245d793f2ccb3eaf15280928bb648",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/fix-command-policy.z.py": {
+    "mtime": 1797401907.7792418,
+    "seen": 1797911354.7939887,
+    "ast_hash": "86b94dbb8c50f5e1197be6e0d9079b5f",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/fix-disk-regex.z.py": {
+    "mtime": 1797401959.4353485,
+    "seen": 1797911354.7939894,
+    "ast_hash": "0ccdd795e5a40a63df378427cced405a",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/rebuild-policy-foundation.py": {
+    "mtime": 1797402070.5406864,
+    "seen": 1797911354.793994,
+    "ast_hash": "5dfbf906b53a1bd96a13c8e07ee6a02a",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/update-command-backstop-tests.py": {
+    "mtime": 1797402196.14336,
+    "seen": 1797911354.7939994,
+    "ast_hash": "42e361d5b39f46babded57d7cb28fafa",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/update-normal-shell-tests.py": {
+    "mtime": 1797402563.0405114,
+    "seen": 1797911354.7940004,
+    "ast_hash": "bbd75d990c57b83d736e4ac2a165e269",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/scripts/update-policy-message.py": {
+    "mtime": 1797402296.3622901,
+    "seen": 1797911354.7940013,
+    "ast_hash": "f04c5180995c6ad22936af9b45d293b7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Security/privileged/service-policy.mjs": {
+    "mtime": 1797400374.4268703,
+    "seen": 1797911354.7940066,
+    "ast_hash": "ac39bca54b9e75416103845f5f637093",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/central-brain-mission-switching.test.mjs": {
+    "mtime": 1797841108.1119754,
+    "seen": 1797911354.7940164,
+    "ast_hash": "dd88116878ec847df8ece6b2e1b79abe",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/central-brain-persona-packs.test.mjs": {
+    "mtime": 1797841108.1115386,
+    "seen": 1797911354.794017,
+    "ast_hash": "3cb23d5ddacd90631e2e9e82e366561c",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/measured-6-fixes.test.mjs": {
+    "mtime": 1797930406.803776,
+    "seen": 1797930728.5080152,
+    "ast_hash": "2f36e10932da12d4800969d9bb72023f",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/memory-vector-migration.test.mjs": {
+    "mtime": 1797855643.8504183,
+    "seen": 1797911354.7940357,
+    "ast_hash": "89708749e147af208f3bbf3df0e8b9c7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/v3-autonomous-policy.test.mjs": {
+    "mtime": 1797877172.5667844,
+    "seen": 1797911354.7940664,
+    "ast_hash": "c77ae724ea824648956e0cf54aa2ef1a",
+    "semantic_hash": ""
+  },
+  "Ultrons.Architecture/docs/ULTRON-CENTRAL-BRAIN-ARCHITECTURE.html": {
+    "mtime": 1797878459.3528993,
+    "seen": 1797911354.7940943,
+    "ast_hash": "b10b54a7eb8c39065ad4457e07a44f9b",
+    "semantic_hash": ""
+  },
+  "Ultrons.Architecture/docs/ULTRON-V2-END-TO-END-WORKFLOW.html": {
+    "mtime": 1797878459.3498993,
+    "seen": 1797911354.7940953,
+    "ast_hash": "826689c55d9c94de6615d2e5ae7be4ae",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/LOCAL-LLM-TEST-133137c9-c46e-4aa8-9b30-d050662f6be6.md": {
+    "mtime": 1797878261.8088868,
+    "seen": 1797911354.794112,
+    "ast_hash": "67832e0b10aac4de2745929976fbd4b7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/LOCAL-LLM-TEST-6f32fae9-27f8-478b-8306-58239a57dd64.md": {
+    "mtime": 1797910831.70019,
+    "seen": 1797911354.7941127,
+    "ast_hash": "67832e0b10aac4de2745929976fbd4b7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/LOCAL-LLM-TEST-7b3f6efe-607d-4e97-a8ac-1848ba140f92.md": {
+    "mtime": 1797911191.06368,
+    "seen": 1797911354.7941139,
+    "ast_hash": "67832e0b10aac4de2745929976fbd4b7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/LOCAL-LLM-TEST-919fd9b2-4d41-4f86-b207-56a7ca7167bd.md": {
+    "mtime": 1797908209.0018866,
+    "seen": 1797911354.7941146,
+    "ast_hash": "67832e0b10aac4de2745929976fbd4b7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/LOCAL-LLM-TEST-a242ce7e-dc52-4bc0-9022-52baac5d6da5.md": {
+    "mtime": 1797909480.3148305,
+    "seen": 1797911354.7941153,
+    "ast_hash": "67832e0b10aac4de2745929976fbd4b7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/LOCAL-LLM-TEST-bd680564-9dce-4f13-8573-d1504e3318a2.md": {
+    "mtime": 1797877252.9800003,
+    "seen": 1797911354.794116,
+    "ast_hash": "67832e0b10aac4de2745929976fbd4b7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/LOCAL-LLM-TEST-d4223a5f-e89f-4fe2-9923-432c99c6fcd5.md": {
+    "mtime": 1797877547.121841,
+    "seen": 1797911354.794117,
+    "ast_hash": "67832e0b10aac4de2745929976fbd4b7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/PIPELINE-TEST-234c1279-eb71-468f-a0a2-1a2b3f48e960.md": {
+    "mtime": 1797878215.7878838,
+    "seen": 1797911354.7941177,
+    "ast_hash": "8ad65b9a86779f96e510ae28b5638fb8",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/PIPELINE-TEST-2440ea5b-d189-449b-9623-808233dead06.md": {
+    "mtime": 1797908195.0728698,
+    "seen": 1797911354.7941184,
+    "ast_hash": "8ad65b9a86779f96e510ae28b5638fb8",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/PIPELINE-TEST-54625751-098b-48c3-ae8a-ceec2efd668a.md": {
+    "mtime": 1797909476.1208317,
+    "seen": 1797911354.7941194,
+    "ast_hash": "8ad65b9a86779f96e510ae28b5638fb8",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/PIPELINE-TEST-73af4f63-f933-485c-b246-4cd4d74af0f4.md": {
+    "mtime": 1797911187.400675,
+    "seen": 1797911354.79412,
+    "ast_hash": "8ad65b9a86779f96e510ae28b5638fb8",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/PIPELINE-TEST-935d09ea-4a72-4ecf-bec5-9b731a2af040.md": {
+    "mtime": 1797877542.7838407,
+    "seen": 1797911354.794121,
+    "ast_hash": "8ad65b9a86779f96e510ae28b5638fb8",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/PIPELINE-TEST-9631c16f-ecb7-44d6-97f0-cb8b7a0be186.md": {
+    "mtime": 1797910832.9631917,
+    "seen": 1797911354.7941217,
+    "ast_hash": "8ad65b9a86779f96e510ae28b5638fb8",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/PIPELINE-TEST-fdacbc18-6d98-40c3-87b6-30e0f6e9bddc.md": {
+    "mtime": 1797877221.4500299,
+    "seen": 1797911354.7941225,
+    "ast_hash": "8ad65b9a86779f96e510ae28b5638fb8",
+    "semantic_hash": ""
+  },
+  "Ultrons.Tests/tool-search-hybrid.test.mjs": {
+    "mtime": 1797913989.7352111,
+    "seen": 1797914037.684115,
+    "ast_hash": "3a50da93542e6c25ebb495198226b997",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/LOCAL-LLM-TEST-614b53a8-83d5-4816-86d0-d3ae0efc44a1.md": {
+    "mtime": 1797911375.224928,
+    "seen": 1797912484.9908514,
+    "ast_hash": "67832e0b10aac4de2745929976fbd4b7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/LOCAL-LLM-TEST-a76da491-26a3-4120-b4d4-5882c0de79e2.md": {
+    "mtime": 1797912354.9344664,
+    "seen": 1797912484.9908564,
+    "ast_hash": "67832e0b10aac4de2745929976fbd4b7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/LOCAL-LLM-TEST-df0813b0-4263-430b-9a38-2d3db08adeb5.md": {
+    "mtime": 1797912409.0544896,
+    "seen": 1797912484.990859,
+    "ast_hash": "67832e0b10aac4de2745929976fbd4b7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/PIPELINE-TEST-18ab31f5-2740-4e6b-b8d1-c9893ade58c7.md": {
+    "mtime": 1797912405.408488,
+    "seen": 1797912484.99086,
+    "ast_hash": "8ad65b9a86779f96e510ae28b5638fb8",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/PIPELINE-TEST-50a98bf2-2fd3-473f-af76-8ab899d2268f.md": {
+    "mtime": 1797912349.6844637,
+    "seen": 1797912484.990863,
+    "ast_hash": "8ad65b9a86779f96e510ae28b5638fb8",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/PIPELINE-TEST-eb3d00c6-115a-48ea-b25b-fd5a07c8dc75.md": {
+    "mtime": 1797911371.3549225,
+    "seen": 1797912484.9908676,
+    "ast_hash": "8ad65b9a86779f96e510ae28b5638fb8",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/PIPELINE-TEST-9d394631-69c6-4e3f-a6f1-78479c5a8f5b.md": {
+    "mtime": 1797913495.0422318,
+    "seen": 1797913497.8273585,
+    "ast_hash": "8ad65b9a86779f96e510ae28b5638fb8",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/LOCAL-LLM-TEST-697c00ae-7936-4f9a-8ad8-78aa06567366.md": {
+    "mtime": 1797913722.422682,
+    "seen": 1797914037.6841648,
+    "ast_hash": "67832e0b10aac4de2745929976fbd4b7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/LOCAL-LLM-TEST-f05438f6-c8c6-4f8a-959c-adccc9f72277.md": {
+    "mtime": 1797914016.6332643,
+    "seen": 1797914037.6841743,
+    "ast_hash": "67832e0b10aac4de2745929976fbd4b7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/PIPELINE-TEST-93542327-b70f-4e65-ad54-3b21e36fcbd5.md": {
+    "mtime": 1797914005.5072424,
+    "seen": 1797914037.684181,
+    "ast_hash": "8ad65b9a86779f96e510ae28b5638fb8",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/PIPELINE-TEST-fca2e8c8-479e-4b7b-a0db-aaa2c9d9fc9e.md": {
+    "mtime": 1797913718.5776744,
+    "seen": 1797914037.6841857,
+    "ast_hash": "8ad65b9a86779f96e510ae28b5638fb8",
+    "semantic_hash": ""
+  },
+  "scripts/verify-desktop-control.py": {
+    "mtime": 1797930061.1249409,
+    "seen": 1797930728.5080943,
+    "ast_hash": "f42e3f4190402db6ece41900fdfe3e1a",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/src/atspi.rs": {
+    "mtime": 1797929957.7682893,
+    "seen": 1797930728.5077834,
+    "ast_hash": "41f816c3c392e256c747ea1619abc73d",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/src/bin/ultron_agent.rs": {
+    "mtime": 1797930003.0511367,
+    "seen": 1797930728.5077882,
+    "ast_hash": "4060ddfa0a85ae8582f0ef212be6061b",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/src/dl.rs": {
+    "mtime": 1797929537.6096542,
+    "seen": 1797930728.5077972,
+    "ast_hash": "fccbdf0d146f87d54aa722f26598f783",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/src/gio_dbus.rs": {
+    "mtime": 1797930216.8174162,
+    "seen": 1797930728.5078032,
+    "ast_hash": "20be20a21acdd14710bfaf39523c9d68",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/src/inotify_db.rs": {
+    "mtime": 1797930003.0251367,
+    "seen": 1797930728.507805,
+    "ast_hash": "dc9a69d482a63efe58e7cbe13eea60a2",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/src/json.rs": {
+    "mtime": 1797923695.6272564,
+    "seen": 1797930728.5078068,
+    "ast_hash": "670d8e289a5ba535aacc286b9b93d24f",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/src/png_screen.rs": {
+    "mtime": 1797930115.2807584,
+    "seen": 1797930728.5078106,
+    "ast_hash": "c8532bae7778aa4e45c32030ce7c69c6",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/src/pulse.rs": {
+    "mtime": 1797929695.9981713,
+    "seen": 1797930728.5078125,
+    "ast_hash": "05b04c5ebeca9578af1a5ee69cd1b759",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/src/sys_hw.rs": {
+    "mtime": 1797929696.0261714,
+    "seen": 1797930728.5078166,
+    "ast_hash": "8e9d6d53b95456dec555e5e8d0c6f6ab",
+    "semantic_hash": ""
+  },
+  "Ultrons.Execution/engines/native-fast/src/uinput.rs": {
+    "mtime": 1797929696.0621712,
+    "seen": 1797930728.507818,
+    "ast_hash": "3e38e861255e220aa6e27f72d6e628ee",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/LOCAL-LLM-TEST-78fdfcb4-682e-42dc-a20c-c0a2f52c2141.md": {
+    "mtime": 1797930487.3625045,
+    "seen": 1797930728.5081859,
+    "ast_hash": "67832e0b10aac4de2745929976fbd4b7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/LOCAL-LLM-TEST-abad0b98-f54e-4a60-85fd-f0dfda727c85.md": {
+    "mtime": 1797930685.262223,
+    "seen": 1797930728.5081956,
+    "ast_hash": "67832e0b10aac4de2745929976fbd4b7",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/PIPELINE-TEST-75a744a6-9932-49e0-98c8-791d54d59895.md": {
+    "mtime": 1797930483.9115162,
+    "seen": 1797930728.508216,
+    "ast_hash": "8ad65b9a86779f96e510ae28b5638fb8",
+    "semantic_hash": ""
+  },
+  "Ultrons.Runtime/workspaces/projects/sample-project/PIPELINE-TEST-96bebc6d-f848-47e9-b209-7525baea1e47.md": {
+    "mtime": 1797930681.8362222,
+    "seen": 1797930728.5082228,
+    "ast_hash": "8ad65b9a86779f96e510ae28b5638fb8",
+    "semantic_hash": ""
+  }
+}

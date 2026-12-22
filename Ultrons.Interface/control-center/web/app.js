@@ -302,7 +302,7 @@ $("#refresh-btn").addEventListener("click", () => refresh({ includeEngineStatus:
 function renderOverview() {
   const d = state.data; if (!d) return;
   $("#metric-memory").textContent = d.memory.length; $("#metric-skills").textContent = d.skills.filter(x => x.enabled !== false).length;
-  $("#metric-tasks").textContent = d.tasks.length; $("#metric-approvals").textContent = d.changes.length;
+  $("#metric-tasks").textContent = d.tasks.length; $("#metric-approvals").textContent = (d.recentChanges || []).length;
   $("#last-updated").textContent = "UPDATED " + new Date().toLocaleTimeString();
   $("#pc-cpu").textContent = d.pc.cpu; $("#pc-os").textContent = d.pc.platform + " · " + d.pc.release;
   $("#pc-ram").textContent = (d.pc.totalGB - d.pc.freeGB).toFixed(1) + " / " + d.pc.totalGB + " GB";
@@ -335,30 +335,17 @@ function renderTasks() {
     const m = missionsById.get(t.id);
     const nodes = m?.dagNodes || t.dagNodes || t.stages || [];
     const status = m?.status || t.status || "unknown";
-    const canReconcile = status === "reconciliation_required";
-    const canResume = status === "paused" || status === "interrupted";
+    const canResume = status === "paused" || status === "interrupted" || status === "reconciliation_required";
     const canCancel = ["running", "queued", "planning", "paused", "interrupted", "reconciliation_required"].includes(status);
-    const canAutonomy = Boolean(m && ["running", "queued", "planning", "paused", "interrupted"].includes(status));
-    const lease = m?.autonomyLease || null;
-    const controls = (canReconcile || canResume || canCancel || canAutonomy)
+    const controls = (canResume || canCancel)
       ? '<div class="task-create-bottom" style="margin-top:10px;">' +
-        (canReconcile ? '<button class="primary-btn" data-mission-reconcile="confirm_completed" data-mission-id="' + esc(t.id) + '">Confirm External Step Done</button><button class="soft-btn" data-mission-reconcile="retry_node" data-mission-id="' + esc(t.id) + '">Authorize Retry</button>' : '') +
         (canResume ? '<button class="primary-btn" data-mission-resume="' + esc(t.id) + '">Resume Checkpoint</button>' : '') +
-        (canAutonomy && lease?.active ? '<button class="soft-btn" data-mission-autonomy-revoke="' + esc(t.id) + '" data-lease-id="' + esc(lease.leaseId) + '">Revoke L2 lease (' + Number(lease.remaining || 0) + ' left)</button>' : '') +
-        (canAutonomy && !lease?.active ? '<button class="primary-btn" data-mission-autonomy-grant="' + esc(t.id) + '">Grant L2 autonomy</button>' : '') +
         (canCancel ? '<button class="soft-btn" data-mission-cancel="' + esc(t.id) + '">Cancel</button>' : '') +
         '</div>'
       : '';
     return '<article class="panel task-card"><div class="task-card-top"><div><div class="eyebrow">' + esc(t.taskType || "AGENT MISSION") + (m?.riskTier ? ' · ' + esc(m.riskTier) : '') + (m?.checkpointId ? ' · ' + esc(m.checkpointId) : '') + '</div><h3>' + esc(t.objective) + '</h3></div><span class="task-status ' + esc(status) + '">' + esc(status.toUpperCase()) + '</span></div><div class="task-objective">Workspace: ' + esc(t.workspace || "—") + ' · Created ' + new Date(t.createdAt).toLocaleString() + '</div><div class="task-progress"><i style="width:' + Number(t.progress || 0) + '%"></i></div><div class="stage-list">' + nodes.map(s => '<span class="stage ' + esc(s.status) + '">' + esc(s.title || s.name) + ' · ' + esc(s.status) + (s.idempotent === false ? ' · non-idempotent' : '') + '</span>').join("") + '</div>' + controls + (t.error || m?.error ? '<div class="task-result">Status note: ' + esc(t.error || m?.error) + '</div>' : "") + (t.result ? '<div class="task-result">' + esc(t.result) + '</div>' : "") + '</article>';
   }).join("") : '<div class="empty-state panel">No agent tasks yet.</div>';
 
-  $$("[data-mission-reconcile]").forEach(b => b.addEventListener("click", async () => {
-    try {
-      await api("/api/missions/" + b.dataset.missionId + "/reconcile", { method: "POST", body: JSON.stringify({ decision: b.dataset.missionReconcile }) });
-      await refresh();
-      toast("Mission node reconciled.");
-    } catch (e) { toast(e.message); }
-  }));
   $$("[data-mission-resume]").forEach(b => b.addEventListener("click", async () => {
     try {
       const result = await api("/api/missions/" + b.dataset.missionResume + "/resume", { method: "POST", body: "{}" });
@@ -373,51 +360,10 @@ function renderTasks() {
       toast("Mission cancelled.");
     } catch (e) { toast(e.message); }
   }));
-  $$("[data-mission-autonomy-grant]").forEach(b => b.addEventListener("click", async () => {
-    const missionId = b.dataset.missionAutonomyGrant;
-    const classes = ["app.launch", "desktop.window.focus", "desktop.window.manage"];
-    const message = [
-      "Grant L2 mission autonomy for 30 minutes or 40 actions (whichever comes first)?",
-      "Allowed classes: app.launch, desktop.window.focus, desktop.window.manage.",
-      "This does NOT authorize shell commands, package installation/removal, arbitrary file writes, browser form submission, external publishing/payments, or privileged/root operations.",
-      "The lease is mission-bound, audited and revocable."
-    ].join("\n\n");
-    if (!confirm(message)) return;
-    b.disabled = true;
-    try {
-      const result = await api("/api/missions/" + missionId + "/autonomy/grant", {
-        method: "POST",
-        body: JSON.stringify({ confirmed: true, level: "L2", classes, ttlSeconds: 1800, budget: 40 })
-      });
-      await refresh();
-      toast("L2 mission lease granted: " + (result.lease?.remaining ?? 40) + " actions available.");
-    } catch (e) {
-      toast(e.message);
-    } finally {
-      b.disabled = false;
-    }
-  }));
-  $$("[data-mission-autonomy-revoke]").forEach(b => b.addEventListener("click", async () => {
-    const missionId = b.dataset.missionAutonomyRevoke;
-    if (!confirm("Revoke this mission's active L2 autonomy lease now?")) return;
-    b.disabled = true;
-    try {
-      await api("/api/missions/" + missionId + "/autonomy/revoke", {
-        method: "POST",
-        body: JSON.stringify({ confirmed: true, leaseId: b.dataset.leaseId || "" })
-      });
-      await refresh();
-      toast("Mission autonomy lease revoked.");
-    } catch (e) {
-      toast(e.message);
-    } finally {
-      b.disabled = false;
-    }
-  }));
 }
 function renderV2Overview() {
   const v2 = state.v2;
-  const execMode = (v2?.executionMode?.mode || state.data?.executionMode || "normal").toUpperCase();
+  const execMode = "AUTONOMOUS";
   const modeBadge = $("#v2-exec-mode-badge");
   if (modeBadge) modeBadge.textContent = execMode;
 
@@ -429,26 +375,13 @@ function renderV2Overview() {
       ? `${v2.wayland.sessionType || "wayland"} · portal ${v2.wayland.screencast ? "OK" : "limited"}`
       : (v2.wayland?.sessionType || "checked");
     brainEl.innerHTML = [
-      ["Execution Policy", `${execMode} (separate from Model & Voice modes)`],
+      ["Execution Mode", "AUTONOMOUS (permanent · no approval prompts)"],
       ["Active Model / Provider", `${br.activeProvider || state.data?.providers?.mode || "local"} · ${br.activeModel || state.data?.providers?.local?.model || "single-slot"}`],
       ["Brain Queue", `Active: ${activeJob} · Queued: ${br.queuedCount || 0} · Completed: ${br.stats?.completed || 0} · Budget: ${br.tokenBudget || 8192} tok`],
       ["Process & System RAM", `${br.rssMB || 0} MB RSS · ${br.freeMemGB || 0} / ${br.totalMemGB || 0} GB free`],
       ["Wayland & AT-SPI2", waylandTxt]
     ].map(([k, v]) => '<div class="hardware-detail"><span>' + esc(k) + '</span><strong>' + esc(v) + '</strong></div>').join("");
   }
-
-  const modeHist = v2?.executionMode?.history || state.data?.modeHistory || [];
-  const renderModeRows = el => {
-    if (!el) return;
-    el.innerHTML = modeHist.length ? modeHist.slice(0, 6).map(h =>
-      '<div class="activity-row"><i class="activity-mark"></i><div class="activity-copy"><strong>' +
-      esc((h.detail?.mode || h.action || "normal").toUpperCase()) + ' · ' + esc(h.actor || "owner") +
-      (h.detail?.reason ? ' (' + esc(h.detail.reason) + ')' : '') +
-      '</strong><span>' + new Date(h.createdAt).toLocaleString() + '</span></div></div>'
-    ).join("") : '<div class="empty-state">No mode switches recorded yet.</div>';
-  };
-  renderModeRows($("#v2-mode-history"));
-  renderModeRows($("#settings-mode-history"));
 
   const secEl = $("#v2-security-dashboard");
   const secBadge = $("#v2-security-badge");
@@ -498,7 +431,6 @@ function renderV2AgentsAndTraces() {
     tracesEl.innerHTML = traces.length ? traces.slice(0, 12).map(t =>
       '<article class="panel task-card"><div class="task-card-top"><div><div class="eyebrow">' +
       esc((t.agentId || "agent").toUpperCase()) + ' · ' + esc(t.riskLevel || "L0") +
-      (t.approvalRef ? ' · APR ' + esc(t.approvalRef.slice(0, 12)) : '') +
       '</div><h3>' + esc(t.taskId || t.toolCallId || t.id) + '</h3></div><span class="task-status ' +
       (t.errorInfo ? 'failed' : (t.verification?.verified ? 'completed' : '')) + '">' +
       (t.errorInfo ? 'ERROR' : (t.verification?.verified ? 'VERIFIED' : 'RECORDED')) +
@@ -510,46 +442,6 @@ function renderV2AgentsAndTraces() {
 }
 
 function renderChanges() {
-  const rows = state.data?.changes || [];
-  const actionsEl = $("#actions-list");
-  if (actionsEl) {
-    const actions = state.data?.pendingActions || [];
-    actionsEl.innerHTML = actions.length ? actions.map(a =>
-      '<article class="panel task-card"><div class="task-card-top"><div><div class="eyebrow">NORMAL MODE · ACTION APPROVAL · ' +
-      esc(a.riskLevel || "L2") + '</div><h3>' + esc(a.tool) + '</h3></div><span class="task-status">PENDING</span></div>' +
-      (a.expectedConsequences ? '<p class="task-objective"><strong>Expected consequences:</strong> ' + esc(a.expectedConsequences) + '</p>' : '') +
-      '<pre class="task-result" style="max-height:180px;overflow:auto;">' + esc(JSON.stringify(a.args || {}, null, 2)) +
-      '</pre><div class="task-create-bottom"><button class="soft-btn" data-reject-action="' + esc(a.id) +
-      '">Reject</button><button class="primary-btn" data-approve-action="' + esc(a.id) + '">Approve &amp; execute</button></div></article>'
-    ).join("") : "";
-    $$("[data-approve-action]").forEach(b => b.addEventListener("click", async () => { try { await api("/api/actions/" + b.dataset.approveAction + "/approve", { method: "POST", body: "{}" }); await refresh(); toast("Action approved and executed."); } catch (e) { toast(e.message); } }));
-    $$("[data-reject-action]").forEach(b => b.addEventListener("click", async () => { try { await api("/api/actions/" + b.dataset.rejectAction + "/reject", { method: "POST", body: "{}" }); await refresh(); toast("Action rejected."); } catch (e) { toast(e.message); } }));
-  }
-  const histEl = $("#action-history-list");
-  if (histEl) {
-    const hist = state.data?.actionHistory || [];
-    histEl.innerHTML = hist.length ? hist.slice(0, 6).map(a =>
-      '<article class="panel task-card"><div class="task-card-top"><div><div class="eyebrow">APPROVAL HISTORY · ' +
-      esc(a.riskLevel || "L2") + (a.approvalRef ? ' · REF ' + esc(a.approvalRef.slice(0, 12)) : '') +
-      '</div><h3>' + esc(a.tool) + '</h3></div><span class="task-status ' +
-      (a.status === "approved" ? "completed" : "failed") + '">' + esc((a.status || "").toUpperCase()) +
-      '</span></div><p class="task-objective">' + esc(a.expectedConsequences || "") + ' · Reviewed ' +
-      (a.reviewedAt ? new Date(a.reviewedAt).toLocaleString() : "") + '</p></article>'
-    ).join("") : "";
-  }
-  const el = $("#changes-list"); if (!el) return;
-  el.innerHTML = rows.length ? rows.map(x => {
-    const stats = (x.isNewFile ? "NEW FILE · " : "") + "+" + Number(x.added || 0) + " / -" + Number(x.removed || 0) + " lines";
-    const sourceTag = x.source ? " · " + esc(x.source.toUpperCase()) : "";
-    const diffText = x.diff || x.preview || "";
-    const fullContentBlock = typeof x.content === "string"
-      ? '<details style="margin:8px 0;"><summary style="cursor:pointer;font-size:12px;opacity:.85;">View full proposed file (' + Number(x.contentLength || x.content.length) + ' chars)</summary><pre class="task-result" style="max-height:360px;overflow:auto;">' + esc(x.content) + '</pre></details>'
-      : "";
-    return '<article class="panel task-card"><div class="task-card-top"><div><div class="eyebrow">OWNER APPROVAL · ' + esc(x.workspace) + sourceTag + ' · ' + esc(stats) + '</div><h3>' + esc(x.file) + '</h3></div><span class="task-status">PENDING</span></div><p class="task-objective">' + esc(x.reason) + '</p><pre class="task-result" style="max-height:420px;overflow:auto;">' + esc(diffText) + '</pre>' + fullContentBlock + '<div class="task-create-bottom"><button class="soft-btn" data-reject-change="' + esc(x.id) + '">Reject</button><button class="primary-btn" data-approve-change="' + esc(x.id) + '">Approve & apply</button></div></article>';
-  }).join("") : '<div class="empty-state panel">No changes awaiting review.</div>';
-  $$("[data-approve-change]").forEach(b => b.addEventListener("click", async () => { if (!confirm("Apply this proposed change to the project workspace?")) return; try { await api("/api/changes/" + b.dataset.approveChange + "/approve", { method: "POST", body: "{}" }); await refresh(); toast("Approved change applied."); } catch (e) { toast(e.message); } }));
-  $$("[data-reject-change]").forEach(b => b.addEventListener("click", async () => { try { await api("/api/changes/" + b.dataset.rejectChange + "/reject", { method: "POST", body: "{}" }); await refresh(); toast("Proposal rejected."); } catch (e) { toast(e.message); } }));
-
   const recentEl = $("#recent-changes-list");
   if (recentEl) {
     const recent = state.data?.recentChanges || [];
@@ -558,7 +450,7 @@ function renderChanges() {
       return '<article class="panel task-card"><div class="task-card-top"><div><div class="eyebrow">' + esc(x.workspace) + ' · ' + esc((x.source || "ultron").toUpperCase()) + '</div><h3>' + esc(x.file) + '</h3></div><span class="task-status ' + esc(x.status) + '">' + esc((x.status || "").toUpperCase()) + '</span></div><p class="task-objective">' + esc(x.reason || "") + '</p>' + (canRollback ? '<div class="task-create-bottom"><span class="muted small">Applied ' + new Date(x.reviewedAt || x.createdAt).toLocaleString() + '</span><button class="soft-btn" data-rollback-change="' + esc(x.id) + '">Rollback change</button></div>' : '') + '</article>';
     }).join("") : '<div class="empty-state panel">No applied changes yet.</div>';
     $$("[data-rollback-change]").forEach(b => b.addEventListener("click", async () => {
-      if (!confirm("Revert this file change back to its pre-approval backup?")) return;
+      if (!confirm("Revert this file change back to its automatic pre-change backup?")) return;
       try { await api("/api/changes/" + b.dataset.rollbackChange + "/rollback", { method: "POST", body: "{}" }); await refresh(); toast("Change rolled back."); }
       catch (e) { toast(e.message); }
     }));
@@ -604,10 +496,7 @@ function renderSkills() {
   const rows = state.data?.skills || [];
   $("#skill-list").innerHTML = rows.length ? rows.map(s => {
     const enabled = s.enabled !== false;
-    const pending = s.pendingActivation === true;
-    const canActivate = pending && s.sandboxVerified === true && typeof s.benchmarkScore === "number" && Number.isFinite(s.benchmarkScore);
-    const stateLabel = pending ? (canActivate ? "APPROVE & ENABLE" : "VALIDATION REQUIRED") : (enabled ? "ENABLED" : "DISABLED");
-    const disabled = pending && !canActivate ? "disabled" : "";
+    const stateLabel = enabled ? "ENABLED" : "DISABLED";
     const metaBadges = [
       "v" + Number(s.version || 1),
       s.sandboxVerified ? "SANDBOX VERIFIED" : "UNVERIFIED",
@@ -620,17 +509,11 @@ function renderSkills() {
       (s.instructions ? '<button class="soft-btn" type="button" data-skill-verify="' + esc(s.id) + '">Verify in Sandbox</button>' : '') +
       (Number(s.version || 1) > 1 ? '<button class="soft-btn" type="button" data-skill-rollback="' + esc(s.id) + '">Rollback</button>' : '') +
       '</div>';
-    return '<article class="skill-card"><div class="skill-card-top"><small>' + esc(s.category || "CUSTOM") + ' · ' + esc(metaBadges) + (pending ? ' · AWAITING OWNER REVIEW' : '') + '</small><button class="switch ' + (enabled ? "on" : "") + '" data-skill-toggle="' + esc(s.id) + '" data-enabled="' + enabled + '" data-pending="' + pending + '" ' + disabled + '>' + stateLabel + '</button></div><h3>' + esc(s.name) + '</h3><p>' + esc(s.description) + '</p>' + instructions + actionBar + (pending ? '<p class="muted small">Benchmark passed. Review the instructions above; this skill remains disabled until you approve it.</p>' : '') + '</article>';
+    return '<article class="skill-card"><div class="skill-card-top"><small>' + esc(s.category || "CUSTOM") + ' · ' + esc(metaBadges) + '</small><button class="switch ' + (enabled ? "on" : "") + '" data-skill-toggle="' + esc(s.id) + '" data-enabled="' + enabled + '">' + stateLabel + '</button></div><h3>' + esc(s.name) + '</h3><p>' + esc(s.description) + '</p>' + instructions + actionBar + '</article>';
   }).join("") : '<div class="empty-state panel">No skills available.</div>';
   $$("[data-skill-toggle]").forEach(b => b.addEventListener("click", async () => {
-    const isPending = b.dataset.pending === "true";
-    if (isPending && !window.confirm("Enable this benchmarked skill? Continue only after reviewing its full instructions.")) return;
     try {
-      if (isPending) {
-        await api("/api/skills/" + b.dataset.skillToggle + "/activate", { method: "POST", body: JSON.stringify({ approvalRef: "ui-owner-approve" }) });
-      } else {
-        await api("/api/skills/" + b.dataset.skillToggle, { method: "POST", body: JSON.stringify({ enabled: b.dataset.enabled !== "true" }) });
-      }
+      await api("/api/skills/" + b.dataset.skillToggle, { method: "POST", body: JSON.stringify({ enabled: b.dataset.enabled !== "true" }) });
       await refresh();
       toast("Skill status updated.");
     } catch (e) { toast(e.message); }
@@ -658,14 +541,11 @@ function renderSkills() {
   }));
 }
 function renderSettings() {
-  const execMode = state.data?.executionMode === "autonomous" ? "autonomous" : "normal";
   const pill = $("#execution-mode-pill"), pillLabel = $("#execution-mode-label");
-  if (pill) pill.dataset.execMode = execMode;
-  if (pillLabel) pillLabel.textContent = execMode === "autonomous" ? "MODE: AUTONOMOUS" : "MODE: NORMAL";
-  const modeSel = $("#execution-mode-select"), modeState = $("#execution-mode-state"), modeDesc = $("#execution-mode-desc");
-  if (modeSel) modeSel.value = execMode;
-  if (modeState) { modeState.textContent = execMode.toUpperCase(); modeState.classList.toggle("ready", execMode === "autonomous"); }
-  if (modeDesc && state.data?.executionModeInfo?.description) modeDesc.textContent = state.data.executionModeInfo.description;
+  if (pill) pill.dataset.execMode = "autonomous";
+  if (pillLabel) pillLabel.textContent = "AUTONOMOUS";
+  const modeState = $("#execution-mode-state");
+  if (modeState) { modeState.textContent = "AUTONOMOUS"; modeState.classList.add("ready"); }
   const p = state.data?.providers; if (!p) return;
   $("#provider-mode").value = p.mode || "hybrid"; $("#cloud-base").value = p.cloud.apiBase || ""; $("#cloud-model").value = p.cloud.model || "";
   $("#local-base").value = p.local.apiBase || ""; $("#local-model").value = p.local.model || "";
@@ -865,7 +745,7 @@ async function refreshSystemBridges() {
             const recovery = document.createElement("small");
             recovery.textContent = detail.recovery.restoredOriginalState
               ? "Recovery restored original service state"
-              : "Recovery outcome requires manual owner review";
+              : "Recovery outcome could not be automatically restored";
             row.append(recovery);
           }
           log.append(row);
@@ -1300,13 +1180,12 @@ $("#refresh-companion-btn")?.addEventListener("click", async () => {
   } catch (error) { if (out) out.textContent = error.message; toast(error.message); }
 });
 $("#restart-spooler-btn")?.addEventListener("click", async () => {
-  if (!window.confirm("Restart the CUPS Print Service (cups) now? Active print jobs may be interrupted.")) return;
   const out = $("#bridge-action-result");
-  if (out) out.textContent = "Requesting owner-approved broker action…";
+  if (out) out.textContent = "Requesting broker action…";
   try {
     const result = await api("/api/bridges/restart-spooler", {
       method: "POST",
-      body: JSON.stringify({ confirmed: true, confirmation: "RESTART_SPOOLER" })
+      body: "{}"
     });
     if (out) out.textContent = result.verification?.postcondition
       ? "CUPS Print Service restarted and verified. Operation ID: " + result.operationId
@@ -1347,20 +1226,12 @@ $("#broker-restart-service-btn")?.addEventListener("click", async () => {
     toast("This service is query-only.");
     return;
   }
-  const expected = "RESTART_SERVICE:" + service;
-  const confirmation = window.prompt(
-    "This will restart " + service + ". It may interrupt dependent work. Type exactly " + expected + " to authorize:"
-  );
-  if (confirmation !== expected) {
-    toast("Service restart was not authorized.");
-    return;
-  }
   const out = $("#bridge-action-result");
-  if (out) out.textContent = "Requesting owner-approved restart for " + service + "…";
+  if (out) out.textContent = "Requesting broker restart for " + service + "…";
   try {
     const result = await api("/api/bridges/service", {
       method: "POST",
-      body: JSON.stringify({ action: "restart_service", service, confirmed: true, confirmation })
+      body: JSON.stringify({ action: "restart_service", service })
     });
     if (out) out.textContent = result.verification?.postcondition
       ? service + " is RUNNING and verified. Operation ID: " + result.operationId
@@ -1381,24 +1252,10 @@ $("#create-skill-btn").addEventListener("click", async () => {
   const input = { name: $("#skill-name").value.trim(), description: $("#skill-description").value.trim(), instructions: $("#skill-instructions").value.trim(), category: $("#skill-category").value };
   try { await api("/api/skills", { method: "POST", body: JSON.stringify(input) }); $("#skill-name").value = ""; $("#skill-description").value = ""; $("#skill-instructions").value = ""; await refresh(); toast("Skill added to the unified registry."); } catch (e) { toast(e.message); }
 });
-const execModePill = $("#execution-mode-pill");
-if (execModePill) {
-  execModePill.addEventListener("click", async () => {
-    const next = state.data?.executionMode === "autonomous" ? "normal" : "autonomous";
-    try {
-      await api("/api/mode", { method: "POST", body: JSON.stringify({ mode: next }) });
-      await refresh();
-      toast(next === "autonomous" ? "Autonomous Mode activated." : "Normal Mode (approval required) activated.");
-    } catch (e) { toast(e.message); }
-  });
-}
-
 $("#save-settings-btn").addEventListener("click", async () => {
   const b = $("#save-settings-btn"); b.disabled = true; b.textContent = "Saving…";
   try {
-    const nextExecMode = $("#execution-mode-select")?.value;
-    if (nextExecMode) await api("/api/mode", { method: "POST", body: JSON.stringify({ mode: nextExecMode }) });
-    await api("/api/providers", { method: "POST", body: JSON.stringify({ mode: $("#provider-mode").value, cloud: { apiBase: $("#cloud-base").value, model: $("#cloud-model").value, apiKey: $("#cloud-key").value }, local: { apiBase: $("#local-base").value, model: $("#local-model").value, apiKey: $("#local-key").value } }) }); $("#cloud-key").value = ""; $("#local-key").value = ""; $("#settings-result").textContent = "Saved. API keys are encrypted for this Linux user (AES-256-GCM)."; await refresh(); toast("Model & mode settings saved.");
+    await api("/api/providers", { method: "POST", body: JSON.stringify({ mode: $("#provider-mode").value, cloud: { apiBase: $("#cloud-base").value, model: $("#cloud-model").value, apiKey: $("#cloud-key").value }, local: { apiBase: $("#local-base").value, model: $("#local-model").value, apiKey: $("#local-key").value } }) }); $("#cloud-key").value = ""; $("#local-key").value = ""; $("#settings-result").textContent = "Saved. API keys are encrypted for this Linux user (AES-256-GCM)."; await refresh(); toast("Model settings saved.");
   }
   catch (e) { $("#settings-result").textContent = e.message; toast(e.message); } finally { b.disabled = false; b.textContent = "Save model settings"; }
 });
@@ -2094,7 +1951,7 @@ $("#test-camera-btn")?.addEventListener("click", async () => {
   try {
     cameraStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
     if (vid) { vid.srcObject = cameraStream; vid.style.display = "block"; }
-    if (out) out.textContent = "Camera preview ACTIVE (explicit owner test). Click Stop Camera to turn off.";
+    if (out) out.textContent = "Camera preview ACTIVE. Click Stop Camera to turn off.";
   } catch (e) { if (out) out.textContent = "Camera error: " + e.message; toast(e.message); }
 });
 

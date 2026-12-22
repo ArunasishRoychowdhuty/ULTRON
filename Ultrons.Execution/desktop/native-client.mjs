@@ -7,14 +7,9 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import { APP_ROOT, DATA_ROOT, isPidAlive } from "../../Ultrons.Memory/store/store.mjs";
 
-export const LINUX_AGENT_SCRIPT = process.env.ULTRON_LINUX_AGENT_SCRIPT ||
-  path.join(APP_ROOT, "Ultrons.Execution", "engines", "linux-native", "linux_agent.py");
-
-export function resolveLinuxAgentPython() {
-  if (process.env.ULTRON_LINUX_AGENT_PYTHON) return process.env.ULTRON_LINUX_AGENT_PYTHON;
-  if (fs.existsSync("/usr/bin/python3")) return "/usr/bin/python3";
-  return "python3";
-}
+export const LINUX_AGENT_EXE = process.env.ULTRON_LINUX_AGENT_EXE ||
+  process.env.ULTRON_LINUX_AGENT_SCRIPT ||
+  path.join(APP_ROOT, "Ultrons.Execution", "engines", "native-fast", "ultron_agent");
 
 const INPUT_COMMANDS = new Set([
   "type_text", "key_combo", "mouse", "uia_action",
@@ -33,6 +28,8 @@ let stdoutBuffer = "";
 let stderrTail = "";
 let pending = null;
 const pendingById = new Map();
+
+const abortErr = (signal, msg) => (signal?.reason instanceof Error ? signal.reason : new Error(msg));
 let nextReqId = 1;
 let unixSocket = null;
 let unixSocketPathActive = "";
@@ -69,9 +66,9 @@ function dispatchEmergencyReleaseSync() {
   const hint = activeInputHint;
   activeInputInFlight = false;
   activeInputHint = "";
-  if (!fs.existsSync(LINUX_AGENT_SCRIPT)) return;
+  if (!fs.existsSync(LINUX_AGENT_EXE)) return;
   try {
-    execFileSync(resolveLinuxAgentPython(), [LINUX_AGENT_SCRIPT, ...buildReleaseArgs(hint)], {
+    execFileSync(LINUX_AGENT_EXE, buildReleaseArgs(hint), {
       cwd: APP_ROOT,
       env: { ...process.env, ULTRON_DATA_DIR: DATA_ROOT },
       stdio: "ignore",
@@ -87,11 +84,11 @@ function dispatchEmergencyReleaseAsync() {
   const hint = activeInputHint;
   activeInputInFlight = false;
   activeInputHint = "";
-  if (!fs.existsSync(LINUX_AGENT_SCRIPT)) {
+  if (!fs.existsSync(LINUX_AGENT_EXE)) {
     return Promise.resolve({ ok: false, skipped: true });
   }
   return new Promise(resolve => {
-    execFile(resolveLinuxAgentPython(), [LINUX_AGENT_SCRIPT, ...buildReleaseArgs(hint)], {
+    execFile(LINUX_AGENT_EXE, buildReleaseArgs(hint), {
       cwd: APP_ROOT,
       env: { ...process.env, ULTRON_DATA_DIR: DATA_ROOT },
       timeout: 2000
@@ -223,16 +220,15 @@ function rejectPending(error) {
 
 function startAgent() {
   if (child && child.exitCode === null && !child.killed) return child;
-  if (!fs.existsSync(LINUX_AGENT_SCRIPT)) {
-    throw new Error("Linux native agent script not found: " + LINUX_AGENT_SCRIPT);
+  if (!fs.existsSync(LINUX_AGENT_EXE)) {
+    throw new Error("Rust native agent binary not found: " + LINUX_AGENT_EXE);
   }
 
-  const proc = spawn(resolveLinuxAgentPython(), [LINUX_AGENT_SCRIPT, "--stdio"], {
+  const proc = spawn(LINUX_AGENT_EXE, ["--stdio"], {
     cwd: APP_ROOT,
     env: {
       ...process.env,
       ULTRON_DATA_DIR: DATA_ROOT,
-      PYTHONUNBUFFERED: "1",
       ...(nativeEventStreamEnabled ? { ULTRON_STDIO_EVENTS: "1" } : {})
     },
     stdio: ["pipe", "pipe", "pipe"]
@@ -285,6 +281,7 @@ function startAgent() {
         const entry = pendingById.get(parsed.id);
         pendingById.delete(parsed.id);
         clearTimeout(entry.timer);
+        entry.cleanup?.();
         entry.resolve(parsed);
         continue;
       }
@@ -294,6 +291,7 @@ function startAgent() {
       activeInputInFlight = false;
       activeInputHint = "";
       clearTimeout(current.timer);
+      current.cleanup?.();
       current.resolve(parsed);
     }
   });
@@ -301,6 +299,7 @@ function startAgent() {
     stderrTail = (stderrTail + chunk).slice(-8000);
   });
   proc.once("error", err => {
+    if (child !== proc) return;
     const wrapped = new Error("Native agent process error: " + err.message);
     const waiters = drainPendingWaiters();
     resetChild(proc);
@@ -316,6 +315,7 @@ function startAgent() {
     }
   });
   proc.once("close", (code, signal) => {
+    if (child !== proc) return;
     const wrapped = new Error("Native agent exited (code=" + code + ", signal=" + signal + "). " + stderrTail.slice(-2000));
     const waiters = drainPendingWaiters();
     resetChild(proc);
@@ -336,7 +336,7 @@ function startAgent() {
 export function resolveUnixSocketPath() {
   if (process.env.ULTRON_DISABLE_UNIX_SOCKET === "1") return "";
   if (process.env.ULTRON_UNIX_SOCKET) return process.env.ULTRON_UNIX_SOCKET;
-  if (process.env.ULTRON_LINUX_AGENT_SCRIPT) return "";
+  if (process.env.ULTRON_LINUX_AGENT_EXE || process.env.ULTRON_LINUX_AGENT_SCRIPT) return "";
   const rtDir = process.env.XDG_RUNTIME_DIR || os.tmpdir();
   const dataEnv = (process.env.ULTRON_DATA_DIR || "").trim();
   const defaultData = path.join(os.homedir(), ".local", "share", "ultron");
@@ -387,6 +387,7 @@ function ensureUnixSocketConnection(sockPath) {
           const entry = unixPendingById.get(parsed.id);
           unixPendingById.delete(parsed.id);
           clearTimeout(entry.timer);
+          entry.cleanup?.();
           entry.resolve(parsed);
         }
       } catch {}
@@ -397,58 +398,83 @@ function ensureUnixSocketConnection(sockPath) {
   return sock;
 }
 
-export async function runNativeUnixCommand(command, args = {}, { timeoutMs = 4000, sockPath = resolveUnixSocketPath() } = {}) {
+export async function runNativeUnixCommand(command, args = {}, { timeoutMs = 4000, sockPath = resolveUnixSocketPath(), signal = null } = {}) {
+  if (signal?.aborted) throw abortErr(signal, "Unix socket native command aborted.");
   if (!sockPath || !fs.existsSync(sockPath)) {
     throw new Error("Unix socket unavailable: " + sockPath);
   }
   const sock = ensureUnixSocketConnection(sockPath);
   const id = nextReqId++;
   return await new Promise((resolve, reject) => {
+    const onAbort = () => {
+      if (!unixPendingById.has(id)) return;
+      unixPendingById.delete(id);
+      clearTimeout(timer);
+      reject(abortErr(signal, "Unix socket native command aborted."));
+    };
+    const cleanup = () => { if (signal) signal.removeEventListener("abort", onAbort); };
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(() => {
       if (!unixPendingById.has(id)) return;
       unixPendingById.delete(id);
+      cleanup();
       reject(new Error("Unix socket native command timed out after " + timeoutMs + " ms."));
     }, timeoutMs);
-    unixPendingById.set(id, { resolve, reject, timer });
+    unixPendingById.set(id, { resolve, reject, timer, cleanup });
     const payload = JSON.stringify({ id, cmd: command, ...args }) + "\n";
     sock.write(payload, "utf8", error => {
       if (!error || !unixPendingById.has(id)) return;
       unixPendingById.delete(id);
       clearTimeout(timer);
+      cleanup();
       reject(error);
     });
   });
 }
 
-async function sendFastOne(command, args, timeoutMs) {
+async function sendFastOne(command, args, timeoutMs, signal = null) {
+  if (signal?.aborted) throw abortErr(signal, "Fast native agent command aborted.");
   const sockPath = resolveUnixSocketPath();
   if (sockPath && fs.existsSync(sockPath)) {
     try {
-      return await runNativeUnixCommand(command, args, { timeoutMs, sockPath });
-    } catch {
+      return await runNativeUnixCommand(command, args, { timeoutMs, sockPath, signal });
+    } catch (err) {
+      if (signal?.aborted) throw err;
       // Fall back cleanly to --stdio pipe if socket disappeared or refused
     }
   }
+  if (signal?.aborted) throw abortErr(signal, "Fast native agent command aborted.");
   const proc = startAgent();
   const id = nextReqId++;
   return await new Promise((resolve, reject) => {
+    const onAbort = () => {
+      if (!pendingById.has(id)) return;
+      pendingById.delete(id);
+      clearTimeout(timer);
+      reject(abortErr(signal, "Fast native agent command aborted."));
+    };
+    const cleanup = () => { if (signal) signal.removeEventListener("abort", onAbort); };
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(() => {
       if (!pendingById.has(id)) return;
       pendingById.delete(id);
+      cleanup();
       reject(new Error("Fast native agent command timed out after " + timeoutMs + " ms."));
     }, timeoutMs);
-    pendingById.set(id, { resolve, reject, timer });
+    pendingById.set(id, { resolve, reject, timer, cleanup });
     const payload = JSON.stringify({ id, cmd: command, ...args }) + "\n";
     proc.stdin.write(payload, "utf8", error => {
       if (!error || !pendingById.has(id)) return;
       pendingById.delete(id);
       clearTimeout(timer);
+      cleanup();
       reject(new Error("Could not write fast command to native agent: " + error.message));
     });
   });
 }
 
-async function sendOne(command, args, timeoutMs) {
+async function sendOne(command, args, timeoutMs, signal = null) {
+  if (signal?.aborted) throw abortErr(signal, "Native agent command aborted.");
   const proc = startAgent();
   if (pending) throw new Error("Native agent protocol is busy; serialized request invariant was violated.");
 
@@ -457,24 +483,43 @@ async function sendOne(command, args, timeoutMs) {
     ? (command === "key_combo" ? String(args?.combo || "") : command === "mouse" ? "MOUSE_LEFT" : "")
     : "";
   return await new Promise((resolve, reject) => {
+    const onAbort = async () => {
+      if (pending?.resolve !== resolve) return;
+      pending = null;
+      clearTimeout(timer);
+      resetChild(proc);
+      proc.kill();
+      await dispatchEmergencyReleaseAsync();
+      activeInputInFlight = false;
+      activeInputHint = "";
+      reject(abortErr(signal, "Native agent command aborted."));
+    };
+    const cleanup = () => { if (signal) signal.removeEventListener("abort", onAbort); };
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(async () => {
       if (pending?.resolve !== resolve) return;
       pending = null;
-      proc.kill();
+      cleanup();
       resetChild(proc);
+      proc.kill();
       await dispatchEmergencyReleaseAsync();
+      activeInputInFlight = false;
+      activeInputHint = "";
       reject(new Error("Native agent command timed out after " + timeoutMs + " ms."));
     }, timeoutMs);
 
-    pending = { resolve, reject, timer };
+    pending = { resolve, reject, timer, cleanup };
     const payload = JSON.stringify({ cmd: command, ...args }) + "\n";
     proc.stdin.write(payload, "utf8", error => {
       if (!error || pending?.resolve !== resolve) return;
       pending = null;
       clearTimeout(timer);
-      proc.kill();
+      cleanup();
       resetChild(proc);
+      proc.kill();
       dispatchEmergencyReleaseAsync().finally(() => {
+        activeInputInFlight = false;
+        activeInputHint = "";
         reject(new Error("Could not write to native agent: " + error.message));
       });
     });
@@ -488,12 +533,14 @@ async function sendOne(command, args, timeoutMs) {
 export function runNativeAgentCommand(command, args = {}, options = {}) {
   if (typeof command !== "string" || !command) throw new TypeError("Native command is required.");
   if (!args || typeof args !== "object" || Array.isArray(args)) throw new TypeError("Native command arguments must be an object.");
+  const signal = options.signal || null;
+  if (signal?.aborted) return Promise.reject(abortErr(signal, "Native agent command aborted."));
   const timeoutMs = Math.max(500, Math.min(Number(options.timeoutMs) || 10000, 30000));
   const norm = command.trim().toLowerCase().replace(/-/g, "_");
   if (FAST_TIER1_COMMANDS.has(norm) && process.env.ULTRON_FAST_LANE !== "0" && options.serialized !== true) {
-    return sendFastOne(command, args, timeoutMs);
+    return sendFastOne(command, args, timeoutMs, signal);
   }
-  const run = () => sendOne(command, args, timeoutMs);
+  const run = () => sendOne(command, args, timeoutMs, signal);
   const result = requestQueue.then(run, run);
   requestQueue = result.catch(() => {});
   return result;
@@ -642,8 +689,8 @@ export function getDesktopActorStatus() {
 
 export function getNativeAgentStatus() {
   return {
-    executable: LINUX_AGENT_SCRIPT,
-    executableExists: fs.existsSync(LINUX_AGENT_SCRIPT),
+    executable: LINUX_AGENT_EXE,
+    executableExists: fs.existsSync(LINUX_AGENT_EXE),
     processRunning: Boolean(child && child.exitCode === null && !child.killed),
     unixSocketPath: resolveUnixSocketPath(),
     unixSocketConnected: Boolean(unixSocket && !unixSocket.destroyed),

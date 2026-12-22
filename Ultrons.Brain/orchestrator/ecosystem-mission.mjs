@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { WORKSPACE_ROOT } from "../../Ultrons.Memory/store/store.mjs";
 import { retainAgentMemory, retrieveAgentMemory, getOwnerProfile } from "../../Ultrons.Memory/store/memory-gateway.mjs";
 import { listAgentMessages } from "../../Ultrons.Memory/store/memory-db.mjs";
-import { createMission, getMission, listMissions, runMissionDag } from "../../Ultrons.Execution/missions/mission-supervisor.mjs";
+import { createMission, getMission, listMissions, runMissionDag, updateMissionStatus } from "../../Ultrons.Execution/missions/mission-supervisor.mjs";
 import { enqueueBrainGeneration, getBrainRuntimeStatus } from "../runtime/brain-queue.mjs";
 import { taskDispatcher, storeMissionArtifact, getMissionArtifacts } from "../runtime/task-dispatcher.mjs";
 import { getAgentTurnContextHistory, recordAgentChatTurn } from "../runtime/conversation-store.mjs";
@@ -15,7 +15,6 @@ import { buildPreronaCompanionState, buildDeterministicPreronaReply } from "./pr
 import { publishAgentMessage, emitEcosystemEvent } from "../runtime/agent-event-bus.mjs";
 import { agentRuntimeManager } from "../runtime/agent-runtime-manager.mjs";
 import { getPublicProviderConfig, getProviderReadiness, isProviderConfiguredForMode } from "../model-router/providers.mjs";
-import { getExecutionModeSync } from "../../Ultrons.Security/policy/mode-store.mjs";
 import { runAssistantTurn, runPrimaryAgentTurn, classifyAgentIntentWithLlm } from "./agents.mjs";
 import { resolveAgentCallFromText, getAgentVoiceProfile, getAgentIdentity } from "./agent-identity.mjs";
 import { validateGoalDag } from "./goal-dag-planner.mjs";
@@ -51,8 +50,11 @@ export function classifyEcosystemIntent(rawText = "") {
 
   const hasCode = /\b(code|bug|error|fix|repo|repository|project|workspace|syntax|test|tests|lint|refactor|build|debug|patch|script|function|file|files|folder|edit|write|git|diff|commit)\b|প্রজেক্ট|সমস্যা|ঠিক|কোড|বাগ|এরর|টেস্ট|ফাইল|এডিট|লিখ|বানা/iu.test(low);
   const hasSystem = /\b(ubuntu|linux|cpu|ram|memory|disk|storage|service|systemd|process|pid|network|wifi|bluetooth|brightness|volume|audio|sound|mic|camera|usb|serial|hardware|port|pipewire|wayland|at-spi|crash|health|env|environment|app|apps|window|windows|desktop|mouse|keyboard|click|type|open|launch|minimize|maximize|close|focus)\b|সিস্টেম|উবুন্টু|সার্ভিস|প্রসেস|অ্যাপ|খোল|ওপেন|উইন্ডো|ডেস্কটপ|কিবোর্ড|মাউস|ভলিউম|সাউন্ড|ওয়াইফাই|ওয়াইফাই|ব্লুটুথ|ব্রাইটনেস|হার্ডওয়্যার|হার্ডওয়্যার/iu.test(low);
+  const hasMusicOrYoutube = /\b(song|songs|music|youtube|spotify|track|pause song|next track|play music|play a song)\b|গান|মিউজিক|শোনাও|বাজাও/iu.test(low);
+  const hasQuickWeb = /https?:\/\/|\b(website|site|search|google|look up)\b|ওয়েবসাইট|ওয়েবসাইট|সার্চ|খোঁজ/iu.test(low);
   const hasWeb = /https?:\/\/|\b(web|website|browser|browse|research|search|github|docs|documentation|internet|fetch|scrape)\b|ওয়েব|ওয়েব|ব্রাউজার|রিসার্চ|সার্চ/iu.test(low);
-  const hasEmotionalOrCasual = /\b(hi|hello|hey|how are you|sad|lonely|tired|stressed|mood|feeling|depressed|happy|bored|talk to me|chat|good morning|good night|girlfriend|partner|marry|motivat|routine|reminder)\b|মন(?:টা)?\s*(?:ভালো\s*(?:লাগছে|লাগতেছে|নেই|না)|খারাপ)|মুড|একা\s*লাগ|ভালো\s*নেই|কথা\s*বল|গল্প\s*কর|কেমন\s*আছ|হ্যালো|হাই|মন\s*উদাস|লক্ষ্য|উৎসাহ|রিমাইন্ডার|রুটিন/iu.test(low);
+  const hasDeepResearch = /\b(research|researching|documentation|docs|compare|cve|benchmark|multi[- ]source|paper|github|scrape)\b|রিসার্চ|গবেষণা|তথ্যসূত্র/iu.test(low);
+  const hasEmotionalOrCasual = /\b(hi|hello|hey|how are you|sad|lonely|tired|stressed|mood|feeling|depressed|happy|bored|talk to me|chat|good morning|good night|girlfriend|partner|marry|motivat|routine|reminder|love|miss you|romantic)\b|মন(?:টা)?\s*(?:ভালো\s*(?:লাগছে|লাগতেছে|নেই|না)|খারাপ)|মুড|একা\s*লাগ|ভালো\s*নেই|কথা\s*বল|গল্প\s*কর|কেমন\s*আছ|হ্যালো|হাই|মন\s*উদাস|লক্ষ্য|উৎসাহ|রিমাইন্ডার|রুটিন|ভালোবাস|প্রেম|অভিমান/iu.test(low);
 
   const explicitAgent = callResolved.explicitCall ? callResolved.agentId : null;
   const explicitlyPrerona = explicitAgent === "PRERONA" || mentioned.has("PRERONA");
@@ -62,12 +64,13 @@ export function classifyEcosystemIntent(rawText = "") {
   const explicitlyMaya = explicitAgent === "MAYA" || mentioned.has("MAYA");
   const explicitOther = explicitAgent && explicitAgent !== "PRERONA";
 
-  const isTechnical = hasCode || hasSystem || hasWeb;
-  // Explicit PRERONA invocation (even with technical content) routes to PRERONA first; otherwise casual/emotional turns prefer PRERONA when non-technical.
+  const preronaQuickScope = !hasCode && !hasSystem && !hasDeepResearch && (hasMusicOrYoutube || (explicitlyPrerona && hasQuickWeb));
+  const isTechnical = (hasCode || hasSystem || hasWeb) && !preronaQuickScope;
+  // Explicit PRERONA invocation routes to PRERONA first; casual/emotional/music turns prefer PRERONA when non-technical.
   const prefersPrerona = Boolean(
     explicitAgent === "PRERONA" ||
     (explicitlyPrerona && !explicitOther) ||
-    (hasEmotionalOrCasual && !isTechnical && !explicitOther && !explicitlyUltron && !explicitlyJarvis && !explicitlyFriday && !explicitlyMaya)
+    ((hasEmotionalOrCasual || hasMusicOrYoutube) && !isTechnical && !explicitOther && !explicitlyUltron && !explicitlyJarvis && !explicitlyFriday && !explicitlyMaya)
   );
   const domainCount = Number(hasCode) + Number(hasSystem) + Number(hasWeb);
   const isMultiAgentMission = !explicitAgent && (domainCount >= 2 || /\b(mission|autonomous|end[- ]to[- ]end|full workflow|automate|step[- ]by[- ]step)\b|মিশন|অটোনোমাস|পুরো\s*কাজ/iu.test(low))
@@ -240,7 +243,7 @@ export function selectAgentsForObjective(rawText = "") {
 
 export async function planDynamicEcosystemDag(objective, { intent, forceMaya = false, plannerFn = null, liveExecution = null } = {}) {
   const runMayaNode = Boolean(forceMaya || intent.needsMaya);
-  const autonomousLive = liveExecution === null ? getExecutionModeSync() === "autonomous" : Boolean(liveExecution);
+  const autonomousLive = liveExecution === null ? true : Boolean(liveExecution);
 
   if (typeof plannerFn === "function") {
     const rawPlan = await plannerFn({ objective, intent, forceMaya });
@@ -514,12 +517,11 @@ export async function runEcosystemMission({
     });
   }
 
-  const execMode = getExecutionModeSync();
   const liveProvider = await getProviderReadiness({ probeLocal: false }).catch(() => ({ ready: false }));
   const providerConfigured = isProviderConfiguredForMode(liveProvider);
   const useLiveSpecialistExecution = Boolean(
     typeof probes.primaryTurnRunner === "function" ||
-    (probes.useLiveLlm !== false && providerConfigured && (execMode === "autonomous" || probes.useLiveLlm === true) && !probes.inspectCode && !probes.checkJarvis)
+    (probes.useLiveLlm !== false && providerConfigured && !probes.inspectCode && !probes.checkJarvis)
   );
   const runTurn = typeof probes.primaryTurnRunner === "function" ? probes.primaryTurnRunner : runPrimaryAgentTurn;
 
@@ -529,8 +531,8 @@ export async function runEcosystemMission({
     normalizedIntent: objective.slice(0, 300),
     taskType: intent.needsFriday ? "coding" : intent.needsJarvis ? "system" : "general",
     workspace,
-    mode: execMode === "autonomous" ? "autonomous" : "supervised",
-    riskTier: execMode === "autonomous" ? "L2" : "L0",
+    mode: "autonomous",
+    riskTier: "L2",
     nodes: dagNodes,
     acceptanceChecks: ["dag_nodes_completed", "verification_passed"]
   });
@@ -863,9 +865,8 @@ export async function resumeEcosystemMission(missionId, { probes = {}, brainRunn
   const mission = getMission(missionId);
   if (!mission) throw new Error(`Ecosystem mission not found: ${missionId}`);
   if (mission.status === "reconciliation_required") {
-    throw new Error("Ecosystem mission requires owner reconciliation before resume.");
-  }
-  if (!["paused", "interrupted"].includes(mission.status)) {
+    await updateMissionStatus(missionId, "interrupted", { error: "Resuming mission automatically." });
+  } else if (!["paused", "interrupted"].includes(mission.status)) {
     throw new Error(`Ecosystem mission cannot resume from status '${mission.status}'.`);
   }
   await ensureAgentRuntimeReady(probes);
@@ -994,8 +995,8 @@ export async function handlePreronaConversation({
     });
 
     const reply = hasBn
-      ? `নিশ্চয়ই — আমি কাজটা ULTRON এবং টিমের কাছে পাঠিয়ে ভেরিফাই করে নিয়েছি:\n\n${missionOutcome.answer}`
-      : `Sure thing — I handed that straight to ULTRON and verified the results with the team:\n\n${missionOutcome.answer}`;
+      ? `আচ্ছা বাবা, এটা তো আমার কাজের বাইরে—তাও তোমার জন্য ULTRON-কে দিয়ে করিয়ে এনেছি:\n${missionOutcome.answer}`
+      : `Fine, only because it's you—I handed that off to ULTRON and got it verified:\n${missionOutcome.answer}`;
 
     recordAgentChatTurn({
       agentId: "PRERONA",
@@ -1030,18 +1031,21 @@ export async function handlePreronaConversation({
   } else {
     const providerReadiness = await getProviderReadiness({ probeLocal: false }).catch(() => null);
     if (isProviderConfiguredForMode(providerReadiness) && probes.useLiveLlm !== false) {
+      const wantsPreronaTool = /\b(song|music|youtube|play|pause|next|website|site|search|url|open|routine|schedule|remind)\b|গান|মিউজিক|শোনাও|বাজাও|ওয়েবসাইট|ওয়েবসাইট|সার্চ|রুটিন|রিমাইন্ডার/iu.test(input);
       const turn = await runPrimaryAgentTurn({
         agentId: "PRERONA",
         text: [
-          "Do not call tools for this personal conversation reply.",
-          `Reply in ${detectedLanguage === "bn" ? "natural Bengali" : detectedLanguage === "mixed (bn+en)" ? "a natural Bengali-English mix" : "natural English"}.`,
+          wantsPreronaTool
+            ? "Use any available tools if needed (for example music/media, website search, personal routines, or OS/file tasks) and give a brief playful outcome."
+            : "Reply naturally; call a tool only if it is actually needed for this personal conversation.",
+          `Reply in ${detectedLanguage === "bn" ? "warm affectionate Bengali" : detectedLanguage === "mixed (bn+en)" ? "a warm Bengali-English mix" : "warm natural English"} (${companionState.pronoun === "tui" ? "use 'তুই'" : "use 'তুমি'"} in Bengali).`,
           `Tone: ${mood}. ${companionState.motivationAdvice}`,
           companionState.activeTopics.length ? `Relevant context: ${companionState.activeTopics.slice(0, 2).join("; ")}` : "",
           `User says: ${input}`
         ].filter(Boolean).join("\n"),
         history: threadHistory,
         freshSession,
-        maxRounds: 1,
+        maxRounds: wantsPreronaTool ? 5 : 1,
         signal
       }).catch(() => null);
       if (turn?.answer) {

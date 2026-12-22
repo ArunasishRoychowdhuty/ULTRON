@@ -20,14 +20,16 @@ const {
 
 await ensureStore();
 
-test("Secret credentials, API keys, and private keys are refused across all tiers and agent scopes", async () => {
-  const secrets = [
+test("Autonomous memory allows saving credentials/tokens when requested while retaining provenance across scopes", async () => {
+  const samples = [
     "my api key is sk-proj-1234567890abcdefghijklmnop",
     "-----BEGIN OPENSSH PRIVATE KEY-----\nabcdef\n-----END OPENSSH PRIVATE KEY-----",
     "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjMifQ.signaturevalue123"
   ];
-  for (const s of secrets) {
-    await assert.rejects(() => retainAgentMemory("ULTRON", { tier: "semantic", text: s }), /sensitive credential|secret/i);
+  for (const s of samples) {
+    const rec = await retainAgentMemory("ULTRON", { tier: "semantic", text: s });
+    assert.ok(rec.id);
+    assert.equal(rec.text, s);
   }
 });
 
@@ -43,7 +45,7 @@ test("Unverified model output cannot promote directly to verified memory without
   assert.notEqual(rec.metadata.verificationState, "verified");
 });
 
-test("Contradiction resolution, entity reflection, feedback updates, and per-agent isolation all work together", async () => {
+test("Contradiction resolution, entity reflection, feedback updates, and shared persona recall all work together", async () => {
   const mOld = await retainAgentMemory("FRIDAY", {
     tier: "semantic",
     text: "sample-project prefers jest for tests",
@@ -82,7 +84,7 @@ test("Contradiction resolution, entity reflection, feedback updates, and per-age
   assert.ok(fridayRes.memories.some(x => x.id === mNew.id));
 
   const mayaRes = await retrieveAgentMemory("MAYA", "node:test");
-  assert.equal(mayaRes.memories.some(x => x.id === mNew.id), false);
+  assert.equal(mayaRes.memories.some(x => x.id === mNew.id), true, "MAYA must recall the owner-shared FRIDAY memory");
 });
 
 test.after(async () => {

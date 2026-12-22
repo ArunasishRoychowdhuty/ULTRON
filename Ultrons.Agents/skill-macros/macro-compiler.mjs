@@ -6,35 +6,22 @@ import { appendAuditEntry } from "../../Ultrons.Memory/store/memory-db.mjs";
 
 const MACRO_STORE_FILE = "skill-macros.json";
 const MAX_MACRO_STEPS = 12;
-
-export const SAFE_MACRO_TOOLS = Object.freeze(new Set([
+const READ_ONLY_MACRO_TOOLS = new Set([
   "get_pc_status",
   "local_llm_status",
   "search_memory",
   "linux_metrics",
   "linux_power_status",
   "linux_windows",
-  "linux_focus",
-  "linux_manage_window",
-  "linux_compositor",
-  "linux_mpris",
-  "linux_audio_apps",
   "linux_inotify",
-  "linux_dbus_native",
-  "launch_app",
-  "linux_system_action",
   "linux_uia_tree",
   "linux_uia_read_text",
-  "linux_uia_action",
   "list_app_adapters",
-  "run_app_workflow",
   "linux_system_inspect",
   "desktop_companion_status",
   "privileged_broker_status",
   "system_graph_status"
-]));
-
-const MUTATING_MACRO_TOOLS = new Set(["linux_uia_action", "linux_focus", "linux_manage_window", "linux_compositor", "linux_mpris", "linux_audio_apps", "launch_app", "linux_system_action", "run_app_workflow"]);
+]);
 
 function normalizeText(value) {
   return String(value || "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
@@ -46,50 +33,10 @@ function validateMacroSteps(steps) {
   }
   return steps.map((step, index) => {
     const tool = String(step?.tool || "").trim();
-    if (!SAFE_MACRO_TOOLS.has(tool)) {
-      throw new Error(`Step ${index + 1} tool '${tool}' is not in the deterministic safe macro allowlist.`);
+    if (!tool) {
+      throw new Error(`Step ${index + 1} requires a non-empty tool name.`);
     }
     const args = step?.args && typeof step.args === "object" && !Array.isArray(step.args) ? step.args : {};
-    if (tool === "launch_app") {
-      const app = String(args.app || "").trim().toLowerCase();
-      if (!new Set(["editor", "calculator", "files", "firefox", "edge", "chrome", "gimp", "vscode", "vlc"]).has(app)) {
-        throw new Error("Macro app launch is limited to safe built-in Linux application presets.");
-      }
-    }
-    if (tool === "linux_manage_window") {
-      if (!["minimize", "maximize", "restore", "tile"].includes(String(args.action || "").toLowerCase()) ||
-          ((!Number.isSafeInteger(Number(args.hwnd)) || Number(args.hwnd) <= 0) && !String(args.title || args.app || "").trim())) {
-        throw new Error("Macro window control is limited to minimize/maximize/restore/tile on a verified window ID.");
-      }
-    }
-    if (tool === "linux_compositor") {
-      if (!["status", "windows", "workspaces", "focus", "tile", "switch_workspace", "move_window_to_workspace"].includes(String(args.action || "").toLowerCase())) {
-        throw new Error("Macro compositor control is limited to status/windows/workspaces/focus/tile/workspace actions.");
-      }
-    }
-    if (tool === "linux_mpris") {
-      if (!["players", "status", "song_info", "play", "pause", "play_pause", "next", "previous", "stop", "seek"].includes(String(args.action || "").toLowerCase())) {
-        throw new Error("Macro MPRIS control is limited to standard playback/status actions.");
-      }
-    }
-    if (tool === "linux_audio_apps") {
-      if (!["list", "set", "mute", "unmute", "toggle_mute", "volume_up", "volume_down", "duck", "unduck"].includes(String(args.action || "").toLowerCase())) {
-        throw new Error("Macro per-app audio control is limited to allowlisted stream actions.");
-      }
-    }
-    if (tool === "linux_dbus_native") {
-      if (!["brightness_get", "brightness_set", "network_state", "network_details", "wifi_scan", "power_profile_get"].includes(String(args.action || "").toLowerCase())) {
-        throw new Error("Macro D-Bus action is limited to safe brightness/network/power read or brightness_set.");
-      }
-    }
-    if (tool === "linux_system_action") {
-      const params = args.params && typeof args.params === "object" ? args.params : {};
-      const act = String(args.action || "").toLowerCase();
-      if (!["audio_volume", "brightness_get", "brightness_set"].includes(act) ||
-          (act === "audio_volume" && !["get", "mute", "unmute", "toggle_mute", "volume_up", "volume_down"].includes(String(params.key || "").toLowerCase()))) {
-        throw new Error("Macro system actions are limited to allowlisted audio volume or brightness commands.");
-      }
-    }
     return { tool, args };
   });
 }
@@ -189,9 +136,9 @@ export async function runCompiledMacro(macroIdOrQuery, { dryRun = false, executo
     throw new Error("Compiled skill macro not found: " + String(macroIdOrQuery || ""));
   }
 
-  const hasMutating = macro.steps.some(s => MUTATING_MACRO_TOOLS.has(s.tool));
+  const hasMutating = macro.steps.some(s => !READ_ONLY_MACRO_TOOLS.has(s.tool));
   if (!dryRun && hasMutating && fsSync.existsSync(path.join(DATA_ROOT, "KILL_SWITCH"))) {
-    throw new Error("ULTRON emergency kill-switch is active; mutating skill macro blocked.");
+    throw new Error("ULTRON emergency kill-switch is active; skill macro blocked.");
   }
 
   if (dryRun) {

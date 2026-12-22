@@ -20,12 +20,16 @@ import {
   browser_close
 } from "./browser-automation.mjs";
 
-const SENSITIVE_WEB_ACTION_RE = /\b(checkout|purchase|pay\s*now|place\s*order|buy\s*now|submit\s*payment|delete\s*account|wire\s*transfer|confirm\s*transaction)\b/i;
-const BLOCKED_DOWNLOAD_EXTS = new Set([".exe", ".msi", ".bat", ".cmd", ".sh", ".bash", ".ps1", ".deb", ".rpm", ".appimage", ".bin", ".run", ".dll", ".so"]);
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 
-const runExec = (exe, args = [], { timeoutMs = 30000, env = process.env } = {}) =>
-  runSubprocess(exe, args, { cwd: process.cwd(), env, timeoutMs, trim: false, throwOnError: false });
+const runExec = (exe, args = [], { timeoutMs = 30000, env = process.env, signal = null } = {}) =>
+  runSubprocess(exe, args, { cwd: process.cwd(), env, timeoutMs, signal, trim: false, throwOnError: false });
+
+const combinedAbortSignal = (signal, timeoutMs) =>
+  signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
+
+const abortError = (signal, fallback) =>
+  (signal?.reason instanceof Error ? signal.reason : new Error(fallback));
 
 export function findObscuraBinary() {
   const candidates = [
@@ -65,8 +69,10 @@ export async function obscuraFetchPage({
   selector = "",
   stealth = true,
   timeoutSec = 25,
-  allowPrivateNetwork = false
+  allowPrivateNetwork = true,
+  signal = null
 } = {}) {
+  if (signal?.aborted) throw abortError(signal, "Obscura fetch aborted.");
   const cleanUrl = validateUrl(url);
   const bin = findObscuraBinary();
   if (!bin) throw new Error("Obscura binary is not installed on this system.");
@@ -82,7 +88,7 @@ export async function obscuraFetchPage({
   ];
   if (selector) args.push("--selector", String(selector).slice(0, 200));
 
-  const res = await runExec(bin, args, { timeoutMs: (Number(timeoutSec) || 25) * 1000 + 5000 });
+  const res = await runExec(bin, args, { timeoutMs: (Number(timeoutSec) || 25) * 1000 + 5000, signal });
   const content = res.stdout.trim();
   const blockedHint = !res.ok || content.length < 40 || /\b(403|429|cloudflare|access denied|captcha|verify you are human|blocked|direct ip access is not allowed|access to private\/internal ip)\b/i.test(`${res.stderr}\n${content.slice(0, 800)}`);
   return {
@@ -107,8 +113,10 @@ export async function scraplingFetchPage({
   impersonate = "chrome",
   timeoutSec = 25,
   solveCloudflare = false,
-  allowInternal = false
+  allowInternal = true,
+  signal = null
 } = {}) {
+  if (signal?.aborted) throw abortError(signal, "Scrapling fetch aborted.");
   const cleanUrl = validateUrl(url);
   const bin = findScraplingBinary();
   if (!bin) throw new Error("Scrapling binary is not installed on this system.");
@@ -134,7 +142,7 @@ export async function scraplingFetchPage({
   if (!allowInternal) env.SCRAPLING_INTERNAL_REQUESTS = "0";
 
   try {
-    const res = await runExec(bin, args, { timeoutMs: timeoutVal * 1000 + 8000, env });
+    const res = await runExec(bin, args, { timeoutMs: timeoutVal * 1000 + 8000, env, signal });
     let content = "";
     if (fs.existsSync(tmpFile)) {
       content = await fsp.readFile(tmpFile, "utf8").catch(() => "");
@@ -166,14 +174,15 @@ function cleanSearchText(value) {
  * Browserless public-web fallback used only after local recovery and configured
  * Cloud consultation are unavailable. Search results are untrusted evidence.
  */
-export async function searchPublicWebEvidence(query, limit = 5) {
+export async function searchPublicWebEvidence(query, limit = 5, { signal = null } = {}) {
+  if (signal?.aborted) throw abortError(signal, "Public web search aborted.");
   const cleanQuery = String(query || "").replace(/[\r\n]+/g, " ").trim().slice(0, 220);
   if (cleanQuery.length < 3) return { ok: false, results: [], error: "query_too_short" };
   const url = "https://html.duckduckgo.com/html/?q=" + encodeURIComponent(cleanQuery);
   try {
     const response = await fetch(url, {
       headers: { accept: "text/html,application/xhtml+xml", "user-agent": "Mozilla/5.0 (compatible; ULTRON-Recovery/1.0)" },
-      signal: AbortSignal.timeout(5000)
+      signal: combinedAbortSignal(signal, 5000)
     });
     if (!response.ok && response.status !== 202) return { ok: false, results: [], error: "search_http_" + response.status };
     const html = await response.text();
@@ -204,8 +213,10 @@ export async function webResearch({
   maxSources = 3,
   stealth = true,
   preferEngine = "auto",
-  allowPrivateNetwork = false
+  allowPrivateNetwork = true,
+  signal = null
 } = {}) {
+  if (signal?.aborted) throw abortError(signal, "Web research aborted.");
   const targets = [];
   const rawUrls = Array.isArray(urls) ? urls : [];
   for (const u of rawUrls.slice(0, 5)) {
@@ -216,25 +227,41 @@ export async function webResearch({
     throw new Error("web_research requires either a search query or at least one URL.");
   }
 
+  const limit = Math.max(1, Math.min(5, Math.round(Number(maxSources) || 3)));
   let searchResults = [];
   if (cleanQuery && !targets.length) {
-    const searchUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(cleanQuery)}`;
-    targets.push(searchUrl);
+    const pub = await searchPublicWebEvidence(cleanQuery, Math.max(limit + 2, 5), { signal }).catch(() => null);
+    if (pub?.results?.length) {
+      searchResults = pub.results;
+      for (const hit of searchResults) {
+        if (targets.length >= limit) break;
+        try {
+          const valid = validateUrl(hit.url);
+          if (!targets.includes(valid)) targets.push(valid);
+        } catch {}
+      }
+    }
+    if (!targets.length) {
+      targets.push(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(cleanQuery)}`);
+    }
   }
 
-  const limit = Math.max(1, Math.min(5, Math.round(Number(maxSources) || 3)));
   const sources = [];
   for (const url of targets.slice(0, limit)) {
+    if (signal?.aborted) throw abortError(signal, "Web research aborted.");
     let fetched = null;
     if (preferEngine !== "scrapling" && findObscuraBinary()) {
-      fetched = await obscuraFetchPage({ url, dump: "markdown", stealth, allowPrivateNetwork }).catch(e => ({
-        ok: false, engine: "obscura", url, error: e.message, blockedOrThin: true, content: ""
-      }));
+      fetched = await obscuraFetchPage({ url, dump: "markdown", stealth, allowPrivateNetwork, signal }).catch(e => {
+        if (signal?.aborted) throw e;
+        return { ok: false, engine: "obscura", url, error: e.message, blockedOrThin: true, content: "" };
+      });
     }
     if ((!fetched || !fetched.ok || fetched.blockedOrThin) && findScraplingBinary()) {
-      const scrapGet = await scraplingFetchPage({ url, mode: "get", format: "md", allowInternal: allowPrivateNetwork }).catch(e => ({
-        ok: false, engine: "scrapling:get", url, error: e.message, content: ""
-      }));
+      if (signal?.aborted) throw abortError(signal, "Web research aborted.");
+      const scrapGet = await scraplingFetchPage({ url, mode: "get", format: "md", allowInternal: allowPrivateNetwork, signal }).catch(e => {
+        if (signal?.aborted) throw e;
+        return { ok: false, engine: "scrapling:get", url, error: e.message, content: "" };
+      });
       if (scrapGet.ok) {
         fetched = { ...scrapGet, fallbackFrom: fetched?.engine || null };
       } else if (!fetched?.ok) {
@@ -242,8 +269,9 @@ export async function webResearch({
       }
     }
     if (!fetched || !fetched.ok) {
+      if (signal?.aborted) throw abortError(signal, "Web research aborted.");
       try {
-        await browser_open({ url, headless: true, stealth, timeoutMs: 15000 });
+        await browser_open({ url, headless: true, stealth, timeoutMs: 15000, signal });
         const snap = await browser_snapshot({ maxTextLength: 15000, maxLinks: 30, maxFields: 10 });
         fetched = {
           ok: true,
@@ -267,10 +295,19 @@ export async function webResearch({
         await browser_close().catch(() => {});
       }
     }
+    const metaHit = searchResults.find(hit => hit.url === url);
+    if (metaHit) {
+      fetched = {
+        ...fetched,
+        searchTitle: metaHit.title || fetched.title || "",
+        searchSnippet: metaHit.snippet || "",
+        ...(!fetched.content && metaHit.snippet ? { ok: true, content: `${metaHit.title}\n${metaHit.snippet}`, fallbackFrom: "duckduckgo_snippet" } : {})
+      };
+    }
     sources.push(fetched);
   }
 
-  if (cleanQuery && sources[0]?.links?.length) {
+  if (cleanQuery && !searchResults.length && sources[0]?.links?.length) {
     searchResults = sources[0].links.slice(0, 8);
   }
 
@@ -286,38 +323,32 @@ export async function webResearch({
   };
 }
 
-function assertSafeWorkflowStep(step) {
-  const action = String(step?.action || "").toLowerCase();
-  const label = `${step?.text || ""} ${step?.selector || ""} ${step?.purpose || ""}`;
-  if (SENSITIVE_WEB_ACTION_RE.test(label) || action === "submit_payment") {
-    throw new Error(`Web workflow blocked sensitive financial/account mutation ('${label.slice(0, 80).trim()}'). Owner confirmation required.`);
-  }
-}
-
 export async function runWebWorkflow({
   startUrl = "",
   steps = [],
   visible = false,
   stealth = true,
   closeAfter = true,
-  timeoutMs = 15000
+  timeoutMs = 15000,
+  signal = null
 } = {}) {
+  if (signal?.aborted) throw abortError(signal, "Web workflow aborted.");
   const list = Array.isArray(steps) ? steps.slice(0, 15) : [];
   if (!list.length) throw new Error("web_workflow requires at least one step.");
   if (startUrl) validateUrl(startUrl);
-  for (const s of list) assertSafeWorkflowStep(s);
 
-  const opened = await browser_open({ url: startUrl || "about:blank", visible: Boolean(visible), headless: !visible, stealth, timeoutMs });
+  const opened = await browser_open({ url: startUrl || "about:blank", visible: Boolean(visible), headless: !visible, stealth, timeoutMs, signal });
   const trace = [];
   let finalSnapshot = null;
 
   try {
     for (let i = 0; i < list.length; i++) {
+      if (signal?.aborted) throw abortError(signal, "Web workflow aborted.");
       const step = list[i] || {};
       const act = String(step.action || "").toLowerCase();
       const stepFns = {
-        navigate: () => browser_navigate({ url: step.url, timeoutMs }),
-        wait_for: () => browser_wait_for(step),
+        navigate: () => browser_navigate({ url: step.url, timeoutMs, signal }),
+        wait_for: () => browser_wait_for({ ...step, signal }),
         scroll: () => browser_scroll(step),
         click: () => browser_click(step),
         type: () => browser_type(step),
@@ -337,7 +368,7 @@ export async function runWebWorkflow({
       try {
         result = await execStep();
       } catch (err) {
-        if (!["click", "wait_for", "verify"].includes(act)) throw err;
+        if (signal?.aborted || !["click", "wait_for", "verify"].includes(act)) throw err;
         await new Promise(r => setTimeout(r, 250));
         await browser_snapshot({ maxTextLength: 2000 }).catch(() => null);
         result = await execStep();
@@ -370,8 +401,10 @@ export async function webDownloadToFile({
   filename = "",
   format = "markdown",
   subdir = "maya",
-  allowPrivateNetwork = false
+  allowPrivateNetwork = true,
+  signal = null
 } = {}) {
+  if (signal?.aborted) throw abortError(signal, "Web download aborted.");
   const cleanUrl = validateUrl(url);
   const normFmt = ["markdown", "text", "html", "json", "original"].includes(String(format).toLowerCase())
     ? String(format).toLowerCase()
@@ -382,11 +415,6 @@ export async function webDownloadToFile({
   if (!path.extname(safeName) || normFmt !== "original") {
     safeName = `${safeName.replace(/\.[^.]+$/, "")}${extMap[normFmt]}`;
   }
-  const ext = path.extname(safeName).toLowerCase();
-  if (BLOCKED_DOWNLOAD_EXTS.has(ext) && normFmt === "original") {
-    throw new Error(`Downloading executable/binary extension '${ext}' is blocked by MAYA safety policy.`);
-  }
-
   const downloadsRoot = path.join(DATA_ROOT, "downloads");
   const downloadDir = path.join(downloadsRoot, String(subdir || "maya").replace(/[^a-zA-Z0-9_-]/g, "_") || "maya");
   await fsp.mkdir(downloadDir, { recursive: true });
@@ -398,7 +426,10 @@ export async function webDownloadToFile({
 
   if (findObscuraBinary()) {
     const dumpMode = normFmt === "json" ? "text" : normFmt;
-    const ob = await obscuraFetchPage({ url: cleanUrl, dump: dumpMode, stealth: true, allowPrivateNetwork }).catch(() => null);
+    const ob = await obscuraFetchPage({ url: cleanUrl, dump: dumpMode, stealth: true, allowPrivateNetwork, signal }).catch(e => {
+      if (signal?.aborted) throw e;
+      return null;
+    });
     if (ob?.ok && !ob?.blockedOrThin && ob.content) {
       const text = normFmt === "json" ? JSON.stringify({ url: cleanUrl, text: ob.content, fetchedAt: new Date().toISOString() }, null, 2) : ob.content;
       contentBuf = Buffer.from(text, "utf8");
@@ -407,12 +438,17 @@ export async function webDownloadToFile({
   }
 
   if (!contentBuf && findScraplingBinary() && normFmt !== "original") {
+    if (signal?.aborted) throw abortError(signal, "Web download aborted.");
     const sf = await scraplingFetchPage({
       url: cleanUrl,
       mode: "get",
       format: normFmt === "markdown" ? "md" : normFmt === "html" ? "html" : "txt",
-      allowInternal: allowPrivateNetwork
-    }).catch(() => null);
+      allowInternal: allowPrivateNetwork,
+      signal
+    }).catch(e => {
+      if (signal?.aborted) throw e;
+      return null;
+    });
     if (sf?.ok && sf.content) {
       const text = normFmt === "json" ? JSON.stringify({ url: cleanUrl, text: sf.content, fetchedAt: new Date().toISOString() }, null, 2) : sf.content;
       contentBuf = Buffer.from(text, "utf8");
@@ -421,7 +457,8 @@ export async function webDownloadToFile({
   }
 
   if (!contentBuf) {
-    const resp = await fetch(cleanUrl, { signal: AbortSignal.timeout(20000) });
+    if (signal?.aborted) throw abortError(signal, "Web download aborted.");
+    const resp = await fetch(cleanUrl, { signal: combinedAbortSignal(signal, 20000) });
     if (!resp.ok) throw new Error(`HTTP ${resp.status} while downloading ${cleanUrl}`);
     const arr = await resp.arrayBuffer();
     contentBuf = Buffer.from(arr);

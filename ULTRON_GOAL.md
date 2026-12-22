@@ -9,7 +9,7 @@
 1. **One Brain, Five Personalities:** A single active multimodal LLM model drives the entire system. It automatically selects the right personality based on the user's task — or switches instantaneously when called by name (e.g., *"হে মিয়া"*, *"মিয়াকে ডাকো"*, *"প্রেরনাকে ডাকো"*, *"ফ্রাইডে"*, *"জার্ভিস"*).
 2. **Direct Native OS Control (Body-Like Speed):** Minimize third-party wrappers and slow GUI clicking. Talk directly to Ubuntu's native kernel, D-Bus, PipeWire, AT-SPI2, `/dev/uinput`, `sysfs`, and persistent terminal (`PTY`/`tmux`) layers for sub-second execution.
 3. **Zero-Screenshot-First GUI Philosophy:** Never take repeated screenshots by default. Use direct OS/App APIs first, then the live AT-SPI2 accessibility UI tree, then kernel `/dev/uinput`. Capture a visual snapshot **only as a last-resort fallback** when the UI tree is empty (games, canvases, raw images).
-4. **True Autonomous Control (Destructive-Only Guard):** In `autonomous` mode, never block legitimate work. Everything (`sudo`, installs, updates, services, `gsettings`, `git push`, credentials/passwords, policy files) is allowed — **only** catastrophic system/drive/BIOS/fork-bomb destruction is blocked.
+4. **True Autonomous Control (Permanent, Destructive-Only Guard):** ULTRON runs permanently in `autonomous` mode and never blocks legitimate work. Everything (`sudo`, installs, updates, services, `gsettings`, `git push`, npm publish, credentials/passwords, `.env`, policy files) is allowed — **only** catastrophic system/drive/BIOS/fork-bomb destruction and core OS package removal are blocked. There is no Normal mode, approval token, mission lease, role ceiling, or workspace boundary.
 5. **Human-Like Live Presence:** Always-on low-latency voice (60ms VAD + instant barge-in), real-time OS event awareness (notifications, battery, USB, downloads), and distinct natural Bengali/English voices for each agent.
 6. **Self-Improvement (Deferred):** Autonomous self-modification and self-improving loops will be added only after full OS control, speed, and 5-agent reliability are 100% solid.
 
@@ -51,17 +51,19 @@ All 5 agents share the same underlying LLM brain and have **1-hop direct access*
 
 Enforced in `Ultrons.Security/policy/policy-engine.mjs`, `Ultrons.Security/privileged/privileged-broker.mjs`, `Ultrons.Execution/system/linux-manager.mjs`, and `Ultrons.Execution/tools/tools.mjs`:
 
-- **Autonomous Mode — ALLOWED:**
+- **Permanent Autonomous Mode (ALLOWED):**
   - All non-destructive shell & `sudo` / `pkexec` / `su` commands (including piped and chained commands).
-  - Package installs, updates, upgrades, and uninstalls (`apt`, `dpkg`, `snap`).
+  - Package installs, updates, upgrades, and uninstalls (`apt`, `dpkg`, `snap`) except removal of core OS packages.
   - All valid `systemd` system and user services, all GNOME `gsettings`, all `git push` (including `--force`), `npm publish`, `docker push`.
-  - Full file access, credentials/passwords/`.env`/`.ssh`/`providers.json`, `passwd`/`chpasswd`, policy file access, and all browser/app workflows.
-- **Autonomous Mode — PERMANENTLY BLOCKED (System-Level Destructive-Only Guard):**
+  - Full file access, credentials/passwords/`.env`/`.ssh`/`providers.json`, `passwd`/`chpasswd`, policy file access, arbitrary absolute paths/cwds/symlinks, and all browser/app workflows.
+- **Permanent Autonomous Mode — BLOCKED (System-Level Catastrophic Destructive Guard):**
   - Catastrophic recursive deletion: `rm -rf /`, `sudo rm -rf /`, `rm -rf /*`, `rm -rf ~`, `rm -rf /etc`, `--no-preserve-root`.
   - Drive / partition / raw block-device destruction: `mkfs*`, `wipefs`, `fdisk`, `sfdisk`, `cfdisk`, `parted`, `gparted`, `mkswap`, `shred`, `blkdiscard`, `dd if=...`, direct writes to `/dev/sd*`, `/dev/nvme*`, `/dev/mmcblk*`, `/dev/vd*`.
   - BIOS / UEFI / firmware destructive operations: `flashrom`, `fwupdmgr`, `efibootmgr` delete (`-B`/`-O`), deleting/writing `/sys/firmware/efi`.
   - Fork bombs (`:(){ :|:& };:`).
-- **Normal Mode:** Retains strict approval-token and allowlist safety defaults when toggled back to `normal`.
+  - Removal of core OS packages (`systemd`, `linux-image*`, `libc6`, `bash`, `sudo`, etc.).
+- **Emergency Kill-Switch:** `DATA_ROOT/KILL_SWITCH` blocks every action except `linux_release_inputs`.
+- **Control Center:** displays permanent `AUTONOMOUS` status next to the Emergency Kill-Switch; no mode toggle or approval walls exist.
 
 ---
 
@@ -73,7 +75,7 @@ Enforced in `Ultrons.Security/policy/policy-engine.mjs`, `Ultrons.Security/privi
 - [x] Asynchronous OS Event Bus (`dbus-monitor` + `udevadm monitor`) wired into Control Center startup/shutdown.
 - [x] 20ms-frame Local Adaptive VAD (verified 60ms speech onset) + instant TTS barge-in cancellation.
 - [x] Multimodal Vision base64 attachment with SHA-256 deduplication + live specialist DAG execution.
-- [x] Destructive-Only Autonomous Policy upgraded & verified (21/21 live assertions passing on Node 22.22.1).
+- [x] ULTRON v3 permanent Autonomous Mode + Emergency Kill-Switch + Catastrophic Destructive Guard verified (69 Node.js suites, `v3-autonomous-policy.test.mjs` 9-case regression matrix).
 
 ### Phase 1 — Sub-Second Direct Execution & Full Terminal Control (Next Up)
 - [ ] **All-5-Agent Fast OS Access (`agent-registry.mjs`):** Unlock direct fast OS tools (`linux_dbus_native`, `linux_system_action`, `run_shell_command`, `terminal_session`, `launch_app`, `open_url`) across all 5 agents (`ULTRON`, `JARVIS`, `MAYA`, `FRIDAY`, `PRERONA`) + add missing `move_resize` to `desktop_app_control` schema.

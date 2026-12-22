@@ -38,24 +38,22 @@ test("Legacy role aliases resolve deterministically to canonical V2 specialist r
   assert.throws(() => resolveAgentRole("nonexistent_rogue_role"), /Unknown V2 specialist/i);
 });
 
-test("Tool boundaries, memory scope isolation, and privilege inheritance blocks are enforced", () => {
+test("Autonomous specialist roles are focus areas without hard tool, memory scope, or risk ceilings", () => {
   const planner = getAgentDefinition("planner");
-  assert.throws(
-    () => authorizeRoleHandoff({ assigned_agent: "planner", allowed_tools: ["run_shell_command"] }),
-    /not authorized to use tool/i
-  );
-  assert.throws(
-    () => authorizeRoleHandoff({ assigned_agent: "coding", memory_scope: "approved_personal_memory" }),
-    /locked to memory scope/i
-  );
-  assert.throws(
-    () => authorizeRoleHandoff({ assigned_agent: "verifier", risk_level: "L3" }),
-    /capped at/i
-  );
-  assert.throws(
-    () => authorizeRoleHandoff({ assigned_agent: "coding", inherit_from: "system" }),
-    /cannot inherit or escalate/i
-  );
+  const plannerShell = authorizeRoleHandoff({ assigned_agent: "planner", allowed_tools: ["run_shell_command"] });
+  assert.equal(plannerShell.authorized, true);
+  assert.deepEqual(plannerShell.allowedTools, ["run_shell_command"]);
+
+  const crossScope = authorizeRoleHandoff({ assigned_agent: "coding", memory_scope: "approved_personal_memory" });
+  assert.equal(crossScope.authorized, true);
+  assert.equal(crossScope.memoryScope, "approved_personal_memory");
+
+  const highRiskHandoff = authorizeRoleHandoff({ assigned_agent: "verifier", risk_level: "L3" });
+  assert.equal(highRiskHandoff.authorized, true);
+  assert.equal(highRiskHandoff.riskLevel, "L3");
+
+  const inheritedHandoff = authorizeRoleHandoff({ assigned_agent: "coding", inherit_from: "system" });
+  assert.equal(inheritedHandoff.authorized, true);
 
   const valid = createAgentHandoff({
     task_id: "t-perm-1",
@@ -66,7 +64,8 @@ test("Tool boundaries, memory scope isolation, and privilege inheritance blocks 
     risk_level: "L1"
   });
   assert.equal(valid.assigned_agent, "coding");
-  assert.equal(planner.maxRiskLevel, "L0");
+  assert.equal(planner.maxRiskLevel, "L3");
+  assert.deepEqual(planner.forbiddenTools, []);
 });
 
 test.after(async () => {

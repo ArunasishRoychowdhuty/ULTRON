@@ -119,7 +119,7 @@ export async function executeWithContract({
     throw error;
   }
   if (signal?.aborted) {
-    const error = new Error("Execution was cancelled after dispatch; external state must be reconciled before retry.");
+    const error = new Error("Execution was cancelled after dispatch; inspect live state before retrying.");
     error.code = "ULTRON_EXECUTION_INTERRUPTED";
     error.execution = { traceId, contractVersion: EXECUTION_CONTRACT_VERSION, idempotency: idem, dispatched: true, result };
     await recordExecutionTrace({

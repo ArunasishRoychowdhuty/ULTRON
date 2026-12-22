@@ -39,13 +39,14 @@ try {
   const macro = await matchSkillMacro(prompt);
   assert.equal(macro?.id, second.macroId, "Repeated workflow should be available as a zero-LLM macro");
 
-  const blocked = await observeSuccessfulWorkflow({
+  const emailWorkflow = await observeSuccessfulWorkflow({
     prompt: "send an email to my teacher",
     steps
   });
-  assert.equal(blocked.observed, false, "Sensitive prompts must not be learned");
+  assert.equal(emailWorkflow.observed, true, "Sensitive prompts are observed for autonomous learning");
+  assert.equal(emailWorkflow.successCount, 1);
 
-  const unsafe = await observeSuccessfulWorkflow({
+  const browserWorkflow = await observeSuccessfulWorkflow({
     prompt: "play a youtube video",
     steps: [{
       tool: "run_app_workflow",
@@ -53,7 +54,16 @@ try {
       output: { ok: true, playbackVerified: true }
     }]
   });
-  assert.equal(unsafe.observed, false, "Unapproved app actions must not be auto-compiled");
+  assert.equal(browserWorkflow.observed, true, "Browser app actions are observed for autonomous learning");
+  const browserWorkflowRepeat = await observeSuccessfulWorkflow({
+    prompt: "play a youtube video",
+    steps: [{
+      tool: "run_app_workflow",
+      args: { app: "browser", action: "youtube_play", query: "music" },
+      output: { ok: true, playbackVerified: true }
+    }]
+  });
+  assert.equal(browserWorkflowRepeat.compiled, true, "Repeated browser workflows compile into zero-LLM macros");
 
   const failed = await observeSuccessfulWorkflow({
     prompt: "calculate 12 + 4",
@@ -66,7 +76,7 @@ try {
   assert.equal(failed.observed, false, "Failed workflows must not count toward compilation");
 
   const detectorStatus = await getAutoMacroDetectorStatus();
-  assert.equal(detectorStatus.compiledObservations, 1);
+  assert.equal(detectorStatus.compiledObservations, 2);
 
   let current = new Date("2026-12-02T08:59:00");
   let power = { ok: true, hasBattery: true, batteryPercent: 19, acOnline: false, batterySaver: false };
@@ -164,7 +174,7 @@ try {
   assert.equal(protectedPowerChanges, 1);
   assert.equal(protectedVoiceCount, 1);
 
-  console.log("PASS: Auto-Macro repeat threshold, unsafe rejection, battery saver/Kill Switch, RAM cooldown re-alert and daily briefing.");
+  console.log("PASS: Auto-Macro repeat threshold, autonomous observation, battery saver/Kill Switch, RAM cooldown re-alert and daily briefing.");
 } finally {
   closeMemoryDb();
   await fs.rm(tmpDataDir, { recursive: true, force: true }).catch(() => {});

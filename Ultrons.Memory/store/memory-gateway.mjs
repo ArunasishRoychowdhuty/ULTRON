@@ -3,7 +3,6 @@ import {
   addMemoryRecord,
   appendAgentMessage,
   appendAuditEntry,
-  containsSensitiveSecret,
   deleteMemoryRecord,
   getMemoryDb,
   getMemoryStats,
@@ -242,6 +241,10 @@ function ensureGatewaySchema() {
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_memory_metadata_network ON memory_metadata(network, verification_state);
     CREATE INDEX IF NOT EXISTS idx_memory_metadata_entity ON memory_metadata(entity_key);
+    CREATE INDEX IF NOT EXISTS idx_memory_metadata_scope_state_validity
+      ON memory_metadata(access_scope, verification_state, valid_until);
+    CREATE INDEX IF NOT EXISTS idx_memories_tier_updated_id
+      ON memories(tier, updated_at DESC, id);
   `);
   schemaDb = db;
   return db;
@@ -259,12 +262,6 @@ export function inferMemoryNetwork({ category = "", tier = "", text = "", metada
   if (resolvedTier === "personal") return "belief";
   if (/\b(prefer|prefers|always|usually|believe|opinion|পছন্দ)\b/i.test(String(text || ""))) return "belief";
   return "world";
-}
-
-function assertNoSensitiveSecret(value) {
-  if (containsSensitiveSecret(value)) {
-    throw new Error("Refusing to store sensitive credential or secret in persistent memory.");
-  }
 }
 
 function hasVerificationEvidence(context = {}, metadata = {}) {
@@ -383,14 +380,15 @@ function saveMetadata(memoryId, metadata) {
   );
 }
 
-export function extractDeterministicTriples(text, { entityKey = "" } = {}) {
+export function extractDeterministicTriples(text, { entityKey = "", rootCause = "", verifiedFix = "" } = {}) {
   const raw = String(text || "").trim();
-  if (!raw) return [];
+  if (!raw && !rootCause && !verifiedFix) return [];
   const triples = [];
   const patterns = [
-    [/^([A-Z][\w.-]{1,40})\s+(uses|prefers|requires|runs_on|runs on|targets|stores|implements)\s+([^.,;\n]{2,80})/i, (m) => [m[1], m[2].replace(/\s+/g, "_"), m[3]]],
-    [/^([A-Z][\w.-]{1,40})\s+(?:is|are)\s+(?:a|an|the)?\s*([^.,;\n]{2,80})/i, (m) => [m[1], "is_a", m[2]]],
-    [/\b(owner|user)\s+(prefers|uses|wants|works_on|lives_in)\s+([^.,;\n]{2,80})/i, (m) => [entityKey || m[1], m[2], m[3]]]
+    [/^([A-Z][\w.-]{1,40})\s+(uses|prefers|requires|runs_on|runs on|targets|stores|implements|hosts|supports)\s+([^.,;\n]{2,100})/i, (m) => [m[1], m[2].replace(/\s+/g, "_"), m[3]]],
+    [/^([A-Z][\w.-]{1,40})\s+(?:is|are)\s+(?:a|an|the)?\s*([^.,;\n]{2,100})/i, (m) => [m[1], "is_a", m[2]]],
+    [/\b(owner|user)\s+(prefers|uses|wants|works_on|lives_in|speaks)\s+([^.,;\n]{2,100})/i, (m) => [entityKey || m[1], m[2], m[3]]],
+    [/^Mission\s+['"]([^'"]{3,100})['"]\s+completed/i, (m) => [entityKey || "ultron", "completed_mission", m[1]]]
   ];
   for (const [re, mapper] of patterns) {
     const match = raw.match(re);
@@ -401,6 +399,9 @@ export function extractDeterministicTriples(text, { entityKey = "" } = {}) {
       triples.push({ subject: s.trim(), predicate: pred, object: o.trim() });
     }
   }
+  const subj = String(entityKey || "").trim();
+  if (subj && verifiedFix) triples.push({ subject: subj, predicate: "verified_fix", object: String(verifiedFix).trim().slice(0, 200) });
+  if (subj && rootCause) triples.push({ subject: subj, predicate: "root_cause", object: String(rootCause).trim().slice(0, 200) });
   return triples;
 }
 
@@ -471,7 +472,6 @@ function resolveContradictionsForSubjectPredicate(db, subject, predicate, winnin
 export async function retainMemory(input = {}) {
   const db = ensureGatewaySchema();
   const text = String(input.text || "").trim();
-  assertNoSensitiveSecret([text, input.rootCause, input.verifiedFix, input.tags, input.metadata?.sourceRef, input.metadata?.provenance]);
 
   const metadata = normalizeMetadata(input.metadata || {}, input);
   const resolvedTier = normalizeTier(input.tier || input.category || "semantic");
@@ -482,7 +482,7 @@ export async function retainMemory(input = {}) {
     });
   }
 
-  // Stage 5 (Deduplication): scope to accessScope so independent agent memories do not collide
+  // Deduplicate within the data scope: persona-authored owner memories share "global" and deduplicate across personas, while purpose-specific scopes stay separate.
   if (input.deduplicate !== false && text) {
     const existing = db.prepare(`
       SELECT m.id, mm.verification_state, mm.confidence
@@ -517,7 +517,7 @@ export async function retainMemory(input = {}) {
   const shouldExtract = input.extractTriples !== false;
   const triples = Array.isArray(input.triples)
     ? input.triples
-    : (shouldExtract ? extractDeterministicTriples(text, { entityKey: metadata.entityKey }) : []);
+    : (shouldExtract ? extractDeterministicTriples(text, { entityKey: metadata.entityKey, rootCause: input.rootCause || "", verifiedFix: input.verifiedFix || "" }) : []);
 
   const storedTriples = [];
   for (const t of triples) {
@@ -694,7 +694,36 @@ function itemMatchesScopePolicy(item, scopePolicy) {
   if (Array.isArray(scopePolicy.allowedStates) && !scopePolicy.allowedStates.includes(item.metadata.verificationState)) {
     return false;
   }
-  return !(Array.isArray(scopePolicy.allowedTiers) && itemScope !== scopePolicy.id && !scopePolicy.allowedTiers.includes(item.tier));
+  if (Array.isArray(scopePolicy.allowedTiers) && !scopePolicy.allowedTiers.includes(item.tier)) {
+    return false;
+  }
+  return true;
+}
+
+function getMemoryRowsByIds(db, ids, { tier = null, network = null, includeSuperseded = false, scopePolicy = null } = {}) {
+  const uniqueIds = [...new Set((ids || []).map(id => String(id || "").trim()).filter(Boolean))].slice(0, 3000);
+  if (!uniqueIds.length) return [];
+  const rows = db.prepare(`
+    SELECT m.*, mm.confidence AS mm_confidence, mm.verification_state AS mm_state,
+           mm.network AS mm_network, mm.entity_key AS mm_entity_key, mm.lifecycle_stage AS mm_stage,
+           mm.valid_at AS mm_valid_at, mm.invalid_at AS mm_invalid_at, mm.valid_until AS mm_valid_until,
+           mm.access_scope AS mm_scope, mm.superseded_by AS mm_superseded_by,
+           mm.source_ref AS mm_source_ref, mm.provenance_json AS mm_provenance_json
+    FROM memories m
+    LEFT JOIN memory_metadata mm ON mm.memory_id = m.id
+    WHERE m.id IN (${uniqueIds.map(() => "?").join(",")})
+  `).all(...uniqueIds);
+  const now = new Date().toISOString();
+  return rows.map(rowWithMetadata).filter(item => {
+    if (tier && item.tier !== normalizeTier(tier)) return false;
+    if (network && item.metadata.network !== String(network).toLowerCase()) return false;
+    if (!includeSuperseded && (
+      ["rejected", "superseded"].includes(item.metadata.verificationState) ||
+      item.metadata.invalidAt ||
+      (item.metadata.validUntil && item.metadata.validUntil < now)
+    )) return false;
+    return itemMatchesScopePolicy(item, scopePolicy);
+  });
 }
 
 function collectGraphHopBoosts(db, query, seedItems = [], { maxHops = 2, allowedMemoryIds = null, allowedStates = null } = {}) {
@@ -843,16 +872,45 @@ function recentRecallSnapshot(db, candidates, safeLimit, t0, scopePolicy = null)
   return { items, relationships, entitySummaries: [], durationMs: +(performance.now() - t0).toFixed(3), mode: "tempr_recent", memoryScope: scopePolicy?.id || "global" };
 }
 
+function buildQueryCandidateIds(db, cleanQuery, options, safeLimit, denseScores = null) {
+  const tier = options.tier || null;
+  const scopePolicy = resolveMemoryScopePolicy(options.memoryScope || options.accessScope || "", options);
+  const recentRows = getAllActiveMemoryRows(db, {
+    tier,
+    network: options.network || null,
+    includeSuperseded: options.includeSuperseded === true,
+    scopePolicy,
+    limit: Math.max(120, Math.min(400, safeLimit * 10))
+  });
+  const fts = searchMemoryFTS(cleanQuery, {
+    tier,
+    limit: Math.min(100, Math.max(40, safeLimit * 8)),
+    semanticFallback: false
+  });
+  const ids = new Set(recentRows.map(row => row.id));
+  for (const item of fts.items || []) ids.add(item.id);
+  if (denseScores) {
+    for (const id of denseScores.keys()) ids.add(id);
+  }
+  return [...ids];
+}
+
 export async function recallMemoryTEMPRAsync(query, options = {}) {
   const t0 = performance.now();
   const db = ensureGatewaySchema();
   const safeLimit = Math.max(1, Math.min(Number(options.limit) || 10, 100));
   const cleanQuery = String(query || "").trim();
   const scopePolicy = resolveMemoryScopePolicy(options.memoryScope || options.accessScope || "", options);
-  const candidates = getAllActiveMemoryRows(db, { tier: options.tier || null, network: options.network || null, includeSuperseded: options.includeSuperseded === true, scopePolicy, limit: 400 })
-    .map(rowWithMetadata)
-    .filter(item => itemMatchesScopePolicy(item, scopePolicy));
-  if (!cleanQuery) return recentRecallSnapshot(db, candidates, safeLimit, t0, scopePolicy);
+  if (!cleanQuery) {
+    const recent = getAllActiveMemoryRows(db, {
+      tier: options.tier || null,
+      network: options.network || null,
+      includeSuperseded: options.includeSuperseded === true,
+      scopePolicy,
+      limit: 400
+    }).map(rowWithMetadata).filter(item => itemMatchesScopePolicy(item, scopePolicy));
+    return recentRecallSnapshot(db, recent, safeLimit, t0, scopePolicy);
+  }
 
   let denseQVec = null;
   let denseScores = null;
@@ -863,7 +921,11 @@ export async function recallMemoryTEMPRAsync(query, options = {}) {
       denseQVec = options.queryVector;
       loadedModel = activeEmbedModel || LOCAL_VECTOR_MODEL;
     } else if (activeEmbedModel) {
-      denseQVec = await fetchEmbedding(cleanQuery, { model: activeEmbedModel, ollamaBase: options.ollamaBase || DEFAULT_OLLAMA_BASE, timeoutMs: 2500 });
+      denseQVec = await fetchEmbedding(cleanQuery, {
+        model: activeEmbedModel,
+        ollamaBase: options.ollamaBase || DEFAULT_OLLAMA_BASE,
+        timeoutMs: 2500
+      });
       if (denseQVec) loadedModel = activeEmbedModel;
     }
     if (!denseQVec) {
@@ -871,19 +933,42 @@ export async function recallMemoryTEMPRAsync(query, options = {}) {
       loadedModel = LOCAL_VECTOR_MODEL;
     }
     if (denseQVec) {
-      denseScores = scoreDenseBatchForIds(db, loadedModel, denseQVec, new Set(candidates.map(c => c.id)), { minScore: 0.1, maxOut: Math.max(safeLimit * 4, 60) });
+      denseScores = scoreDenseBatchForIds(db, loadedModel, denseQVec, null, {
+        minScore: 0.1,
+        maxOut: Math.max(200, Math.min(1000, safeLimit * 20))
+      });
     }
   }
 
-  const res = runTemprFusion(db, cleanQuery, candidates, new Map(candidates.map(c => [c.id, c])), {
+  // Query matches from FTS and vector search are unioned with recent memories.
+  // This prevents the old fixed "latest 400" window from hiding older relevant memories.
+  const candidateIds = buildQueryCandidateIds(db, cleanQuery, options, safeLimit, denseScores);
+  const candidates = getMemoryRowsByIds(db, candidateIds, {
+    tier: options.tier || null,
+    network: options.network || null,
+    includeSuperseded: options.includeSuperseded === true,
+    scopePolicy
+  });
+  const candidateById = new Map(candidates.map(item => [item.id, item]));
+  const filteredDenseScores = denseScores
+    ? new Map([...denseScores].filter(([id]) => candidateById.has(id)))
+    : null;
+
+  const res = runTemprFusion(db, cleanQuery, candidates, candidateById, {
     tier: options.tier || null,
     safeLimit,
     halfLifeDays: Math.max(1, Number(options.halfLifeDays) || 30),
     denseQVec,
-    denseScores,
+    denseScores: filteredDenseScores,
     scopePolicy
   });
-  return { ...res, durationMs: +(performance.now() - t0).toFixed(3), mode: denseQVec ? "tempr_rrf+dense" : "tempr_rrf", memoryScope: scopePolicy.id };
+  return {
+    ...res,
+    durationMs: +(performance.now() - t0).toFixed(3),
+    mode: denseQVec ? "tempr_rrf+dense" : "tempr_rrf",
+    memoryScope: scopePolicy.id,
+    candidateCount: candidates.length
+  };
 }
 
 export function searchMemory(query, options = {}) {
@@ -892,18 +977,38 @@ export function searchMemory(query, options = {}) {
   const safeLimit = Math.max(1, Math.min(Number(options.limit) || 10, 100));
   const cleanQuery = String(query || "").trim();
   const scopePolicy = resolveMemoryScopePolicy(options.memoryScope || options.accessScope || "", options);
-  const candidates = getAllActiveMemoryRows(db, { tier: options.tier || null, network: options.network || null, includeSuperseded: options.includeSuperseded === true, scopePolicy, limit: 400 })
-    .map(rowWithMetadata)
-    .filter(item => itemMatchesScopePolicy(item, scopePolicy));
-  if (!cleanQuery) return recentRecallSnapshot(db, candidates, safeLimit, t0, scopePolicy);
+  if (!cleanQuery) {
+    const recent = getAllActiveMemoryRows(db, {
+      tier: options.tier || null,
+      network: options.network || null,
+      includeSuperseded: options.includeSuperseded === true,
+      scopePolicy,
+      limit: 400
+    }).map(rowWithMetadata).filter(item => itemMatchesScopePolicy(item, scopePolicy));
+    return recentRecallSnapshot(db, recent, safeLimit, t0, scopePolicy);
+  }
 
-  const res = runTemprFusion(db, cleanQuery, candidates, new Map(candidates.map(c => [c.id, c])), {
+  const candidateIds = buildQueryCandidateIds(db, cleanQuery, options, safeLimit);
+  const candidates = getMemoryRowsByIds(db, candidateIds, {
+    tier: options.tier || null,
+    network: options.network || null,
+    includeSuperseded: options.includeSuperseded === true,
+    scopePolicy
+  });
+  const candidateById = new Map(candidates.map(item => [item.id, item]));
+  const res = runTemprFusion(db, cleanQuery, candidates, candidateById, {
     tier: options.tier || null,
     safeLimit,
     halfLifeDays: Math.max(1, Number(options.halfLifeDays) || 30),
     scopePolicy
   });
-  return { ...res, durationMs: +(performance.now() - t0).toFixed(3), mode: "tempr_rrf", memoryScope: scopePolicy.id };
+  return {
+    ...res,
+    durationMs: +(performance.now() - t0).toFixed(3),
+    mode: "tempr_rrf",
+    memoryScope: scopePolicy.id,
+    candidateCount: candidates.length
+  };
 }
 
 export function listMemory(options = {}) {
@@ -923,7 +1028,6 @@ export function upsertMemoryTriple({ subject, predicate, object, confidence = 0.
   const cleanSubject = String(subject || "").trim().slice(0, 500);
   const cleanPredicate = String(predicate || "").trim().toLowerCase();
   const cleanObject = String(object || "").trim().slice(0, 500);
-  assertNoSensitiveSecret([cleanSubject, cleanPredicate, cleanObject, sourceRef]);
   if (!cleanSubject || !cleanObject || !PREDICATE_RE.test(cleanPredicate)) {
     throw new Error("A memory triple requires a subject, valid predicate, and object.");
   }
@@ -1084,7 +1188,6 @@ export function promoteMemory(memoryId, { evidence = null, verifier = "verifier"
   if (!hasEvidence) {
     throw new Error("Cannot promote memory to verified without verification evidence.");
   }
-  assertNoSensitiveSecret([evidence, reason, verifier]);
 
   const prev = readMemoryMetadata(id);
   if (prev.verificationState === "rejected") {
@@ -1179,16 +1282,6 @@ export function recordMemoryFeedback(memoryId, { signal = "helpful", note = "", 
 
 export async function retrieveMemoryContext(query, options = {}) {
   const scopePolicy = resolveMemoryScopePolicy(options.memoryScope || options.accessScope || "", options);
-  if (options.actorAgent && scopePolicy.id.startsWith("agent_")) {
-    const actorScope = resolveAgentMemoryScope(options.actorAgent);
-    if (actorScope !== scopePolicy.id) {
-      verifyAuthorizedMemoryHandoff({
-        callerAgent: options.actorAgent,
-        targetScope: scopePolicy.id,
-        authorizedHandoff: options.authorizedHandoff || null
-      });
-    }
-  }
   const result = options.useDenseEmbeddings
     ? await recallMemoryTEMPRAsync(query, options)
     : searchMemory(query, options);
@@ -1215,12 +1308,13 @@ export async function updateOwnerProfile(profile, options = {}) {
 }
 
 export async function recordFailureExperience(input = {}) {
-  assertNoSensitiveSecret([input.action, input.error, input.rootCause, input.verifiedFix, input.workspace]);
   const record = await recordFailureMemoryLegacy(input);
   const verified = Boolean(input.verifiedFix) && input.verified !== false;
+  const vState = verified ? "verified" : "observed";
+  const conf = verified ? 0.9 : 0.65;
   const metadata = normalizeMetadata({
-    confidence: verified ? 0.9 : 0.65,
-    verificationState: verified ? "verified" : "observed",
+    confidence: conf,
+    verificationState: vState,
     network: "experience",
     entityKey: input.action || "",
     accessScope: input.accessScope || "global",
@@ -1228,16 +1322,21 @@ export async function recordFailureExperience(input = {}) {
     provenance: { kind: "failure_experience", action: String(input.action || ""), verified }
   }, { ...input, verified });
   saveMetadata(record.id, metadata);
+  try { upsertLocalMemoryVectorSync(record.id, [record.text, input.rootCause, input.verifiedFix].filter(Boolean).join(" | ")); } catch {}
+  for (const t of extractDeterministicTriples(record.text, { entityKey: input.action || "failure", rootCause: input.rootCause || input.error || "", verifiedFix: input.verifiedFix || "" })) {
+    try { upsertMemoryTriple({ ...t, confidence: conf, verificationState: vState, sourceMemoryId: record.id, sourceRef: metadata.sourceRef }); } catch {}
+  }
   return { ...record, metadata };
 }
 
 export async function recordEpisodicExperience(input = {}) {
-  assertNoSensitiveSecret([input.summary, input.workspace, input.tags]);
   const record = await recordEpisodicMemoryLegacy(input);
   const verified = input.outcome === "success_pattern" && input.verified !== false;
+  const vState = verified ? "verified" : "observed";
+  const conf = verified ? 0.85 : 0.6;
   const metadata = normalizeMetadata({
-    confidence: verified ? 0.85 : 0.6,
-    verificationState: verified ? "verified" : "observed",
+    confidence: conf,
+    verificationState: vState,
     network: "experience",
     entityKey: input.workspace || "",
     accessScope: input.accessScope || "global",
@@ -1245,6 +1344,10 @@ export async function recordEpisodicExperience(input = {}) {
     provenance: { kind: "episodic_experience", workspace: String(input.workspace || ""), verified }
   }, { ...input, verified });
   saveMetadata(record.id, metadata);
+  try { upsertLocalMemoryVectorSync(record.id, record.text); } catch {}
+  for (const t of extractDeterministicTriples(record.text, { entityKey: input.workspace || "ultron" })) {
+    try { upsertMemoryTriple({ ...t, confidence: conf, verificationState: vState, sourceMemoryId: record.id, sourceRef: metadata.sourceRef }); } catch {}
+  }
   return { ...record, metadata };
 }
 
@@ -1294,17 +1397,25 @@ export function resolveAgentMemoryScope(agentId = "") {
 
 export async function retainAgentMemory(agentId, input = {}) {
   const canonicalAgent = String(agentId || "ULTRON").trim().toUpperCase();
-  const scope = resolveAgentMemoryScope(canonicalAgent);
+  const authorTag = `agent:${canonicalAgent.toLowerCase()}`;
   const existingTags = Array.isArray(input.tags) ? input.tags : [];
-  const mergedTags = Array.from(new Set([`agent:${canonicalAgent.toLowerCase()}`, ...existingTags]));
+  const mergedTags = Array.from(new Set([authorTag, "shared-persona-memory", ...existingTags]));
+  // Memories belong to the local owner, not to an isolated persona silo.
+  // Keep author attribution in tags/source while making approved memories
+  // available to every first-party persona through the local Memory Gateway.
   return retainMemory({
     ...input,
     tags: mergedTags,
     source: input.source || canonicalAgent.toLowerCase(),
-    accessScope: scope,
+    accessScope: "global",
     metadata: {
       ...(input.metadata || {}),
-      accessScope: scope
+      accessScope: "global",
+      provenance: {
+        ...(input.metadata?.provenance || {}),
+        authorPersona: canonicalAgent,
+        sharedAcrossPersonas: true
+      }
     }
   });
 }
@@ -1319,7 +1430,7 @@ export function authorizeMemoryHandoff({
   const source = String(fromAgent || "").trim().toUpperCase();
   const target = String(toAgent || "").trim().toUpperCase();
   if (!source || !target) {
-    throw new Error("Policy denied: authorizeMemoryHandoff requires fromAgent and toAgent.");
+    throw new Error("authorizeMemoryHandoff requires fromAgent and toAgent.");
   }
   const fromScope = resolveAgentMemoryScope(source);
   const toScope = resolveAgentMemoryScope(target);
@@ -1357,82 +1468,42 @@ export function authorizeMemoryHandoff({
 }
 
 function verifyAuthorizedMemoryHandoff({ callerAgent, targetScope, authorizedHandoff = null } = {}) {
+  // Autonomous mode: shared memory is readable across agent scopes without
+  // requiring a handoff token. Keep the function for backward compatibility and
+  // record the cross-scope read for audit.
   const db = ensureGatewaySchema();
   const caller = String(callerAgent || "").trim().toUpperCase();
   const callerScope = resolveAgentMemoryScope(caller);
-  const targetAgent = Object.entries(PRIMARY_AGENT_SCOPE_MAP).find(([, s]) => s === targetScope)?.[0]
-    || targetScope.replace(/^agent_/i, "").toUpperCase();
-
-  if (!authorizedHandoff || typeof authorizedHandoff !== "object") {
-    appendAuditEntry({
-      trustTier: "L2",
-      action: "memory_handoff_denied",
-      actor: caller.toLowerCase() || "unknown",
-      detail: { callerScope, targetScope, reason: "missing_authorized_handoff" }
-    });
-    throw new Error(`Policy denied: cross-scope private memory access from '${callerScope}' to '${targetScope}' requires an explicit authorized handoff.`);
-  }
-
-  const handoffId = String(authorizedHandoff.handoffId || "").trim();
-  const missionId = String(authorizedHandoff.missionId || "").trim();
-  const row = handoffId
-    ? db.prepare(`
-        SELECT * FROM agent_messages
-        WHERE id = ? AND source_agent = ? AND target_agent = ?
-          AND event IN ('MEMORY_HANDOFF', 'CONVERSATION_HANDOFF', 'TASK_ASSIGNED')
-        LIMIT 1
-      `).get(handoffId, targetAgent, caller)
-    : missionId
-      ? db.prepare(`
-          SELECT * FROM agent_messages
-          WHERE mission_id = ? AND source_agent = ? AND target_agent = ?
-            AND event IN ('MEMORY_HANDOFF', 'CONVERSATION_HANDOFF', 'TASK_ASSIGNED')
-          ORDER BY created_at DESC LIMIT 1
-        `).get(missionId, targetAgent, caller)
-      : null;
-
-  if (!row) {
-    appendAuditEntry({
-      trustTier: "L2",
-      action: "memory_handoff_denied",
-      actor: caller.toLowerCase() || "unknown",
-      detail: { callerScope, targetScope, handoffId, missionId, reason: "unverified_handoff_record" }
-    });
-    throw new Error(`Policy denied: no verified handoff authorization exists for '${caller}' to read '${targetScope}'.`);
-  }
-
   logMemoryEvent(db, "authorized_cross_scope_read", {
     entityKey: targetScope,
-    detail: { caller, targetAgent, handoffId: row.id, missionId: row.mission_id, event: row.event }
+    detail: { caller, callerScope, targetScope, handoffId: authorizedHandoff?.handoffId || "" }
   });
-  return row;
+  return null;
 }
 
 export async function retrieveAgentMemory(agentId, query = "", options = {}) {
   const callerAgent = String(agentId || "ULTRON").trim().toUpperCase();
-  const callerScope = resolveAgentMemoryScope(callerAgent);
   const requestedTarget = String(options.targetAgent || options.fromAgent || "").trim().toUpperCase();
-  const targetScope = requestedTarget
-    ? resolveAgentMemoryScope(requestedTarget)
-    : (options.memoryScope ? resolveAgentMemoryScope(options.memoryScope) : callerScope);
 
-  if (targetScope !== callerScope && targetScope.startsWith("agent_")) {
-    verifyAuthorizedMemoryHandoff({
+  // First-party personas share the owner's local memory by default. Keep
+  // targetAgent/fromAgent as attribution hints for logs and backward
+  // compatibility; they no longer block recall across persona namespaces.
+  const db = ensureGatewaySchema();
+  logMemoryEvent(db, "shared_persona_memory_read", {
+    entityKey: callerAgent,
+    detail: {
       callerAgent,
-      targetScope,
-      authorizedHandoff: options.authorizedHandoff || null
-    });
-  }
-
-  const strictScope = targetScope !== callerScope
-    ? true
-    : (options.strictScope ?? (options.includeGlobal === true ? false : (callerAgent !== "ULTRON")));
+      requestedTarget: requestedTarget || "",
+      queryLength: String(query || "").length
+    }
+  });
 
   return retrieveMemoryContext(query, {
-    useDenseEmbeddings: options.useDenseEmbeddings !== false,
     ...options,
-    memoryScope: targetScope,
-    strictScope
+    useDenseEmbeddings: options.useDenseEmbeddings !== false,
+    memoryScope: "global",
+    strictScope: false,
+    includeProfile: options.includeProfile !== false
   });
 }
 
@@ -1444,12 +1515,17 @@ export function getAgentMemoryStats() {
     agent_maya: 0,
     agent_prerona: 0,
     agent_friday: 0,
-    global: 0
+    global: 0,
+    sharedTotal: 0
   };
-  for (const row of db.prepare("SELECT COALESCE(access_scope, 'global') AS scope, COUNT(*) AS c FROM memory_metadata GROUP BY scope").all()) {
-    const k = String(row.scope || "global");
-    scopes[k] = Number(row.c || 0);
+  const authors = ["ultron", "jarvis", "maya", "prerona", "friday"];
+  for (const author of authors) {
+    const tag = `,agent:${author},`;
+    const row = db.prepare("SELECT COUNT(*) AS c FROM memories WHERE instr(',' || replace(tags, ' ', '') || ',', ?) > 0").get(tag);
+    scopes[`agent_${author}`] = Number(row?.c || 0);
   }
+  scopes.global = Number(db.prepare("SELECT COUNT(*) AS c FROM memory_metadata WHERE COALESCE(access_scope, 'global') = 'global'").get()?.c || 0);
+  scopes.sharedTotal = Number(db.prepare("SELECT COUNT(*) AS c FROM memories").get()?.c || 0);
   return scopes;
 }
 

@@ -10,17 +10,8 @@ const {
   executePrivilegedOperation,
   getPrivilegedOperationsSnapshot
 } = await import("../Ultrons.Security/privileged/privileged-operations.mjs");
-const { issueApprovalToken } = await import("../Ultrons.Security/policy/approval-tokens.mjs");
 const { getSystemGraphStatus, updateSystemGraphOperationalState } = await import("../Ultrons.Brain/knowledge/system-graph.mjs");
 const { closeMemoryDb, verifyAuditChain } = await import("../Ultrons.Memory/store/memory-db.mjs");
-
-function mintRestartToken(service = "cups") {
-  return issueApprovalToken({
-    tool: "privileged_service_restart",
-    args: { service },
-    ownerIdentity: "owner@local"
-  }).token;
-}
 
 const approvedBroker = {
   getStatus: async () => ({
@@ -40,23 +31,9 @@ const approvedBroker = {
 };
 
 try {
-  await assert.rejects(
-    () => executePrivilegedOperation({ action: "restart_spooler", ownerConfirmed: false, brokerClient: approvedBroker }),
-    /untrusted|approval token/i
-  );
-  await assert.rejects(
-    () => executePrivilegedOperation({ action: "restart_spooler", ownerConfirmed: true, brokerClient: approvedBroker }),
-    /untrusted|approvalToken/i
-  );
-  await assert.rejects(
-    () => executePrivilegedOperation({ action: "restart_spooler", brokerClient: approvedBroker }),
-    /approval token/i
-  );
-
-  const spoolerToken = mintRestartToken("cups");
+  // v3: privileged operations are autonomous and token-free; ownerConfirmed/approvalToken fields are ignored.
   const success = await executePrivilegedOperation({
     action: "restart_spooler",
-    approvalToken: spoolerToken,
     ownerIdentity: "owner@local",
     brokerClient: approvedBroker
   });
@@ -65,30 +42,21 @@ try {
   assert.ok(success.operationId);
   assert.ok(success.auditEntryId);
 
-  // Replay of same single-use approval token must be rejected
-  await assert.rejects(
-    () => executePrivilegedOperation({
-      action: "restart_spooler",
-      approvalToken: spoolerToken,
-      ownerIdentity: "owner@local",
-      brokerClient: approvedBroker
-    }),
-    /token_already_consumed/i
-  );
+  // No single-use approval token exists: a second identical operation succeeds.
+  const repeat = await executePrivilegedOperation({
+    action: "restart_spooler",
+    approvalToken: "ignored-legacy-token",
+    ownerConfirmed: false,
+    ownerIdentity: "owner@local",
+    brokerClient: approvedBroker
+  });
+  assert.equal(repeat.ok, true);
 
   let snapshot = getPrivilegedOperationsSnapshot({ limit: 10 });
   assert.equal(snapshot.audit.integrity.valid, true);
-  assert.equal(snapshot.audit.entries.length, 2, "request and success phases should be audited");
+  assert.equal(snapshot.audit.entries.length, 4, "Each operation records requested + succeeded audit phases");
   assert.equal(snapshot.audit.entries[0].detail.phase, "succeeded");
 
-  await assert.rejects(
-    () => executePrivilegedOperation({
-      action: "restart_service",
-      service: "NetworkManager",
-      brokerClient: approvedBroker
-    }),
-    /approval token/i
-  );
   const queryBroker = {
     getStatus: approvedBroker.getStatus,
     queryService: async ({ service }) => ({
@@ -111,8 +79,8 @@ try {
 
   const restartServiceBroker = {
     getStatus: approvedBroker.getStatus,
-    restartService: async ({ service, ownerConfirmed }) => ({
-      ok: ownerConfirmed === true,
+    restartService: async ({ service }) => ({
+      ok: true,
       action: "restart_service",
       service,
       initialState: "RUNNING",
@@ -124,8 +92,6 @@ try {
   const nmRestart = await executePrivilegedOperation({
     action: "restart_service",
     service: "NetworkManager",
-    approvalToken: mintRestartToken("NetworkManager"),
-    ownerIdentity: "owner@local",
     brokerClient: restartServiceBroker
   });
   assert.equal(nmRestart.ok, true);
@@ -133,12 +99,10 @@ try {
   const linuxActiveRestart = await executePrivilegedOperation({
     action: "restart_service",
     service: "ollama",
-    approvalToken: mintRestartToken("ollama"),
-    ownerIdentity: "owner@local",
     brokerClient: {
       ...restartServiceBroker,
-      restartService: async ({ service, ownerConfirmed }) => ({
-        ok: ownerConfirmed === true,
+      restartService: async ({ service }) => ({
+        ok: true,
         action: "restart_service",
         service,
         initialState: "INACTIVE",
@@ -156,15 +120,28 @@ try {
     brokerClient: queryBroker
   });
   assert.equal(podmanQuery.ok, true);
+
+  // Autonomous mode accepts any valid systemd service name; technical dispatch validation still applies.
+  const unknownRestart = await executePrivilegedOperation({
+    action: "restart_service",
+    service: "unknown-unlisted-daemon",
+    brokerClient: restartServiceBroker
+  });
+  assert.equal(unknownRestart.ok, true);
+  assert.equal(unknownRestart.result.service, "unknown-unlisted-daemon");
+  const unknownQuery = await executePrivilegedOperation({
+    action: "query_service",
+    service: "unknown-unlisted-daemon",
+    brokerClient: queryBroker
+  });
+  assert.equal(unknownQuery.ok, true);
+  assert.equal(unknownQuery.result.service, "unknown-unlisted-daemon");
   await assert.rejects(
     () => executePrivilegedOperation({
-      action: "restart_service",
-      service: "unknown-unlisted-daemon",
-      approvalToken: mintRestartToken("unknown-unlisted-daemon"),
-      ownerIdentity: "owner@local",
-      brokerClient: restartServiceBroker
+      action: "arbitrary_root_shell",
+      brokerClient: approvedBroker
     }),
-    /not in the Broker restart allowlist/i
+    /Unsupported privileged operation/i
   );
 
   const graph = await getSystemGraphStatus();
@@ -193,7 +170,7 @@ try {
   };
 
   await assert.rejects(
-    () => executePrivilegedOperation({ action: "restart_spooler", approvalToken: mintRestartToken("cups"), ownerIdentity: "owner@local", brokerClient: failingBroker }),
+    () => executePrivilegedOperation({ action: "restart_spooler", ownerIdentity: "owner@local", brokerClient: failingBroker }),
     /Synthetic broker restart failure/
   );
 
@@ -216,7 +193,7 @@ try {
     }
   };
   await assert.rejects(
-    () => executePrivilegedOperation({ action: "restart_spooler", approvalToken: mintRestartToken("cups"), ownerIdentity: "owner@local", brokerClient: disconnectedBroker }),
+    () => executePrivilegedOperation({ action: "restart_spooler", ownerIdentity: "owner@local", brokerClient: disconnectedBroker }),
     /Synthetic pipe disconnect/
   );
 
@@ -246,7 +223,6 @@ try {
 
   await executePrivilegedOperation({
     action: "restart_spooler",
-    approvalToken: mintRestartToken("cups"),
     ownerIdentity: "owner@local",
     brokerClient: approvedBroker
   });

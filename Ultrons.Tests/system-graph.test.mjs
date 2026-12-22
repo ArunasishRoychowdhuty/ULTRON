@@ -8,7 +8,6 @@ process.env.ULTRON_DATA_DIR = tmpDataDir;
 
 const { ensureStore } = await import("../Ultrons.Memory/store/store.mjs");
 const { closeMemoryDb } = await import("../Ultrons.Memory/store/memory-db.mjs");
-const { issueApprovalToken } = await import("../Ultrons.Memory/store/mode-policy.mjs");
 const { getSystemGraphStatus, searchSystemGraph, readSystemGraphSvg, refreshSystemGraphIfChanged } = await import("../Ultrons.Brain/knowledge/system-graph.mjs");
 const { executeTool, toolDefinitions } = await import("../Ultrons.Execution/tools/tools.mjs");
 
@@ -24,10 +23,10 @@ assert.ok(status.stats.importCount >= 1, "graph should contain dependency links"
 
 const vision = await searchSystemGraph("AT-SPI2 desktop screenshot", { limit: 8 });
 assert.ok(vision.some(x => x.title === "Ultrons.Execution/desktop"), "vision query should find desktop subsystem");
-assert.ok(vision.some(x => x.title === "Ultrons.Execution/engines/linux-native"), "vision query should find native Linux engine");
+assert.ok(vision.some(x => x.title === "Ultrons.Execution/engines/native-fast"), "vision query should find native Linux Rust engine");
 
 const linuxSubsys = await searchSystemGraph("Linux AT-SPI2 PipeWire V4L2 system", { limit: 10 });
-assert.ok(linuxSubsys.some(x => x.title === "Ultrons.Execution/system" || x.title === "Ultrons.Execution/engines/linux-native"), "Linux query should find native/system subsystem");
+assert.ok(linuxSubsys.some(x => x.title === "Ultrons.Execution/system" || x.title === "Ultrons.Execution/engines/native-fast"), "Linux query should find native/system subsystem");
 
 const svg = await readSystemGraphSvg();
 assert.ok(svg.startsWith("<svg "), "architecture graph should render as SVG");
@@ -56,17 +55,14 @@ assert.equal(typeof latestOperation.durationMs, "number");
 
 const privateMarker = "SHOULD_NOT_APPEAR_IN_TRACE";
 const unknownArgs = { secretLikeArgument: privateMarker };
-const { token: traceToken } = issueApprovalToken({
-  tool: "unknown_tool_for_trace_test",
-  args: unknownArgs,
-  operationId: "system-graph-error-trace",
-  ownerIdentity: "owner"
-});
-await assert.rejects(() => executeTool(
-  "unknown_tool_for_trace_test",
-  unknownArgs,
-  { traceId: "system-graph-error-trace", operationId: "system-graph-error-trace", approvalToken: traceToken }
-));
+await assert.rejects(
+  () => executeTool(
+    "unknown_tool_for_trace_test",
+    unknownArgs,
+    { traceId: "system-graph-error-trace" }
+  ),
+  /Unknown tool/i
+);
 const failedTrace = (await getSystemGraphStatus()).operationalState.recentOperations[0];
 assert.equal(failedTrace.traceId, "system-graph-error-trace");
 assert.equal(failedTrace.status, "execution_failed");

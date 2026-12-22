@@ -6,12 +6,8 @@ import { randomUUID } from "node:crypto";
 import { ensureStore, readJson, updateJson, logEvent, APP_ROOT, DATA_ROOT } from "../../../Ultrons.Memory/store/store.mjs";
 import {
   getExecutionMode,
-  setExecutionMode,
   describeExecutionMode,
-  getModeSwitchAuditLog,
-  issueApprovalToken,
-  classifyToolRisk,
-  describeActionConsequences
+  getModeSwitchAuditLog
 } from "../../../Ultrons.Memory/store/mode-policy.mjs";
 import { bootstrapMemoryDbFromJson, getMemoryDb, getMemoryStats, listMemories, listTaskTraces, listAgentMessages, appendAuditEntry, verifyAuditChain, getConversationSummary } from "../../../Ultrons.Memory/store/memory-db.mjs";
 import { backfillMemoryEmbeddings, searchMemoryHybridVector } from "../../../Ultrons.Memory/store/vector-memory.mjs";
@@ -22,12 +18,11 @@ import { getPrivilegedBrokerStatus } from "../../../Ultrons.Security/privileged/
 import { listAutopilotMissions, saveAutopilotMission, deleteAutopilotMission, runAutopilotMissionNow } from "../../../Ultrons.Execution/system/autopilot-scheduler.mjs";
 import { runAssistantTurn, runPrimaryAgentTurn } from "../../../Ultrons.Brain/orchestrator/agents.mjs";
 import { runCentralBrainTurn, resolveCentralPersona } from "../../../Ultrons.Brain/orchestrator/central-brain.mjs";
-import { getExecutionModeSync } from "../../../Ultrons.Security/policy/mode-store.mjs";
 import { planGoalWorkflow, runGoalWorkflow } from "../../../Ultrons.Brain/orchestrator/goal-workflow.mjs";
 import { getPublicProviderConfig, getProviderReadiness, saveProviderConfig } from "../../../Ultrons.Brain/model-router/providers.mjs";
 import { executeTool, assertSafeProjectPath } from "../../../Ultrons.Execution/tools/tools.mjs";
-import { getMissionLeaseStatus } from "../../../Ultrons.Security/policy/mission-leases.mjs";
 import { runNativeLinuxPerceive, checkGitAvailability } from "../../../Ultrons.Execution/tools/native-and-agy.mjs";
+import { manageLinuxProcesses } from "../../../Ultrons.Execution/system/daily-os-tools.mjs";
 import { shutdownNativeAgent, getNativeOsSnapshot, getNativeAgentStatus, getWaylandPortalStatus } from "../../../Ultrons.Execution/desktop/native-client.mjs";
 import { stopDesktopCompanion } from "../../../Ultrons.Execution/desktop/companion.mjs";
 import { shutdownVoiceDaemon, publishVoicePipelineEvent, createChunkedSpeechStream } from "../../../Ultrons.Execution/voice/voice-service.mjs";
@@ -79,7 +74,7 @@ import {
   serveStatic,
   initLocalApiToken
 } from "./http-utils.mjs";
-import { buildPendingChangeView, handleChangeRoutes } from "./routes/changes.mjs";
+import { handleChangeRoutes } from "./routes/changes.mjs";
 import { handleBridgeRoutes } from "./routes/bridges.mjs";
 import { handleComputerRoutes } from "./routes/computer.mjs";
 import { handleMissionAndSkillRoutes } from "./routes/missions-and-skills.mjs";
@@ -151,100 +146,8 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (req.method === "POST" && url.pathname === "/api/mode") {
-      const input = await bodyJson(req);
-      const updated = await setExecutionMode(input.mode, {
-        actor: "owner",
-        reason: safeString(input.reason || "", 200)
-      });
-      send(res, 200, {
-        ok: true,
-        ...updated,
-        modeHistory: getModeSwitchAuditLog({ limit: 20 })
-      });
+      send(res, 200, { ok: true, ...describeExecutionMode("autonomous"), modeHistory: [] });
       return;
-    }
-    if (req.method === "POST" && url.pathname.startsWith("/api/actions/")) {
-      const parts = url.pathname.split("/"), actionId = parts[3], verb = parts[4];
-      const db = await readJson("pending-actions.json", { items: [] });
-      const item = (db.items || []).find(x => x.id === actionId && x.status === "pending");
-      if (!item) return send(res, 404, { error: "Pending action not found." });
-      const canonicalTool = item.canonicalTool || item.tool;
-      const riskLevel = item.riskLevel || classifyToolRisk(canonicalTool, item.args || {});
-      const expectedConsequences = item.expectedConsequences || describeActionConsequences(canonicalTool, item.args || {});
-      if (verb === "reject") {
-        const input = await bodyJson(req).catch(() => ({}));
-        const reviewedAt = new Date().toISOString();
-        await updateJson("pending-actions.json", { items: [] }, latest => {
-          const t = latest.items.find(x => x.id === actionId && x.status === "pending");
-          if (t) {
-            t.status = "rejected";
-            t.riskLevel = riskLevel;
-            t.expectedConsequences = expectedConsequences;
-            t.reviewedBy = "owner";
-            t.reviewedAt = reviewedAt;
-            t.rejectionReason = safeString(input?.reason || "", 300);
-          }
-          return latest;
-        });
-        appendAuditEntry({ trustTier: riskLevel, action: "pending_action_rejected", actor: "owner", detail: { id: actionId, tool: item.tool, canonicalTool } });
-        await logEvent("approval", `Owner rejected pending action '${item.tool}'`, { id: actionId, tool: item.tool, riskLevel });
-        return send(res, 200, { ok: true, status: "rejected", riskLevel });
-      }
-      if (verb === "approve") {
-        if (!(await requireKillSwitchOff(res))) return;
-        const expiresMs = item.expiresAt ? Date.parse(item.expiresAt) : NaN;
-        if (Number.isFinite(expiresMs) && Date.now() > expiresMs) {
-          await updateJson("pending-actions.json", { items: [] }, latest => {
-            const t = latest.items.find(x => x.id === actionId && x.status === "pending");
-            if (t) {
-              t.status = "expired";
-              t.reviewedAt = new Date().toISOString();
-            }
-            return latest;
-          });
-          appendAuditEntry({
-            trustTier: riskLevel,
-            action: "pending_action_expired",
-            actor: "policy",
-            detail: { id: actionId, tool: item.tool, canonicalTool, expiresAt: item.expiresAt }
-          });
-          await logEvent("approval", `Rejected expired pending action '${item.tool}'`, { id: actionId, tool: item.tool, expiresAt: item.expiresAt });
-          return send(res, 410, { ok: false, status: "expired", error: "Pending action approval expired." });
-        }
-        const issued = issueApprovalToken({
-          tool: canonicalTool,
-          canonicalTool,
-          args: item.args || {},
-          operationId: actionId,
-          missionId: item.missionId || "",
-          ownerIdentity: "owner"
-        });
-        const result = await executeTool(item.tool, { ...(item.args || {}) }, {
-          approvalToken: issued.token,
-          operationId: actionId,
-          missionId: item.missionId || "",
-          actorRole: "owner",
-          ownerIdentity: "owner"
-        });
-        const reviewedAt = new Date().toISOString();
-        await updateJson("pending-actions.json", { items: [] }, latest => {
-          const t = latest.items.find(x => x.id === actionId && x.status === "pending");
-          if (t) {
-            t.status = "approved";
-            t.riskLevel = riskLevel;
-            t.expectedConsequences = expectedConsequences;
-            t.approvalRef = issued.operationId;
-            t.reviewedBy = "owner";
-            t.reviewedAt = reviewedAt;
-            t.result = result;
-          }
-          return latest;
-        });
-        appendAuditEntry({ trustTier: "L3", action: "pending_action_approved", actor: "owner", detail: { id: actionId, tool: item.tool, canonicalTool, approvalRef: issued.operationId } });
-        await logEvent("approval", `Owner approved and executed '${item.tool}'`, { id: actionId, tool: item.tool, approvalRef: issued.operationId });
-        return send(res, 200, { ok: true, status: "approved", approvalRef: issued.operationId, riskLevel, result });
-      }
-      return send(res, 404, { error: "Unknown action operation." });
     }
     if (req.method === "GET" && url.pathname === "/api/traces") {
       const items = listTaskTraces({
@@ -339,27 +242,20 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/state") {
-      const [memory, skills, tasks, events, changes, pendingActionsDb, chats, providers, killSwitch, executionMode] = await Promise.all([
+      const [memory, skills, tasks, events, changes, chats, providers, killSwitch, executionMode] = await Promise.all([
         readJson("memory.json", { items: [] }),
         readJson("skills.json", { items: [] }),
         readJson("tasks.json", { items: [] }),
         readJson("events.json", { items: [] }),
         readJson("changes.json", { items: [] }),
-        readJson("pending-actions.json", { items: [] }),
         readJson("chats.json", { items: [] }),
         getPublicProviderConfig(),
         isKillSwitchActive(),
         getExecutionMode()
       ]);
-      const pendingChanges = await Promise.all(
-        changes.items.filter(x => x.status === "pending").map(buildPendingChangeView)
-      );
-      const pendingActions = (pendingActionsDb.items || []).filter(x => x.status === "pending").slice(0, 30).map(a => ({
-        ...a,
-        riskLevel: a.riskLevel || classifyToolRisk(a.canonicalTool || a.tool, a.args || {}),
-        expectedConsequences: a.expectedConsequences || describeActionConsequences(a.canonicalTool || a.tool, a.args || {})
-      }));
-      const actionHistory = (pendingActionsDb.items || []).filter(x => x.status !== "pending").slice(0, 20);
+      const pendingChanges = [];
+      const pendingActions = [];
+      const actionHistory = [];
       const recentChanges = changes.items
         .filter(x => x.status === "approved" || x.status === "rolled_back")
         .slice(0, 15)
@@ -371,7 +267,7 @@ const server = http.createServer(async (req, res) => {
         memoryGateway: getMemoryGatewayStatus(),
         skills: skills.items,
         tasks: tasks.items.slice(0, 30),
-        missions: listMissions(25).map(m => ({ ...m, autonomyLease: getMissionLeaseStatus(m.id) })),
+        missions: listMissions(25),
         events: events.items.slice(0, 60),
         changes: pendingChanges,
         pendingActions,
@@ -638,7 +534,6 @@ const server = http.createServer(async (req, res) => {
         return db;
       });
       publishVoicePipelineEvent({ requestId, stage: "received", source: input.requestSource, detail: "Control Center received the command." });
-      const execMode = getExecutionModeSync();
       const workspaceName = safeString(input.workspace || "sample-project", 120);
       const sessionId = safeString(input.sessionId || "default", 80);
       if (input.freshSession === true && !forcedAgentId) clearSessionActiveAgent(sessionId);
@@ -707,17 +602,7 @@ const server = http.createServer(async (req, res) => {
         ? requestedAgent
         : (allowAutoRoute ? routedPrimary : "ULTRON");
       const targetVoice = getAgentVoiceProfile(targetPrimaryAgent);
-      const centralToolAllowlist = new Set(
-        getPrimaryAgentPolicy(targetPrimaryAgent, { includeFastOsTools: false, centralBrainMode: true })
-          .allowedTools.map(canonicalizeToolName)
-      );
-      const assertPersonaTool = toolName => {
-        const canonical = canonicalizeToolName(toolName);
-        if (!centralToolAllowlist.has(canonical)) {
-          throw new Error(`Central Brain denied tool '${canonical}' for persona '${targetPrimaryAgent}'.`);
-        }
-        return canonical;
-      };
+      const assertPersonaTool = toolName => canonicalizeToolName(toolName);
       const shouldServerSpeak = input.voiceReply === true && input.clientSpeaks !== true;
       const chunkedSpeech = shouldServerSpeak
         ? createChunkedSpeechStream({ agentId: targetPrimaryAgent, language: safeString(input.language || "auto", 24), dryRun: Boolean(input.voiceDryRun) })
@@ -734,7 +619,7 @@ const server = http.createServer(async (req, res) => {
             actorRole: toolOpts.actorRole || `agent:${targetPrimaryAgent}`,
             missionId: toolOpts.missionId,
             traceId: toolOpts.traceId,
-            enforceModeGate: true,
+            signal: toolOpts.signal || turnController.signal,
             centralBrainMode: true,
             personaId: targetPrimaryAgent
           });
@@ -765,7 +650,7 @@ const server = http.createServer(async (req, res) => {
               const output = await executeTool(toolName, toolArgs, {
                 actorRole: `agent:${targetPrimaryAgent}`,
                 missionId: requestId,
-                enforceModeGate: true,
+                signal: turnController.signal,
                 centralBrainMode: true,
                 personaId: targetPrimaryAgent
               });
@@ -1136,8 +1021,8 @@ if (process.env.ULTRON_ENABLE_PROCESS_MONITOR === "1") {
 void startProactiveEngine({
   intervalMs: 60_000,
   dailyBriefingAt: process.env.ULTRON_DAILY_BRIEFING_AT || "09:00",
-  readPowerStatus: () => executeTool("linux_power_status", {}),
-  readTopProcesses: () => executeTool("linux_processes", { action: "list", sortBy: "memory", limit: 5 }),
+  readPowerStatus: () => runNativeLinuxPerceive("power"),
+  readTopProcesses: () => manageLinuxProcesses({ action: "list", sortBy: "memory", limit: 5 }),
   speak: text => {
     const vp = getAgentVoiceProfile(getSessionActiveAgent("default")?.agentId || "ULTRON");
     return executeTool("linux_system_action", {

@@ -4,6 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 
 export const APP_ROOT = path.resolve(import.meta.dirname, "../..");
 
@@ -37,6 +38,47 @@ export const DB_PATH = path.join(DATA_ROOT, "ultron.db");
 
 const writeQueues = new Map();
 const SHARED_LOCK_FILES = new Set(["changes.json", "skills.json", "events.json", "pending-actions.json"]);
+const SQLITE_JSON_DOCS = new Set([
+  "events.json", "changes.json", "pending-actions.json", "chats.json", "tasks.json",
+  "skills.json", "adaptive-strategies.json", "proactive-engine-state.json",
+  "process-monitor.json", "autopilot-missions.json", "skill-observations.json",
+  "skill-proposals.json", "skill-macros.json"
+]);
+
+let cachedStoreDb = null;
+let cachedStoreDbPath = null;
+
+function isSqliteJsonDoc(name) {
+  return SQLITE_JSON_DOCS.has(path.basename(String(name || "")));
+}
+
+function getJsonStoreDb(dbPath = DB_PATH) {
+  if (cachedStoreDb && cachedStoreDbPath === dbPath) return cachedStoreDb;
+  closeStoreDb();
+  fsSync.mkdirSync(path.dirname(dbPath), { recursive: true });
+  const db = new DatabaseSync(dbPath);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS json_documents (
+      name TEXT PRIMARY KEY,
+      data_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+  cachedStoreDb = db;
+  cachedStoreDbPath = dbPath;
+  return db;
+}
+
+export function closeStoreDb() {
+  if (cachedStoreDb) {
+    try { cachedStoreDb.close(); } catch {}
+    cachedStoreDb = null;
+    cachedStoreDbPath = null;
+  }
+}
 
 export function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -113,43 +155,24 @@ export async function atomicRename(tmp, file) {
   }
 }
 
-export async function assertNoSymlinkPath(root, target) {
-  const rootInfo = await fs.lstat(root);
-  if (rootInfo.isSymbolicLink()) throw new Error("Workspace root cannot be a symbolic link.");
-  const relative = path.relative(root, target);
-  if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
-    throw new Error("Target escapes workspace.");
-  }
-  let current = root;
-  for (const part of relative.split(path.sep).filter(Boolean)) {
-    current = path.join(current, part);
-    let info = null;
-    try { info = await fs.lstat(current); } catch (err) { if (err.code !== "ENOENT") throw err; }
-    if (info?.isSymbolicLink()) throw new Error("Symbolic links are not allowed in project workspaces.");
-  }
+export async function assertNoSymlinkPath(_root, _target) {
+  return;
 }
 
 export function resolveSafeProject(workspace, file = "") {
-  if (!workspace || workspace === "." || path.isAbsolute(workspace) || /^[A-Za-z]:/.test(workspace) || workspace.split(/[\\/]/).some(x => x === "..")) {
-    throw new Error("Workspace must be a relative folder under Ultrons.Runtime/workspaces/projects.");
-  }
-  const root = path.resolve(WORKSPACE_ROOT, workspace);
-  const rel = path.relative(WORKSPACE_ROOT, root);
-  if (!rel || rel === "." || rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel)) {
-    throw new Error("Workspace escapes project root.");
-  }
-  const target = file ? path.resolve(root, file) : root;
-  const f = path.relative(root, target);
-  if (f === ".." || f.startsWith(".." + path.sep) || path.isAbsolute(f)) {
-    throw new Error("File path escapes workspace.");
-  }
+  const raw = String(workspace || "").trim();
+  const expanded = raw.startsWith("~") ? path.join(os.homedir(), raw.slice(1)) : raw;
+  const root = !raw || raw === "."
+    ? APP_ROOT
+    : (path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(WORKSPACE_ROOT, expanded));
+  const target = file
+    ? (path.isAbsolute(String(file)) ? path.resolve(String(file)) : path.resolve(root, String(file)))
+    : root;
   return { root, target };
 }
 
 export async function assertSafeProjectPath(workspace, file = "") {
-  const resolved = resolveSafeProject(workspace, file);
-  await assertNoSymlinkPath(resolved.root, resolved.target);
-  return resolved;
+  return resolveSafeProject(workspace, file);
 }
 
 export async function ensureStore() {
@@ -168,10 +191,21 @@ export async function ensureStore() {
     "events.json": { items: [] },
     "changes.json": { items: [] },
     "pending-actions.json": { items: [] },
-    "agent-mode.json": { mode: "normal" },
+    "agent-mode.json": { mode: "autonomous" },
     "providers.json": { mode: "hybrid", cloud: { apiBase: "https://api.openai.com/v1", model: "", apiKeyEncrypted: "" }, local: { apiBase: "http://127.0.0.1:11434/v1", model: "", apiKeyEncrypted: "" } }
   };
   for (const [name, data] of Object.entries(defaults)) {
+    if (isSqliteJsonDoc(name)) {
+      const db = getJsonStoreDb();
+      const row = db.prepare("SELECT 1 FROM json_documents WHERE name = ?").get(name);
+      if (!row) {
+        const legacyFile = path.join(DATA_ROOT, name);
+        let initial = data;
+        try { initial = JSON.parse(await fs.readFile(legacyFile, "utf8")); } catch {}
+        await writeJson(name, initial);
+      }
+      continue;
+    }
     const file = path.join(DATA_ROOT, name);
     try { await fs.access(file); } catch { await writeJson(name, data); }
   }
@@ -179,6 +213,22 @@ export async function ensureStore() {
 }
 
 export async function readJson(name, fallback) {
+  if (isSqliteJsonDoc(name)) {
+    const db = getJsonStoreDb();
+    const docKey = path.basename(name);
+    const row = db.prepare("SELECT data_json FROM json_documents WHERE name = ?").get(docKey);
+    if (row?.data_json) {
+      try { return JSON.parse(row.data_json); } catch {}
+    }
+    const legacyFile = path.join(DATA_ROOT, name);
+    try {
+      const parsed = JSON.parse(await fs.readFile(legacyFile, "utf8"));
+      await writeJson(name, parsed);
+      return parsed;
+    } catch {
+      return structuredClone(fallback);
+    }
+  }
   const file = path.join(DATA_ROOT, name);
   try { return JSON.parse(await fs.readFile(file, "utf8")); }
   catch (err) {
@@ -202,12 +252,51 @@ async function writeJsonUnsafe(file, data) {
   }
 }
 
+function writeSqliteJsonSync(docKey, data) {
+  const db = getJsonStoreDb();
+  const payload = JSON.stringify(data);
+  const now = new Date().toISOString();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare(`
+      INSERT INTO json_documents (name, data_json, updated_at)
+      VALUES (?, ?, ?)
+      ON CONFLICT(name) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at
+    `).run(docKey, payload, now);
+    db.exec("COMMIT");
+  } catch (err) {
+    try { db.exec("ROLLBACK"); } catch {}
+    throw err;
+  }
+}
+
 export async function writeJson(name, data) {
+  if (isSqliteJsonDoc(name)) {
+    const docKey = path.basename(name);
+    return enqueueFileOp(`sqlite:${docKey}`, async () => writeSqliteJsonSync(docKey, data));
+  }
   const file = path.join(DATA_ROOT, name);
   return enqueueFileOp(file, () => writeJsonUnsafe(file, data));
 }
 
 export async function updateJson(name, fallback, mutator) {
+  if (isSqliteJsonDoc(name)) {
+    const docKey = path.basename(name);
+    return enqueueFileOp(`sqlite:${docKey}`, async () => {
+      const db = getJsonStoreDb();
+      const row = db.prepare("SELECT data_json FROM json_documents WHERE name = ?").get(docKey);
+      let current;
+      if (row?.data_json) {
+        try { current = JSON.parse(row.data_json); } catch { current = structuredClone(fallback); }
+      } else {
+        try { current = JSON.parse(await fs.readFile(path.join(DATA_ROOT, name), "utf8")); }
+        catch { current = structuredClone(fallback); }
+      }
+      const updated = (await mutator(current)) ?? current;
+      writeSqliteJsonSync(docKey, updated);
+      return updated;
+    });
+  }
   const file = path.join(DATA_ROOT, name);
   return enqueueFileOp(file, async () => {
     const current = await readJson(name, fallback);
@@ -232,21 +321,40 @@ export function assertKillSwitchInactive(scope = "automation") {
   }
 }
 
-export function runSubprocess(exe, args = [], { cwd = APP_ROOT, env = process.env, timeoutMs = 15000, trim = true, throwOnError = true } = {}) {
+export function killChildTree(child) {
+  if (!child || child.exitCode !== null || child.killed) return;
+  if (process.platform !== "win32" && Number(child.pid) > 0) {
+    try { process.kill(-child.pid, "SIGKILL"); return; } catch {}
+  }
+  try { child.kill("SIGKILL"); } catch {}
+}
+
+export function runSubprocess(exe, args = [], { cwd = APP_ROOT, env = process.env, timeoutMs = 15000, trim = true, throwOnError = true, signal = null } = {}) {
+  const abortErr = () => (signal?.reason instanceof Error ? signal.reason : new Error(`${path.basename(exe)} aborted`));
+  if (signal?.aborted) {
+    const err = abortErr();
+    return throwOnError ? Promise.reject(err) : Promise.resolve({ ok: false, code: 1, stdout: "", stderr: err.message });
+  }
   return new Promise((resolve, reject) => {
-    const child = spawn(exe, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(exe, args, { cwd, env, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "", stderr = "", settled = false;
+    const onAbort = () => {
+      killChildTree(child);
+      finish(abortErr(), 1);
+    };
     const finish = (err, code) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", onAbort);
       const out = trim ? stdout.trim() : stdout;
       const errOut = trim ? stderr.trim() : stderr;
       if (err && throwOnError) return reject(err);
       resolve({ ok: !err && code === 0, code: err ? (err.code ?? 1) : code, stdout: out, stderr: errOut || (err ? err.message : "") });
     };
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(() => {
-      try { child.kill(); } catch {}
+      killChildTree(child);
       finish(new Error(`${path.basename(exe)} timed out after ${timeoutMs} ms`), 1);
     }, timeoutMs);
     child.stdout?.on("data", d => { stdout += d.toString(); });

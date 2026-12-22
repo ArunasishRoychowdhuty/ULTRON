@@ -9,14 +9,14 @@ import { listMissions } from "../../Ultrons.Execution/missions/mission-superviso
 
 const ACTIVE_MISSION_STATES = new Set([
   "queued", "planning", "running", "verifying", "recovering",
-  "paused", "interrupted", "reconciliation_required"
+  "paused", "interrupted"
 ]);
 
 const PERSONA_RULES = Object.freeze({
   JARVIS: /\b(ubuntu|linux|wi-?fi|bluetooth|volume|audio|sound|brightness|battery|hardware|desktop|window|system|process|package|install|service|disk|storage|terminal|monitor|thermal)\b|উবুন্টু|লিনাক্স|ওয়াই.?ফাই|ওয়াই.?ফাই|ব্লুটুথ|ভলিউম|শব্দ|ব্রাইটনেস|ব্যাটারি|হার্ডওয়্যার|হার্ডওয়্যার|ডেস্কটপ|উইন্ডো|সিস্টেম|প্রসেস|ইনস্টল|সার্ভিস|ডিস্ক|স্টোরেজ|টার্মিনাল/iu,
   MAYA: /\b(research|researching|web|website|browse|browser|latest|current|documentation|docs|source|online search|fact.?check|citation|news|paper)\b|রিসার্চ|গবেষণা|ওয়েব|ওয়েব|ওয়েবসাইট|ওয়েবসাইট|ব্রাউজ|সাম্প্রতিক|সর্বশেষ|ডকুমেন্টেশন|তথ্যসূত্র|খবর|পেপার/iu,
   FRIDAY: /\b(code|coding|program|programming|debug|debugging|bug|test|testing|build|compile|refactor|git|repository|repo|script|implement|patch|source file|software)\b|কোড|প্রোগ্রাম|ডিবাগ|বাগ|টেস্ট|বিল্ড|কম্পাইল|রিফ্যাক্টর|গিট|রিপোজিটরি|স্ক্রিপ্ট|ইমপ্লিমেন্ট|প্যাচ|সোর্স ফাইল|সফটওয়্যার|সফটওয়্যার/iu,
-  PRERONA: /\b(motivate|motivation|feel|feeling|mood|routine|reminder|remind me|schedule|talk with me|conversation|encourage|personal goal|daily goal)\b|মোটিভেশন|উৎসাহ|মন খারাপ|মন ভালো|অনুভূতি|রুটিন|রিমাইন্ডার|মনে করিয়ে|মনে করিয়ে|সময়সূচি|সময়সূচি|কথা বল|আড্ডা|ব্যক্তিগত লক্ষ্য|দৈনিক লক্ষ্য/iu
+  PRERONA: /\b(motivate|motivation|feel|feeling|mood|routine|reminder|remind me|schedule|talk with me|conversation|encourage|personal goal|daily goal|song|music|play song|youtube|romantic|love|miss you|girlfriend)\b|মোটিভেশন|উৎসাহ|মন খারাপ|মন ভালো|অনুভূতি|রুটিন|রিমাইন্ডার|মনে করিয়ে|মনে করিয়ে|সময়সূচি|সময়সূচি|কথা বল|আড্ডা|ব্যক্তিগত লক্ষ্য|দৈনিক লক্ষ্য|গান|মিউজিক|শোনাও|বাজাও|ভালোবাস|প্রেম|অভিমান|গার্লফ্রেন্ড/iu
 });
 
 function normalizePersona(value) {
@@ -56,7 +56,7 @@ export function selectCentralPersona(text, {
       confidence: 1,
       wakeOnly: Boolean(explicitCall.wakeOnly),
       commandText: explicitCall.commandText || rawText,
-      reason: "Persona selected from an explicit owner call."
+      reason: "Persona selected from the explicit request."
     };
   }
 
@@ -187,14 +187,14 @@ export function inspectCentralMissionState({ limit = 40 } = {}) {
       ok: true,
       activeCount: active.length,
       activeMissions: active.slice(0, 8),
-      requiresReconciliation: active.filter(m => m.status === "reconciliation_required").map(m => m.id)
+      interruptedMissions: active.filter(m => m.status === "interrupted").map(m => m.id)
     };
   } catch (error) {
     return {
       ok: false,
       activeCount: 0,
       activeMissions: [],
-      requiresReconciliation: [],
+      interruptedMissions: [],
       error: String(error?.message || error).slice(0, 180)
     };
   }
@@ -202,48 +202,33 @@ export function inspectCentralMissionState({ limit = 40 } = {}) {
 
 function buildCentralRuntimeContext({ personaId, missionState, sharedActivity = {}, requestId = "" }) {
   const missions = missionState.activeMissions.length
-    ? missionState.activeMissions.map(m =>
-      `- ${m.id} | ${m.status} | ${m.progress}% | ${m.objective}` +
-      (m.pendingNodes.length ? ` | next/pending: ${m.pendingNodes.map(n => `${n.title}(${n.status})`).join(", ")}` : "")
+    ? missionState.activeMissions.slice(0, 3).map(m =>
+      `- ${m.id} | ${m.status} | ${m.progress}% | ${String(m.objective || "").slice(0, 120)}` +
+      (m.pendingNodes.length ? ` | pending: ${m.pendingNodes.slice(0, 3).map(n => `${n.title}(${n.status})`).join(", ")}` : "")
     ).join("\n")
-    : "No active or paused mission is currently recorded.";
-  const teamTurns = (sharedActivity.recentTurns || []).map(turn =>
-    `- ${turn.personaId} | request: ${turn.request} | response: ${turn.result}`
-  ).join("\n") || "No saved cross-persona conversation activity yet.";
-  const teamTasks = (sharedActivity.recentTasks || []).map(task =>
-    `- ${task.personaId} | task: ${task.taskId} | input: ${task.input} | output: ${task.output}` +
-    (task.error ? ` | error: ${task.error}` : "") +
-    (task.verification?.ok === true ? " | verified: yes" : task.verification?.ok === false ? " | verified: no" : "")
-  ).join("\n") || "No task traces recorded yet.";
-  const teamActivity = (sharedActivity.recentActivity || []).map(item =>
-    "- " + item.personaId + " | " + item.type + " | tool: " + (item.tool || "n/a") + " | task: " + (item.taskId || "n/a") + " | status: " + (item.status || "unknown") +
-    (item.input ? " | input: " + item.input : "") +
-    (item.output ? " | output: " + item.output : "") +
-    (item.error ? " | error: " + item.error : "") +
-    (item.verification?.status ? " | verification: " + item.verification.status : "")
-  ).join("\n") || "No persona-attributed tool activity recorded yet.";
+    : "No active or paused mission.";
+  const teamTurns = (sharedActivity.recentTurns || []).slice(0, 5).map(turn =>
+    `- ${turn.personaId}: ${String(turn.request || "").slice(0, 80)} -> ${String(turn.result || "").slice(0, 80)}`
+  ).join("\n") || "None.";
+  const teamTasks = (sharedActivity.recentTasks || []).slice(0, 4).map(task =>
+    `- ${task.personaId} | ${task.taskId}: ${String(task.output || task.input || "").slice(0, 90)}` +
+    (task.error ? ` | err:${String(task.error).slice(0, 60)}` : "")
+  ).join("\n") || "None.";
+  const teamActivity = (sharedActivity.recentActivity || []).slice(0, 5).map(item =>
+    `- ${item.personaId} | ${item.tool || item.type} | ${item.status || "ok"}${item.output ? ` | ${String(item.output).slice(0, 70)}` : ""}`
+  ).join("\n") || "None.";
 
   return [
-    "ULTRON SHARED-BRAIN CONTROL CONTRACT:",
-    "The shared ULTRON Brain receives and classifies the request, selects the appropriate persona, and loads that persona's identity, task skills, memory context and tool allowlist. All five personas are distinct identities with their own behaviour and communication style; they are not merely cosmetic labels.",
-    `ACTIVE PERSONA FOR THIS TURN: ${personaId}. Speak and behave as ${personaId} throughout this response. Do not answer as ULTRON unless ULTRON itself was selected. Do not narrate an internal persona transition.`,
-    "The five personas share one underlying AI model and one shared memory store. All personas may read relevant memories and prior work from every other persona. Preserve the author persona when writing new memories. Conversation identity/history remains attributed to the persona that produced it.",
-    "Never use peer-delegation or memory-handoff tools in this shared-brain path. When a task needs multiple domains, ULTRON plans the mission and runs the required persona-specific steps through the same Brain, one capability pack at a time.",
-    "SHARED CROSS-PERSONA ACTIVITY — use this to avoid repeating work and to continue where another persona stopped:",
-    "Recent persona conversations:",
-    teamTurns,
-    "Recent mission/task traces:",
-    teamTasks,
-    "Recent persona-attributed tool lifecycle and activity ledger:",
-    teamActivity,
-    "MISSION CHECK (read-only snapshot before planning):",
-    missions,
-    missionState.requiresReconciliation.length
-      ? `Missions requiring reconciliation: ${missionState.requiresReconciliation.join(", ")}. Never blindly replay an interrupted non-idempotent action.`
+    `ACTIVE PERSONA FOR THIS TURN: ${personaId}. Keep ${personaId}'s style; all tools are available; shared memory is readable by all personas (attribute author).`,
+    "Continue a clearly matching active mission instead of duplicating it; kill-switch, catastrophic destructive guard and verified postconditions apply.",
+    `Recent turns:\n${teamTurns}`,
+    `Recent tasks:\n${teamTasks}`,
+    `Recent activity:\n${teamActivity}`,
+    `Missions:\n${missions}`,
+    missionState.interruptedMissions.length
+      ? `Interrupted missions resumable from checkpoint: ${missionState.interruptedMissions.join(", ")}.`
       : "",
-    "Choose the lightest correct path: answer without acting when no action is needed; use only the selected persona's permitted tools for a simple bounded task; continue a clearly matching active mission rather than duplicating it; create or update a persisted mission only for genuinely multi-step work. For multi-domain work, use sequential persona-specific steps while preserving each persona's distinct identity.",
-    "The central Policy Engine, owner approval rules, kill-switch, privileged broker, and non-bypassable destructive-operation protections are mandatory. Never claim completion without a verified postcondition.",
-    requestId ? `Request ID: ${requestId}` : ""
+    requestId ? `Req: ${requestId}` : ""
   ].filter(Boolean).join("\n");
 }
 
@@ -275,7 +260,7 @@ export async function runCentralBrainTurn({
   if (!input) throw new Error("Central Brain requires non-empty human input.");
   const persona = normalizePersona(personaId) || "ULTRON";
   const missionState = inspectCentralMissionState();
-  const sharedActivity = getSharedPersonaActivity({ turnsPerPersona: 2, taskLimit: 20, activityLimit: 30 });
+  const sharedActivity = getSharedPersonaActivity({ turnsPerPersona: 1, taskLimit: 4, activityLimit: 6 });
 
   if (dryRun) {
     return {
@@ -295,7 +280,7 @@ export async function runCentralBrainTurn({
 
   const personaHistory = Array.isArray(history) && history.length
     ? history
-    : getAgentTurnContextHistory(persona, { limit: 12 });
+    : getAgentTurnContextHistory(persona, { limit: 6 });
   const runtimeContext = buildCentralRuntimeContext({ personaId: persona, missionState, sharedActivity, requestId });
   const promptText = workspace
     ? `${input}\n\n[Workspace context: ${String(workspace).slice(0, 120)}]`

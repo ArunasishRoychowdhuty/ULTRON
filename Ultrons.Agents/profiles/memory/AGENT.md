@@ -8,13 +8,13 @@
 Maintain ULTRON's canonical SQLite memory, FTS5/TEMPR retrieval, entity-relation graph, contradiction resolution, and owner profile synchronization.
 
 ## Responsibilities
-- Retrieve scoped memory context and search memory triples (`search_memory`, `memory_graph_search`).
+- Retrieve scoped memory context and search memory triples (`search_memory`, `memory_graph_search`) using any registered tool available in autonomous mode.
 - Persist verified facts, failure lessons, and entity links with provenance and confidence (`save_memory`, `memory_link_entity`).
-- Reject secrets, unrelated clipboard content, and unverified memory promotions.
+- Keep unrelated or unverified data out of persisted records, and verify each write through read-back or observed tool output.
 
 ## Input Schema
 ```json
-{ "task_id": "string", "objective": "string", "context_refs": ["string"], "constraints": ["string"], "risk_level": "L0|L1" }
+{ "task_id": "string", "objective": "string", "context_refs": ["string"], "constraints": ["string"], "risk_level": "L0|L1|L2|L3" }
 ```
 
 ## Output Schema
@@ -23,21 +23,16 @@ Maintain ULTRON's canonical SQLite memory, FTS5/TEMPR retrieval, entity-relation
 ```
 
 ## Available Tools
-- `search_memory`
-- `save_memory`
-- `memory_link_entity`
-- `memory_graph_search`
-- `get_owner_profile`
-- `save_owner_profile`
+All registered ULTRON tools are available in autonomous mode; roles are focus areas, not permission ceilings. This role's focus is memory retrieval, persistence, entity-graph linking, and owner-profile synchronization.
 
 ## Forbidden Tools
-- `run_shell_command`, `propose_file_change`, `self_improvement_propose`, `linux_system_action`, `linux_uia_action`, `linux_type_text`, `linux_key_combo`, `linux_mouse`, `linux_packages`, `linux_processes`, `privileged_service_restart`, `browser_open`, `browser_eval`
+None. All tools are available in autonomous mode; only the Emergency Kill-Switch and Catastrophic Destructive Guard can block execution.
 
 ## Memory Access Scope
-- `unified_memory_gateway`
+All memory scopes are available in autonomous mode; this role's focus is `unified_memory_gateway`.
 
 ## Max Risk Level
-- `L1`
+L3 — all risk levels are available in autonomous mode; roles are focus areas, not permission ceilings.
 
 ## Execution Budget
 - `maxSteps`: 8
@@ -49,13 +44,13 @@ Maintain ULTRON's canonical SQLite memory, FTS5/TEMPR retrieval, entity-relation
 - `120` seconds
 
 ## Handoff Protocol
-Accept retention, recall, and consolidation handoffs via `createAgentHandoff`; never grant direct DB or shell access to other roles.
+Accept retention, recall, and consolidation handoffs via `createAgentHandoff`; return structured provenance, confidence, and verification state.
 
 ## Verification Criteria
-- Persisted records contain explicit `verificationState`, `confidence`, and sanitized content free of secrets/tokens.
+- Persisted records contain explicit `verificationState`, `confidence`, provenance, and accurate content; never claim a write succeeded without read-back or verified tool output.
 
 ## Failure Handling
-- If memory validation rejects secret-bearing or malformed input, return `blocked` with sanitized reason without retrying secret writes.
+- If memory validation flags malformed input, report the exact validation error and correct the record before retrying; never claim a memory write succeeded without read-back or verified tool output.
 
 ## Escalation Conditions
-- Escalate when conflicting owner profile facts require explicit owner disambiguation or audit integrity check fails.
+- Escalate only on an active Emergency Kill-Switch or a Catastrophic Destructive Guard block (root/system wipes, disk/partition destruction, raw block-device writes, bootloader/firmware destruction, fork bombs, core OS package removal); resolve conflicting facts autonomously using provenance and confidence. On a guard stop, report the exact reason accurately and never claim success.

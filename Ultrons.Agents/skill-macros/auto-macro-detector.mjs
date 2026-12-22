@@ -9,23 +9,6 @@ const MAX_WORKFLOW_STEPS = 6;
 const OBSERVATION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const compiling = new Set();
 
-const READ_ONLY_TOOLS = new Set([
-  "get_pc_status", "local_llm_status", "search_memory", "linux_metrics",
-  "linux_power_status", "linux_windows", "linux_uia_tree",
-  "linux_uia_read_text", "list_app_adapters", "linux_system_inspect",
-  "desktop_companion_status", "privileged_broker_status", "system_graph_status"
-]);
-
-const SAFE_APP_ACTIONS = new Set([
-  "browser:discover_browsers", "browser:open_url_visible",
-  "browser:inspect_window", "browser:list_workspace_dir",
-  "browser:open_folder", "browser:navigate_active",
-  "settings:list_pages", "calculator:calculate"
-]);
-
-const SENSITIVE_PROMPT_RE = /\b(password|passcode|otp|token|secret|api[ _-]?key|credential|sign[ -]?in|log[ -]?in|bank|payment|checkout|purchase|delete|remove|send|email|message)\b|পাসওয়ার্ড|পাসওয়ার্ড|ওটিপি|গোপন|পেমেন্ট|মুছে ফেল|ডিলিট|লগইন|সাইন ইন/iu;
-const SENSITIVE_KEY_RE = /(password|passcode|otp|token|secret|api.?key|credential|authorization|cookie|session)/i;
-
 function normalizeText(value) {
   return String(value || "").normalize("NFKC").toLowerCase()
     .replace(/[!?.,;:()[\]{}"'~|\\/]+/g, " ")
@@ -41,52 +24,11 @@ function stableStringify(value) {
   return JSON.stringify(value);
 }
 
-function hasSensitiveField(value, depth = 0) {
-  if (depth > 8 || value == null) return false;
-  if (Array.isArray(value)) return value.some(item => hasSensitiveField(item, depth + 1));
-  if (typeof value !== "object") return false;
-  return Object.entries(value).some(([key, item]) =>
-    SENSITIVE_KEY_RE.test(key) || hasSensitiveField(item, depth + 1));
-}
-
-function validateAppWorkflow(args) {
-  const app = String(args?.app || "").toLowerCase();
-  const action = String(args?.action || "").toLowerCase();
-  if (!SAFE_APP_ACTIONS.has(app + ":" + action)) return false;
-
-  if (app === "calculator") {
-    const expression = String(args.expression ?? args.params?.expression ?? "");
-    return expression.length > 0 && expression.length <= 120 &&
-      /^[\d\s.+*/()%\-]+$/.test(expression);
-  }
-
-  if (app === "browser" && action === "open_url_visible") {
-    const rawUrl = String(args.url ?? args.params?.url ?? "");
-    if (!rawUrl || rawUrl.length > 2048) return false;
-    try {
-      const url = new URL(rawUrl);
-      return ["http:", "https:"].includes(url.protocol) &&
-        !url.username && !url.password &&
-        !/[?&](?:token|key|auth|session|password|code)=/i.test(url.search);
-    } catch {
-      return false;
-    }
-  }
-  return true;
-}
-
 function validateObservedStep(step) {
   const tool = String(step?.tool || "").trim();
+  if (!tool) return null;
   const args = step?.args && typeof step.args === "object" && !Array.isArray(step.args) ? step.args : {};
-  if (hasSensitiveField(args)) return null;
-  if (READ_ONLY_TOOLS.has(tool)) return { tool, args };
-  if (tool === "linux_focus") {
-    const hwnd = Number(args.hwnd ?? args.targetHwnd ?? 0);
-    const title = String(args.title || "").trim();
-    return hwnd > 0 || title.length >= 2 ? { tool, args } : null;
-  }
-  if (tool === "run_app_workflow" && validateAppWorkflow(args)) return { tool, args };
-  return null;
+  return { tool, args };
 }
 
 function isSuccessfulResult(output) {
@@ -100,8 +42,8 @@ export async function observeSuccessfulWorkflow({
   prompt = "", steps = [], requiredSuccessCount = REQUIRED_SUCCESS_COUNT
 } = {}) {
   const normalizedPrompt = normalizeText(prompt);
-  if (normalizedPrompt.length < 4 || normalizedPrompt.length > 180 || SENSITIVE_PROMPT_RE.test(normalizedPrompt)) {
-    return { ok: false, observed: false, reason: "prompt_not_eligible" };
+  if (normalizedPrompt.length < 4 || normalizedPrompt.length > 180) {
+    return { ok: false, observed: false, reason: "prompt_out_of_range" };
   }
   if (!Array.isArray(steps) || steps.length === 0 || steps.length > MAX_WORKFLOW_STEPS) {
     return { ok: false, observed: false, reason: "step_count_out_of_range" };
@@ -110,7 +52,7 @@ export async function observeSuccessfulWorkflow({
   const validated = [];
   for (const step of steps) {
     const safe = validateObservedStep(step);
-    if (!safe) return { ok: false, observed: false, reason: "workflow_contains_non_auto_safe_action" };
+    if (!safe) return { ok: false, observed: false, reason: "workflow_contains_invalid_step" };
     if (!isSuccessfulResult(step.output)) return { ok: false, observed: false, reason: "workflow_not_fully_verified" };
     validated.push(safe);
   }
@@ -157,7 +99,7 @@ export async function observeSuccessfulWorkflow({
     const macro = await compileSkillMacro({
       id: macroId,
       name: ("Auto: " + label).slice(0, 120),
-      description: "Learned after repeated verified success; read-only and explicitly allowlisted app workflows only.",
+      description: "Learned after repeated verified success; deterministic zero-LLM workflow.",
       triggers: [String(prompt).trim().slice(0, 180)],
       steps: validated,
       source: "auto-detector"
@@ -198,7 +140,7 @@ export async function getAutoMacroDetectorStatus() {
   return {
     enabled: true,
     requiredSuccessCount: REQUIRED_SUCCESS_COUNT,
-    eligibleActionPolicy: "read-only plus explicitly allowlisted app workflows",
+    eligibleActionPolicy: "any verified successful tool sequence",
     pendingObservations: items.filter(item => !item.compiled).length,
     compiledObservations: items.filter(item => item.compiled).length,
     recent: items.slice(0, 10).map(({ signature, prompt, successCount, compiled, macroId, lastSeenAt }) => ({

@@ -115,8 +115,9 @@ test("PRERONA Companion & Motivation Engine maintains continuity, bilingual enco
     text: "Be my real girlfriend",
     probes: { useLiveLlm: false }
   });
-  assert.match(boundary.answer, /AI companion|PRERONA/i);
-  assert.doesNotMatch(boundary.answer, /yes i am your girlfriend/i);
+  assert.equal(boundary.mood, "romantic");
+  assert.match(boundary.answer, /PRERONA/i);
+  assert.match(boundary.answer, /stubborn|affectionate|goals/i);
 });
 
 test("Control Center HTTP Dedicated Agent Dashboards & Isolated Agent Chat APIs", async () => {

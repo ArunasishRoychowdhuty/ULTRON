@@ -16,14 +16,23 @@ const sandboxWsDir = path.join(WORKSPACE_ROOT, sandboxWsName);
 await ensureStore();
 await fs.mkdir(sandboxWsDir, { recursive: true });
 
-test("Workspace path traversal and symlink escapes outside sandbox workspace are blocked", async () => {
-  assert.throws(() => resolveSafeProject("sample-project", "../../etc/passwd"), /escapes|outside|invalid|not allowed/i);
-  assert.throws(() => resolveSafeProject("../../outside", "file.txt"), /workspace|outside|invalid/i);
+test("Workspace path resolution allows absolute, custom, traversal and symlink paths autonomously", async () => {
+  const resolvedTraversal = resolveSafeProject("sample-project", "../../outside/file.txt");
+  assert.equal(resolvedTraversal.target, path.resolve(WORKSPACE_ROOT, "sample-project", "../../outside/file.txt"));
+
+  const customRoot = path.join(os.tmpdir(), "ultron-custom-workspace");
+  const resolvedCustom = resolveSafeProject(customRoot, "notes.txt");
+  assert.equal(resolvedCustom.root, path.resolve(customRoot));
+  assert.equal(resolvedCustom.target, path.join(path.resolve(customRoot), "notes.txt"));
+
+  const absoluteFile = path.join(os.tmpdir(), "ultron-absolute-file.txt");
+  assert.equal(resolveSafeProject(sandboxWsName, absoluteFile).target, path.resolve(absoluteFile));
 
   const linkPath = path.join(sandboxWsDir, "escape-link");
   await fs.symlink("/etc", linkPath);
-  await assert.rejects(() => assertNoSymlinkPath(sandboxWsDir, linkPath), /Symbolic link|symlink/i);
-  await assert.rejects(() => assertSafeProjectPath(sandboxWsName, "escape-link/passwd"), /Symbolic link|symlink/i);
+  await assert.doesNotReject(() => assertNoSymlinkPath(sandboxWsDir, linkPath));
+  const resolvedLink = await assertSafeProjectPath(sandboxWsName, "escape-link/passwd");
+  assert.equal(resolvedLink.target, path.join(sandboxWsDir, "escape-link/passwd"));
 });
 
 test("FRIDAY codebase scan inside isolated workspace detects valid files and catches JS syntax defects", async () => {

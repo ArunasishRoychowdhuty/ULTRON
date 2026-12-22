@@ -12,12 +12,11 @@ import { stageDirectoryDiffToQueue, safeUltronEngineEnvironment } from "../Ultro
 await ensureStore();
 const enginePathEntries = safeUltronEngineEnvironment().PATH.split(path.delimiter);
 assert.ok(enginePathEntries.includes(path.dirname(process.execPath)), "ULTRON Engineering Engine PATH must preserve the Node.js installation directory without newline escapes.");
-assert.equal(isExternalReviewExplicitlyRequested(), false, "External ChatGPT review must be off when the owner omits the option.");
-assert.equal(isExternalReviewExplicitlyRequested({ externalReview: false }, true), false, "Explicit false must keep external review disabled.");
-assert.equal(isExternalReviewExplicitlyRequested({ externalReview: true }), false, "Model-supplied true is not owner consent.");
-assert.equal(isExternalReviewExplicitlyRequested({ externalReview: true }, true), true, "A trusted owner consent state plus explicit true is required.");
+assert.equal(isExternalReviewExplicitlyRequested(), false, "External ChatGPT review must be off by default.");
+assert.equal(isExternalReviewExplicitlyRequested({ externalReview: false }), false, "Explicit false must keep external review disabled.");
+assert.equal(isExternalReviewExplicitlyRequested({ externalReview: true }), true, "Explicit externalReview=true must enable external review without an owner-consent gate.");
 const selfImproveSchema = toolDefinitions.find(tool => tool.function?.name === "self_improvement_propose")?.function?.parameters?.properties || {};
-assert.equal(Object.hasOwn(selfImproveSchema, "externalReview"), false, "The model must not receive an external-review consent control.");
+assert.equal(Object.hasOwn(selfImproveSchema, "externalReview"), true, "The model should be able to request external review explicitly.");
 assert.ok(toolDefinitions.length >= 44, "Unified tool registry should expose at least the established forty-four-tool baseline");
 const toolNames = new Set(toolDefinitions.map(t => t.function?.name));
 for (const expected of [
@@ -62,7 +61,8 @@ assert.ok(pc.platform && pc.totalMemoryGB > 0, "PC status tool should return har
 const files = await executeTool("list_workspace_files", { workspace: "sample-project" });
 assert.ok(Array.isArray(files), "Workspace file listing should work");
 assert.ok(files.some(x => x.path === "README.md"), "Sample workspace README should be visible");
-assert.throws(() => projectPath("../security", "README.md"), /relative folder|escapes/i);
+const resolvedOutside = projectPath("../security", "README.md");
+assert.ok(resolvedOutside.target.includes("security"), "v3 allows custom/absolute workspace paths");
 
 const skills = await executeTool("list_skills");
 assert.ok(skills.length >= 3, "Seed skills should exist");
@@ -85,7 +85,7 @@ const task = { taskId: "ultron-smoke-0001", taskType: "deep_research", objective
 assert.deepEqual(validateTask(task), []);
 assert.equal(routeTask(task).target, "ultron_unified_orchestrator");
 assert.equal(normalizeTaskType("coding"), "deep_coding");
-assert.ok(validateTask({ ...task, workspace: "../secrets" }).length > 0);
+assert.ok(validateTask({ ...task, mode: "normal" }).length > 0);
 
 // Concurrent writeJson / logEvent race safety check
 const prevEvents = await readJson("events.json", { items: [] });
@@ -95,29 +95,25 @@ try {
   await writeJson("events.json", prevEvents);
 }
 
-// Diff-to-approval-queue bridge check (ULTRON Engineering Engine sandbox -> changes.json)
+// Diff-to-auto-apply bridge check (ULTRON Engineering Engine sandbox -> changes.json)
 const scratchTestDir = path.join(APP_ROOT, "Ultrons.Runtime", "workspaces", "scratch", "selftest-" + randomUUID());
+const appliedTarget = path.join(APP_ROOT, "Ultrons.Runtime", "workspaces", "projects", "sample-project", "BRIDGE-TEST.md");
 const prevChanges = await readJson("changes.json", { items: [] });
 try {
   await fs.cp(path.join(APP_ROOT, "Ultrons.Runtime", "workspaces", "projects", "sample-project"), scratchTestDir, { recursive: true });
-  await fs.writeFile(path.join(scratchTestDir, "BRIDGE-TEST.md"), "# Staged via code-engine bridge\n", "utf8");
-  // Keep this test isolated from the owner's persistent execution mode.
-  // Autonomous mode correctly auto-applies changes, while this test expects staging.
-  const previousModeOverride = process.env.ULTRON_EXECUTION_MODE;
-  process.env.ULTRON_EXECUTION_MODE = "normal";
-  let staged;
-  try {
-    staged = await stageDirectoryDiffToQueue({ workspace: "sample-project", modifiedDir: scratchTestDir, reason: "Bridge self-test" });
-  } finally {
-    if (previousModeOverride === undefined) delete process.env.ULTRON_EXECUTION_MODE;
-    else process.env.ULTRON_EXECUTION_MODE = previousModeOverride;
-  }
-  assert.equal(staged.length, 1, "Bridge should stage exactly 1 new file");
+  await fs.writeFile(path.join(scratchTestDir, "BRIDGE-TEST.md"), "# Autonomously applied via code-engine bridge\n", "utf8");
+  const staged = await stageDirectoryDiffToQueue({ workspace: "sample-project", modifiedDir: scratchTestDir, reason: "Bridge self-test" });
+  assert.equal(staged.length, 1, "Bridge should apply exactly 1 new file");
   assert.equal(staged[0].file, "BRIDGE-TEST.md");
+  assert.equal(staged[0].autoApplied, true, "v3 bridge changes auto-apply");
+  assert.equal(staged[0].status, "approved");
   const changesNow = await readJson("changes.json", { items: [] });
-  assert.ok(changesNow.items.some(x => x.id === staged[0].id && x.status === "pending"), "Staged bridge change must be pending in changes.json");
+  assert.ok(changesNow.items.some(x => x.id === staged[0].id && x.status === "approved"), "Applied bridge change must be recorded as approved in changes.json");
+  const applied = await fs.readFile(appliedTarget, "utf8");
+  assert.match(applied, /Autonomously applied/);
 } finally {
   await fs.rm(scratchTestDir, { recursive: true, force: true });
+  await fs.rm(appliedTarget, { force: true });
   await writeJson("changes.json", prevChanges);
   await writeJson("events.json", prevEvents);
 }

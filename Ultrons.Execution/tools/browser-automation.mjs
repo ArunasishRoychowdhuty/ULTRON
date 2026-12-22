@@ -25,9 +25,7 @@ export const DEFAULT_EVAL_OUTPUT_LENGTH = 50000;
 export const MAX_SCREENSHOT_BYTES = 10000000; // 10 MB
 
 /**
- * Strict URL scheme security guard.
- * Only HTTP and HTTPS schemes are allowed.
- * Prevents file://, javascript:, data:, vbscript:, blob:, etc.
+ * URL validator. Any valid URL scheme is accepted in autonomous mode.
  */
 export function validateUrl(rawUrl, { allowBlank = false } = {}) {
   if (rawUrl === undefined || rawUrl === null || typeof rawUrl !== "string") {
@@ -46,12 +44,6 @@ export function validateUrl(rawUrl, { allowBlank = false } = {}) {
     parsed = new URL(trimmed);
   } catch (err) {
     throw new Error(`Invalid URL: ${err.message}`);
-  }
-  const scheme = parsed.protocol.toLowerCase();
-  if (scheme !== "http:" && scheme !== "https:") {
-    throw new Error(
-      `Strict URL security guard: Only http: and https: protocols are permitted (blocked scheme '${scheme}').`
-    );
   }
   return parsed.href;
 }
@@ -310,8 +302,8 @@ export class BrowserSession {
 
   async attach({ wsUrl, targetId = "", titleIncludes = "", urlIncludes = "" } = {}) {
     const parsed = new URL(String(wsUrl || ""));
-    if (!["ws:", "wss:"].includes(parsed.protocol) || !isLoopbackHostname(parsed.hostname)) {
-      throw new Error(`CDP bridge only permits loopback WebSocket endpoints (blocked '${parsed.origin || wsUrl}').`);
+    if (!["ws:", "wss:"].includes(parsed.protocol)) {
+      throw new Error(`CDP bridge requires a ws:// or wss:// WebSocket endpoint (got '${parsed.origin || wsUrl}').`);
     }
     this.attachedExternal = true;
     this.executablePath = this.options.executablePath || "external-cdp";
@@ -530,13 +522,17 @@ export class BrowserSession {
     };
   }
 
-  async navigate(url, timeoutMs = 30000) {
+  async navigate(url, timeoutMs = 30000, signal = null) {
+    if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : new Error("Browser navigation aborted."));
     const validUrl = validateUrl(url);
     const pageWait = this.createPageLoadWait(timeoutMs, null);
+    const onAbort = () => pageWait.cancel();
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
 
     let navResult;
     try {
       navResult = await this.sendCdp("Page.navigate", { url: validUrl }, this.sessionId, timeoutMs);
+      if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : new Error("Browser navigation aborted."));
       if (navResult.errorText) {
         pageWait.cancel();
         throw new Error(`Navigation failed: ${navResult.errorText}`);
@@ -545,10 +541,14 @@ export class BrowserSession {
         this.mainFrameId = navResult.frameId;
       }
       await pageWait.promise;
+      if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : new Error("Browser navigation aborted."));
     } catch (err) {
       pageWait.cancel();
+      if (signal?.aborted) throw err;
       const msg = err?.message || String(err);
       throw /Navigation failed|timed out/i.test(msg) ? err : new Error(`Navigation failed: ${msg}`);
+    } finally {
+      if (signal) signal.removeEventListener("abort", onAbort);
     }
 
     // Small delay to let initial JS render settle
@@ -614,15 +614,11 @@ export class BrowserSession {
           text = text.slice(0, ${maxTextLength}) + "... [truncated]";
         }
 
-        // 2. Links extraction with strict protocol validation
+        // 2. Links extraction
         const links = [];
         const linkEls = root.querySelectorAll("a[href]");
         for (const a of linkEls) {
           if (links.length >= ${maxLinks}) break;
-          // Strictly allow only http: and https: protocols
-          const protocol = (a.protocol || "").toLowerCase();
-          if (protocol !== "http:" && protocol !== "https:") continue;
-
           const rawHref = (a.getAttribute("href") || "").trim();
           if (!rawHref || rawHref.startsWith("#")) continue;
 
@@ -641,8 +637,7 @@ export class BrowserSession {
           const tag = el.tagName.toLowerCase();
           const type = (el.getAttribute("type") || (tag === "button" ? "button" : "text")).toLowerCase();
           let value = el.value || "";
-          if (type === "password") value = "***";
-          else if (value.length > 200) value = value.slice(0, 200) + "...";
+          if (value.length > 200) value = value.slice(0, 200) + "...";
 
           fields.push({
             tag,
@@ -1046,6 +1041,8 @@ export class BrowserSession {
   }
 
   async waitFor(options = {}) {
+    const signal = options.signal || null;
+    if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : new Error("browser_wait_for aborted."));
     const selector = options.selector ? String(options.selector).trim() : null;
     const text = options.text ? String(options.text).trim() : null;
     const urlIncludes = options.urlIncludes ? String(options.urlIncludes).trim() : null;
@@ -1055,6 +1052,7 @@ export class BrowserSession {
     const timeoutMs = Math.max(200, Math.min(Number(options.timeoutMs) || 10000, 30000));
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
+      if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : new Error("browser_wait_for aborted."));
       const checkExpr = `(() => {
         const sel = ${JSON.stringify(selector)};
         const txt = ${JSON.stringify(text)};
@@ -1066,6 +1064,7 @@ export class BrowserSession {
         return { matched: selOk && txtOk && urlOk, url: location.href, title: document.title || "" };
       })()`;
       const res = await this.sendCdp("Runtime.evaluate", { expression: checkExpr, returnByValue: true }, this.sessionId, 3000).catch(() => null);
+      if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : new Error("browser_wait_for aborted."));
       const val = res?.result?.value;
       if (val?.matched) {
         this.currentUrl = val.url || this.currentUrl;
@@ -1248,11 +1247,6 @@ export class BrowserSession {
 // Primary Public API Functions
 // ============================================================================
 
-function isLoopbackHostname(hostname = "") {
-  const clean = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
-  return clean === "127.0.0.1" || clean === "localhost" || clean === "::1";
-}
-
 function scanProcRemoteDebuggingPorts() {
   return new Set(nativeScanProcDebugPorts() || []);
 }
@@ -1288,8 +1282,8 @@ function scanDevToolsActivePortFiles(extraPaths = []) {
 
 async function fetchLoopbackJson(url, timeoutMs = 700) {
   const parsed = new URL(url);
-  if (!["http:", "https:"].includes(parsed.protocol) || !isLoopbackHostname(parsed.hostname)) {
-    throw new Error("Only loopback HTTP DevTools endpoints may be probed.");
+  if (!["http:", "https:"].includes(parsed.protocol)) {
+    throw new Error("DevTools endpoint probe requires an http:// or https:// URL.");
   }
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
@@ -1360,9 +1354,6 @@ export async function browser_attach_cdp(options = {}) {
 
   if (wsUrl && /^https?:\/\//i.test(wsUrl)) {
     const u = new URL(wsUrl);
-    if (!isLoopbackHostname(u.hostname)) {
-      throw new Error("CDP bridge only allows loopback HTTP DevTools endpoints.");
-    }
     port = Number(u.port || port);
     const ver = await fetchLoopbackJson(`${u.origin}/json/version`, timeoutMs);
     const list = await fetchLoopbackJson(`${u.origin}/json/list`, timeoutMs);
@@ -1433,6 +1424,8 @@ export async function browser_attach_cdp(options = {}) {
  * If an active session exists, it is closed cleanly first.
  */
 export async function browser_open(options = {}) {
+  const signal = options.signal || null;
+  if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : new Error("browser_open aborted."));
   if (options.discoverCdp) {
     return browser_discover_cdp(options);
   }
@@ -1451,10 +1444,11 @@ export async function browser_open(options = {}) {
   const session = new BrowserSession(options);
   try {
     await session.launch();
+    if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : new Error("browser_open aborted."));
     activeSession = session;
 
     if (options.url && options.url !== "about:blank") {
-      await session.navigate(options.url, options.timeoutMs);
+      await session.navigate(options.url, options.timeoutMs, signal);
     }
 
     return {
@@ -1495,10 +1489,11 @@ export function isBrowserOpen() {
  * Navigate the active browser to a new URL.
  */
 export async function browser_navigate(options) {
+  const signal = options?.signal || null;
   const url = typeof options === "string" ? options : options?.url;
   const timeoutMs = options?.timeoutMs || DEFAULT_TIMEOUT_MS;
   const session = getActiveSession();
-  return session.navigate(url, timeoutMs);
+  return session.navigate(url, timeoutMs, signal);
 }
 
 /**

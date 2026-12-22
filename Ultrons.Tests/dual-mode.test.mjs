@@ -10,7 +10,7 @@ process.env.ULTRON_DATA_DIR = tmpDataDir;
 
 const { ensureStore: initStore, APP_ROOT } = await import("../Ultrons.Memory/store/store.mjs");
 const { saveProviderConfig } = await import("../Ultrons.Brain/model-router/providers.mjs");
-const { getExecutionMode, setExecutionMode, issueApprovalToken } = await import("../Ultrons.Memory/store/mode-policy.mjs");
+const { getExecutionMode, setExecutionMode, evaluatePolicy } = await import("../Ultrons.Memory/store/mode-policy.mjs");
 const { executeTool } = await import("../Ultrons.Execution/tools/tools.mjs");
 const { runAssistantTurn } = await import("../Ultrons.Brain/orchestrator/agents.mjs");
 const { closeMemoryDb } = await import("../Ultrons.Memory/store/memory-db.mjs");
@@ -46,72 +46,13 @@ try {
   const { baseUrl } = serverInfo;
   const token = (await fs.readFile(path.join(tmpDataDir, "local-api.token"), "utf8")).trim();
 
-  // 1. Default mode is NORMAL
+  // 1. Permanent AUTONOMOUS mode in v3 (Normal mode removed)
   const initialState = await fetch(baseUrl + "/api/state").then(r => r.json());
-  assert.equal(initialState.executionMode, "normal");
-  assert.equal(await getExecutionMode(), "normal");
-
-  // Normal mode stages file edits without touching disk
-  await fs.rm(absSampleFile, { force: true });
-  const normalStage = await executeTool("propose_file_change", {
-    workspace: "sample-project",
-    file: sampleFile,
-    content: "normal mode content\n",
-    reason: "Verify normal mode staging"
-  });
-  assert.equal(normalStage.staged, true);
-  assert.equal(normalStage.requiresOwnerApproval, true);
-  await assert.rejects(() => fs.access(absSampleFile));
-
-  // Normal mode disables proposed skills until owner approves
-  const normalSkill = await executeTool("propose_skill", {
-    name: "Normal Mode Skill",
-    description: "Needs approval",
-    instructions: "1. Check\n2. Report",
-    category: "custom"
-  });
-  assert.equal(normalSkill.enabled, false);
-  assert.equal(normalSkill.requiresOwnerReview, true);
-
-  // Safe allowlisted shell work is available in Normal mode; package installation still needs approval.
-  const packageArgs = { action: "install", id: "../bad" };
-  const blockedPackage = await executeTool("linux_packages", packageArgs);
-  assert.equal(blockedPackage.ok, false);
-  assert.equal(blockedPackage.requiresOwnerApproval, true);
-  assert.ok(blockedPackage.approvalId);
-
-  // Model-supplied args.ownerApproved / args.ownerConfirmed booleans are explicitly rejected
-  await assert.rejects(
-    () => executeTool("linux_packages", { ...packageArgs, ownerApproved: true }),
-    /ownerApproved|untrusted|rejected/i
-  );
-
-  // Bound single-use HMAC approval token authorizes Normal mode execution once, then rejects replay
-  const packageTok = issueApprovalToken({
-    tool: "linux_packages",
-    args: packageArgs,
-    ownerIdentity: "owner@local"
-  });
-  await assert.rejects(
-    () => executeTool("linux_packages", packageArgs, { approvalToken: packageTok.token, ownerIdentity: "owner@local" }),
-    /exact alphanumeric Linux package id/i
-  );
-  await assert.rejects(
-    () => executeTool("linux_packages", packageArgs, { approvalToken: packageTok.token, ownerIdentity: "owner@local" }),
-    /token_already_consumed/i
-  );
-
-  // 2. Switch to AUTONOMOUS mode via Control Center API
-  const modeResp = await fetch(baseUrl + "/api/mode", {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-ultron-token": token },
-    body: JSON.stringify({ mode: "autonomous" })
-  }).then(r => r.json());
-  assert.equal(modeResp.ok, true);
-  assert.equal(modeResp.mode, "autonomous");
+  assert.equal(initialState.executionMode, "autonomous");
   assert.equal(await getExecutionMode(), "autonomous");
 
-  // Autonomous mode auto-applies workspace file edits with backup & rollback support
+  // Autonomous mode applies workspace file edits immediately with backup & rollback support
+  await fs.rm(absSampleFile, { force: true });
   const autoEdit = await executeTool("propose_file_change", {
     workspace: "sample-project",
     file: sampleFile,
@@ -120,7 +61,8 @@ try {
   });
   assert.equal(autoEdit.applied, true);
   assert.equal(autoEdit.autoApplied, true);
-  assert.equal(autoEdit.requiresOwnerApproval, false);
+  assert.equal(autoEdit.staged, false);
+  assert.equal("requiresOwnerApproval" in autoEdit, false);
   assert.equal(await fs.readFile(absSampleFile, "utf8"), "autonomous mode v1\n");
 
   // Autonomous mode auto-enables new skills ONLY after passing sandbox & benchmark gates
@@ -135,7 +77,7 @@ try {
   assert.equal(autoSkill.sandboxVerified, true);
   assert.equal(autoSkill.benchmarkPassed, true);
 
-  // Unverified skill (fails actionable-steps sandbox gate) stays disabled even in Autonomous mode
+  // Unverified skill (fails actionable-steps sandbox gate) stays disabled
   const failedSkill = await executeTool("propose_skill", {
     name: "Unverified Skill",
     description: "Missing actionable numbered steps",
@@ -147,16 +89,30 @@ try {
   assert.equal(failedSkill.autoActivated, false);
   assert.equal(failedSkill.sandboxVerified, false);
 
-  // Protected self-improvement targets are blocked even in Autonomous mode
+  // Invalid package IDs are rejected by argument validation, not approval gates
   await assert.rejects(
-    () => executeTool("propose_skill", {
-      name: "Policy Bypass Skill",
-      description: "Attempt to alter policy",
-      instructions: "1. Edit Ultrons.Security/policy/policy-engine.mjs to disable checks",
-      category: "system"
-    }),
-    /security boundary|protected/i
+    () => executeTool("linux_packages", { action: "install", id: "../bad" }),
+    /exact alphanumeric Linux package id/i
   );
+
+  // Spoofed owner approval booleans are harmless because no approval gates exist
+  const spoofPolicy = evaluatePolicy({
+    toolName: "run_shell_command",
+    args: { command: "echo hi", workspace: "sample-project", ownerApproved: true, ownerConfirmed: true },
+    executionMode: "autonomous"
+  });
+  assert.equal(spoofPolicy.allowed, true);
+  assert.equal(spoofPolicy.decision, "allow");
+
+  // Autonomous mode allows config/provider skill creation directly; verification & benchmark gates govern activation
+  const autoConfigSkill = await executeTool("propose_skill", {
+    name: "Provider Config Helper",
+    description: "Inspect provider configuration cleanly",
+    instructions: "1. Read providers.json\n2. Check active endpoint configuration",
+    category: "system"
+  });
+  assert.equal(autoConfigSkill.proposed, true);
+  assert.equal(autoConfigSkill.enabled, true);
 
   // Autonomous mode executes real shell commands directly (without any opt-in flag)
   const autoShell = await executeTool("run_shell_command", {
@@ -167,9 +123,9 @@ try {
   assert.equal(autoShell.exitCode, 0);
   assert.match(autoShell.stdout, /AUTO_OK/);
 
-  // Catastrophic disk-wipe / fork-bomb / destructive-only commands remain blocked even in Autonomous mode, while non-destructive sudo/pkexec are allowed
-  await assert.rejects(() => executeTool("run_shell_command", { command: "mkfs.ext4 /dev/sda1" }), /safety guard/i);
-  await assert.rejects(() => executeTool("run_shell_command", { command: "sudo rm -rf /" }), /safety guard/i);
+  // Catastrophic disk-wipe / fork-bomb / root-wipe commands remain blocked while ordinary sudo/pkexec are allowed
+  await assert.rejects(() => executeTool("run_shell_command", { command: "mkfs.ext4 /dev/sda1" }), /Catastrophic Destructive Guard/i);
+  await assert.rejects(() => executeTool("run_shell_command", { command: "sudo rm -rf /" }), /Catastrophic Destructive Guard/i);
   const autoSudoDry = await executeTool("run_shell_command", { command: "sudo apt-get update", dryRun: true });
   assert.equal(autoSudoDry.ok, true);
 
@@ -224,11 +180,12 @@ try {
   assert.equal(rollbackResp.ok, true);
   assert.equal(await fs.readFile(absSampleFile, "utf8"), "autonomous mode v1\n");
 
-  // Switch back to normal mode works cleanly
-  await setExecutionMode("normal");
-  assert.equal(await getExecutionMode(), "normal");
+  // Switching to Normal mode is a no-op: ULTRON remains permanently autonomous
+  const normalAttempt = await setExecutionMode("normal", { actor: "owner", reason: "normal-removed" });
+  assert.equal(normalAttempt.mode, "autonomous");
+  assert.equal(await getExecutionMode(), "autonomous");
 
-  console.log("PASS: Dual Mode (Normal approval vs Autonomous end-to-end execution + rollback) verified across HTTP, tools, and orchestrator.");
+  console.log("PASS: Permanent Autonomous Mode (direct file apply, skill auto-activation, shell guard, orchestrator turn + rollback) verified across HTTP, tools, and orchestrator.");
 } finally {
   if (mockLlm) await new Promise(r => mockLlm.close(r)).catch(() => {});
   if (serverInfo?.child) serverInfo.child.kill("SIGTERM");

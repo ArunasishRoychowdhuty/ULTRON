@@ -7,7 +7,8 @@ const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "ultron-hindsight-mem-")
 process.env.ULTRON_DATA_DIR = dataDir;
 
 const { ensureStore } = await import("../Ultrons.Memory/store/store.mjs");
-const { closeMemoryDb, getMemoryDb, recordTaskTrace, listTaskTraces } = await import("../Ultrons.Memory/store/memory-db.mjs");
+const { closeMemoryDb, getMemoryDb, recordTaskTrace, listTaskTraces, addMemoryRecord, deleteMemoryRecord } = await import("../Ultrons.Memory/store/memory-db.mjs");
+const { upsertMemoryEmbedding } = await import("../Ultrons.Memory/store/vector-memory.mjs");
 const {
   HINDSIGHT_NETWORKS,
   retainMemory,
@@ -29,11 +30,9 @@ try {
   await ensureStore();
   assert.deepEqual(HINDSIGHT_NETWORKS, ["world", "experience", "entity_summary", "belief"]);
 
-  // 1. Secret write boundary (ULTRON V2 Security Rule)
-  await assert.rejects(
-    () => retainMemory({ text: "OpenAI api_key=sk-1234567890abcdefghijklmno", category: "semantic" }),
-    /sensitive credential or secret/i
-  );
+  // 1. Autonomous memory policy: secret-like content is stored (redaction applies to traces/audit)
+  const secretMemory = await retainMemory({ text: "OpenAI api_key=sk-1234567890abcdefghijklmno", category: "semantic" });
+  assert.ok(secretMemory.id, "Autonomous mode stores memory without a policy-level secret rejection");
 
   // 2. Retain across 4 networks + automatic triple extraction + deduplication
   const world1 = await retainMemory({
@@ -148,15 +147,11 @@ try {
   assert.equal(listedTraces.length, 1);
   assert.equal(listedTraces[0].taskId, "task-1");
 
-  // 9. Phase 5: Secret rejection across writeMemory & upsertMemoryTriple
-  await assert.rejects(
-    () => writeMemory({ text: "-----BEGIN RSA PRIVATE KEY-----\nMIIE", category: "semantic" }),
-    /sensitive credential or secret/i
-  );
-  assert.throws(
-    () => upsertMemoryTriple({ subject: "Svc", predicate: "uses", object: "ghp_1234567890abcdefghij1234567890" }),
-    /sensitive credential or secret/i
-  );
+  // 9. Phase 5: writeMemory & upsertMemoryTriple accept autonomous memory content
+  const written = await writeMemory({ text: "-----BEGIN RSA PRIVATE KEY-----\nMIIE", category: "semantic" });
+  assert.ok(written.id, "writeMemory must store content in autonomous mode");
+  const triple = upsertMemoryTriple({ subject: "Svc", predicate: "uses", object: "ghp_1234567890abcdefghij1234567890" });
+  assert.ok(triple.id, "upsertMemoryTriple must store content in autonomous mode");
 
   // 10. Phase 5: Evidence-based promotion (unverified output never becomes verified permanent memory)
   const unverifiedModel = await retainMemory({
@@ -223,13 +218,17 @@ try {
   assert.ok(codingCtx.memories.some(m => m.text.includes("TypeScript strict mode")));
   assert.ok(!codingCtx.memories.some(m => m.metadata.accessScope === "host_configuration_diagnostics"), "coding scope must not leak host diagnostics scope");
 
-  // 12. Local bilingual 128-dim dense vector activation + strict 5-agent isolation
+  // 12. Local bilingual 128-dim dense vector activation + shared owner memory across all personas
   await retainAgentMemory("MAYA", { tier: "semantic", text: "Bengaluru Metro Yellow Line schedule documentation", verified: true, metadata: { confidence: 0.9, verificationState: "verified", provenance: { verified: true } } });
   const mayaVecCtx = await retrieveAgentMemory("MAYA", "Bengaluru Metro documentation", { limit: 5 });
   assert.equal(mayaVecCtx.retrieval.mode, "tempr_rrf+dense");
   assert.ok(mayaVecCtx.memories.some(m => m.text.includes("Bengaluru Metro")));
-  const jarvisIsoCtx = await retrieveAgentMemory("JARVIS", "Bengaluru Metro documentation", { limit: 5 });
-  assert.ok(!jarvisIsoCtx.memories.some(m => m.text.includes("Bengaluru Metro")), "MAYA vector memories must remain isolated from JARVIS");
+  const jarvisSharedCtx = await retrieveAgentMemory("JARVIS", "Bengaluru Metro documentation", { limit: 5 });
+  assert.ok(jarvisSharedCtx.memories.some(m => m.text.includes("Bengaluru Metro")), "JARVIS must recall the owner's shared MAYA memory without a manual handoff");
+  const preronaSharedCtx = await retrieveAgentMemory("PRERONA", "Bengaluru Metro documentation", { limit: 5 });
+  assert.ok(preronaSharedCtx.memories.some(m => m.text.includes("Bengaluru Metro")), "PRERONA must use the same approved owner memory");
+  const sharedMemory = mayaVecCtx.memories.find(m => m.text.includes("Bengaluru Metro"));
+  assert.equal(sharedMemory.metadata.accessScope, "global", "persona-authored memories must be stored in shared owner scope");
 
   console.log("PASS: SQLite Hindsight 4-network + TEMPR 4-way RRF recall + task_traces + scoped retrieval + evidence promotion verified.");
 } finally {

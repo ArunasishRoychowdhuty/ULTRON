@@ -1,0 +1,1 @@
+{"nodes": [{"id": "pkg_ultron_fast", "label": "ultron_fast", "file_type": "code", "type": "package", "ecosystem": "cargo", "source_file": "Ultrons.Execution/engines/native-fast/Cargo.toml", "source_location": "L1", "version": "0.1.0"}], "edges": []}

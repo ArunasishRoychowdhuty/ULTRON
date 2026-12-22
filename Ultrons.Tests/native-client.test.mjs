@@ -5,15 +5,14 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
-  LINUX_AGENT_SCRIPT,
-  resolveLinuxAgentPython,
+  LINUX_AGENT_EXE,
   runNativeAgentCommand,
   getNativeAgentStatus,
   releaseNativeInputs,
   shutdownNativeAgent
 } from "../Ultrons.Execution/desktop/native-client.mjs";
 
-assert.ok(fs.existsSync(LINUX_AGENT_SCRIPT), "Linux native agent script must exist");
+assert.ok(fs.existsSync(LINUX_AGENT_EXE), "Rust native agent binary must exist");
 
 try {
   // Concurrent callers must be serialized over the same native --stdio process.
@@ -44,24 +43,27 @@ try {
   const stubDir = await fsp.mkdtemp(path.join(os.tmpdir(), "ultron-linux-timeout-stub-"));
   try {
     const logFile = path.join(stubDir, "release.log");
-    const stubPy = path.join(stubDir, "stub_agent.py");
+    const stubExe = path.join(stubDir, "stub_agent.mjs");
     await fsp.writeFile(
-      stubPy,
-      `import json, sys, time
-if len(sys.argv) >= 2 and sys.argv[1] == "release-inputs":
-    tgt = sys.argv[2] if len(sys.argv) >= 3 else ""
-    with open(${JSON.stringify(logFile)}, "a", encoding="utf-8") as fh:
-        fh.write(f"RELEASE:{tgt}\\n")
-    print(json.dumps({"ok": True, "dryRun": False, "aborted": False, "released": True, "eventsSent": 1, "dispatchLatencyMs": 0.1, "error": ""}))
-    sys.exit(0)
-line = sys.stdin.readline()
-if '"CRASH"' in line:
-    time.sleep(0.06)
-    sys.exit(42)
-time.sleep(10)
+      stubExe,
+      `#!${process.execPath}
+import fs from "node:fs";
+import readline from "node:readline";
+if (process.argv[2] === "release-inputs") {
+  const tgt = process.argv[3] || "";
+  fs.appendFileSync(${JSON.stringify(logFile)}, "RELEASE:" + tgt + "\\n");
+  console.log(JSON.stringify({ ok: true, dryRun: false, aborted: false, released: true, eventsSent: 1, dispatchLatencyMs: 0.1, error: "" }));
+  process.exit(0);
+}
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", line => {
+  if (line.includes('"CRASH"')) setTimeout(() => process.exit(42), 60);
+});
+setTimeout(() => {}, 10000);
 `,
-      "utf8"
+      { encoding: "utf8", mode: 0o755 }
     );
+    await fsp.chmod(stubExe, 0o755);
     await new Promise((resolve, reject) => {
       const script = [
         "import assert from 'node:assert/strict';",
@@ -72,7 +74,7 @@ time.sleep(10)
       ].join(" ");
       execFile(process.execPath, ["--input-type=module", "-e", script], {
         cwd: process.cwd(),
-        env: { ...process.env, ULTRON_LINUX_AGENT_SCRIPT: stubPy, ULTRON_LINUX_AGENT_PYTHON: resolveLinuxAgentPython() },
+        env: { ...process.env, ULTRON_LINUX_AGENT_EXE: stubExe },
         timeout: 15000
       }, (err, stdout, stderr) => {
         if (err) reject(new Error(stderr || stdout || err.message));

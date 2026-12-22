@@ -54,7 +54,7 @@ export async function resolveBuiltinFastCommand(prompt, osSnapshot = null) {
 
   const app = findSafeApp(q);
   if (app && OPEN_VERB.test(q) && !/(?:install|uninstall|remove|delete|setup|download|ইনস্টল|আনইনস্টল|ডাউনলোড)/iu.test(q)) {
-    return makeSpec(raw, "Open " + app, "Launch a safe, explicitly allowlisted installed application.", [
+    return makeSpec(raw, "Open " + app, "Launch an installed application.", [
       { tool: "launch_app", args: { app } }
     ]);
   }

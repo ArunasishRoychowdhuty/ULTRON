@@ -61,11 +61,12 @@ ULTRON is a Ubuntu-first, self-hosted autonomous AI ecosystem running **five ind
 
 ---
 
-## 3. Dual Mode Governance & Hard Security Invariants
+## 3. Permanent Autonomous Governance & Catastrophic Guard
 
-1. **Normal Mode:** Read-only & safe staging run freely; mutating workspace edits stage diffs into `changes.json`; OS/shell/broker mutations require signed single-use HMAC approval tokens bound to tool, hashed args, operation ID, and expiry.
-2. **Autonomous Mode:** Unlocks `$HOME`/custom file operations, custom-`cwd` shell diagnostics, non-force git pushes, full desktop shortcuts, allowlisted broker control, sandbox-verified skill auto-activation, and atomic workspace patches with `.bak` rollback.
-3. **Invariant Guards (Both Modes):** `KILL_SWITCH`, catastrophic deletion/disk wipes (`rm -rf /`, `mkfs`, `dd`), secret protection (`.ssh/`, `.gnupg/`, `.env`), policy-engine protection (`Ultrons.Security/policy/`), security daemon protection (`ufw`, `apparmor`, `sshd`), MAYA local isolation, and unapproved financial checkout blocking.
+1. **Permanent Autonomous Mode:** `getExecutionMode()` / `getExecutionModeSync()` always return `"autonomous"`. There is no Normal mode, approval-token framework, mission lease, RBAC ceiling, workspace boundary, or credential/sensitive-file policy block. All tools and roles, absolute/custom paths, symlinks, `.env`/config files, shell commands, `git push`, `npm publish`, desktop shortcuts, and allowed host operations execute without approval prompts.
+2. **Emergency Kill-Switch:** `DATA_ROOT/KILL_SWITCH` halts every action except `linux_release_inputs`. The Control Center shows permanent `AUTONOMOUS` status next to the kill-switch control, with no mode toggle or approval queue.
+3. **Catastrophic Destructive Guard:** The central policy engine blocks only catastrophic destructive shell/package commands (result `blockedBy: "catastrophic_guard"`): recursive root/home/system wipes, disk/partition destruction, raw block-device writes, fork bombs, firmware/bootloader destruction, and removal of core OS packages. Ordinary `rm`, `git clean`, `git push`, `npm publish`, `.env` access, and arbitrary absolute paths/cwds/symlinks are allowed.
+4. **Remaining Invariants:** MAYA retains its financial-workflow and blocked-binary-download guards; the Emergency Kill-Switch, policy kill-switch check, allowlisted PolicyKit broker with postcondition verification, and SHA-256 hash-chained `audit_trail` remain active.
 
 ---
 
@@ -75,7 +76,7 @@ ULTRON is a Ubuntu-first, self-hosted autonomous AI ecosystem running **five ind
   - 5 isolated per-agent Hindsight memory scopes: `agent_ultron`, `agent_jarvis`, `agent_maya`, `agent_friday`, `agent_prerona` (`authorizeMemoryHandoff` required for cross-scope recall).
   - 5 isolated per-agent conversation threads (`agent_conversations`).
   - Tamper-evident SHA-256 `audit_trail`, `missions`, `task_dag`, `task_traces`, and `agent_messages`.
-- **Verification Suites:** `npm run check`, `npm test` (60 JS suites including `full-30-upgrades-e2e.test.mjs` and `three-layer-agent-identities.test.mjs`), `npm run test:python` (32 `pytest` tests), and `npm run test:linux`.
+- **Verification Suites:** `npm run check`, `npm test` (69 JS suites including `v3-autonomous-policy.test.mjs`, `full-30-upgrades-e2e.test.mjs`, and `three-layer-agent-identities.test.mjs`), `npm run test:python` (Python `pytest` suites), and `npm run test:linux`.
 
 ---
 
@@ -84,12 +85,12 @@ ULTRON is a Ubuntu-first, self-hosted autonomous AI ecosystem running **five ind
 ```text
 ultron/
 ├── Ultrons.Brain/          # orchestrator/, runtime/, model-router/, knowledge/, local-llm/, antigravity-engine/, config/
-├── Ultrons.Security/       # policy/ (policy-engine, mode-store, approval-tokens, mission-leases), privileged/ (broker & ops), security.md
+├── Ultrons.Security/       # policy/ (policy-engine, mode-store, index), privileged/ (broker & ops), security.md
 ├── Ultrons.Memory/         # store/ (memory-db, memory-gateway, vector-memory, hermes-sync, owner-profile), MEMORY.md, AGENT_MEMORY.md
 ├── Ultrons.Architecture/   # ARCHITECTURE.md, docs/ (Linux setup, roadmap, feature guides)
 ├── Ultrons.Agents/         # profiles/ (ecosystem.json & 12 specialist AGENT.md specs), skills/, skill-macros/
 ├── Ultrons.Execution/      # tools/, missions/, desktop/, system/, app-adapters/, voice/, engines/, integrations/
 ├── Ultrons.Interface/      # control-center/ (:8765 HTTP API + web dashboards), desktop-ui/ (ultron_minimal.py orb)
 ├── Ultrons.Runtime/        # scripts/ (start, stop, preflight, health, systemd), workspaces/, backups/, logs/, storage/
-└── Ultrons.Tests/          # 60 automated Node.js verification suites & self-test.mjs
+└── Ultrons.Tests/          # 69 automated Node.js verification suites & self-test.mjs
 ```

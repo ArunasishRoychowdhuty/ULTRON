@@ -59,6 +59,7 @@ export class TaskDispatcher {
     const timeoutMs = Math.max(500, Number(taskSpec.timeoutMs || this.defaultTimeoutMs));
 
     return new Promise((resolve, reject) => {
+      const controller = new AbortController();
       const item = {
         id,
         agentId,
@@ -67,6 +68,7 @@ export class TaskDispatcher {
         priority,
         timeoutMs,
         signal: taskSpec.signal || null,
+        controller,
         artifactKey: String(taskSpec.artifactKey || id),
         manageRuntime: taskSpec.manageRuntime !== false,
         handler,
@@ -103,12 +105,22 @@ export class TaskDispatcher {
       if (item.missionId === mId) {
         count++;
         this.stats.cancelled++;
+        item.controller?.abort(new Error(`Task '${item.id}' cancelled for mission ${mId}.`));
         item.reject(new Error(`Task '${item.id}' cancelled for mission ${mId}.`));
       } else {
         remaining.push(item);
       }
     }
     this.pending = remaining;
+    for (const [id, active] of this.active.entries()) {
+      if (active.missionId !== mId) continue;
+      const item = active.item;
+      if (!item) continue;
+      count++;
+      this.stats.cancelled++;
+      item.controller?.abort(new Error(`Task '${item.id}' cancelled for mission ${mId}.`));
+      void id;
+    }
     return count;
   }
 
@@ -123,6 +135,7 @@ export class TaskDispatcher {
     const startedMs = Date.now();
     this.active.set(item.id, {
       id: item.id,
+      item,
       agentId: item.agentId,
       missionId: item.missionId,
       title: item.title,
@@ -144,12 +157,29 @@ export class TaskDispatcher {
     });
 
     let timer = null;
+    let externalAbortHandler = null;
     try {
       if (item.signal?.aborted) {
+        item.controller.abort(item.signal.reason || new Error(`Task '${item.id}' aborted before start.`));
         throw new Error(`Task '${item.id}' aborted before start.`);
       }
+      const abortPromise = new Promise((_, rej) => {
+        if (!item.signal) return;
+        externalAbortHandler = () => {
+          const reason = item.signal.reason instanceof Error
+            ? item.signal.reason
+            : new Error(`Task '${item.id}' aborted.`);
+          item.controller.abort(reason);
+          rej(reason);
+        };
+        item.signal.addEventListener("abort", externalAbortHandler, { once: true });
+      });
       const timeoutPromise = new Promise((_, rej) => {
-        timer = setTimeout(() => rej(new Error(`Task '${item.id}' timed out after ${item.timeoutMs}ms.`)), item.timeoutMs);
+        timer = setTimeout(() => {
+          const timeoutError = new Error(`Task '${item.id}' timed out after ${item.timeoutMs}ms.`);
+          item.controller.abort(timeoutError);
+          rej(timeoutError);
+        }, item.timeoutMs);
         timer.unref?.();
       });
       const result = await Promise.race([
@@ -157,10 +187,12 @@ export class TaskDispatcher {
           taskId: item.id,
           agentId: item.agentId,
           missionId: item.missionId,
+          signal: item.controller.signal,
           getArtifacts: (key = null) => getMissionArtifacts(item.missionId, key),
           saveArtifact: (key, data, summary = "") => storeMissionArtifact(item.missionId, key, data, { sourceAgent: item.agentId, summary })
         })),
-        timeoutPromise
+        timeoutPromise,
+        abortPromise
       ]);
 
       if (item.missionId && result !== undefined) {
@@ -219,6 +251,7 @@ export class TaskDispatcher {
       item.reject(err);
     } finally {
       if (timer) clearTimeout(timer);
+      if (externalAbortHandler && item.signal) item.signal.removeEventListener("abort", externalAbortHandler);
       this.active.delete(item.id);
       this.#pump();
     }

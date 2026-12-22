@@ -16,7 +16,7 @@ import { getBrainRuntimeStatus } from "./brain-queue.mjs";
 import { listV2SpecialistAgents } from "../orchestrator/agent-handoff.mjs";
 import { loadAgentRegistry } from "../orchestrator/agent-registry.mjs";
 import { resumePersistedMission } from "../orchestrator/agents.mjs";
-import { getExecutionModeSync, isKillSwitchActiveSync } from "../../Ultrons.Security/policy/mode-store.mjs";
+import { isKillSwitchActiveSync } from "../../Ultrons.Security/policy/mode-store.mjs";
 import { getMemoryGatewayStatus } from "../../Ultrons.Memory/store/memory-gateway.mjs";
 import { emitEcosystemEvent, publishAgentMessage } from "./agent-event-bus.mjs";
 import { agentRuntimeManager } from "./agent-runtime-manager.mjs";
@@ -147,7 +147,7 @@ export async function captureRuntimeHealthSnapshot({ probeNative = false, probeP
     registryStatus.error = err?.message || String(err);
   }
 
-  const executionMode = getExecutionModeSync();
+  const executionMode = "autonomous";
   const brokerStatus = await getPrivilegedBrokerStatus().catch(e => ({ installed: false, connected: false, error: e.message }));
   lastBrokerStatus = brokerStatus;
   const brainQueueStatus = getBrainRuntimeStatus();
@@ -166,7 +166,7 @@ export async function captureRuntimeHealthSnapshot({ probeNative = false, probeP
   const companion = getDesktopCompanionStatus();
   const providers = await getProviderReadiness({ probeLocal: Boolean(probeProviders), timeoutMs: 1200 }).catch(() => getPublicProviderConfig().catch(() => ({})));
   const missions = listMissions(20);
-  const needsReconciliation = missions.filter(m => m.status === "reconciliation_required").length;
+  const interruptedMissions = missions.filter(m => m.status === "interrupted" || m.status === "reconciliation_required").length;
 
   const modelConfigured = Boolean(providers?.cloud?.configured || providers?.local?.configured);
   const localSelected = providers?.mode === "local" || (providers?.mode === "hybrid" && providers?.local?.configured && !providers?.cloud?.configured);
@@ -185,7 +185,6 @@ export async function captureRuntimeHealthSnapshot({ probeNative = false, probeP
   if (localOversized) issues.push("configured_local_model_exceeds_ram_profile");
   if (!nativeReady) issues.push("native_agent_not_built");
   if (nativeMetrics && nativeMetrics.ok === false) issues.push("native_agent_probe_failed");
-  if (needsReconciliation > 0) issues.push("missions_pending_reconciliation");
   if (memoryPressure) issues.push("memory_pressure");
   if (diskLow) issues.push("low_disk_space");
 
@@ -193,7 +192,7 @@ export async function captureRuntimeHealthSnapshot({ probeNative = false, probeP
     ? "halted_by_kill_switch"
     : (!auditChain.valid || !modelConfigured || localUnreachable || localMissingModel)
       ? "blocked"
-      : (localOversized || !nativeReady || (nativeMetrics && nativeMetrics.ok === false) || needsReconciliation > 0 || memoryPressure || diskLow)
+      : (localOversized || !nativeReady || (nativeMetrics && nativeMetrics.ok === false) || memoryPressure || diskLow)
         ? "degraded"
         : "ready";
 
@@ -231,7 +230,7 @@ export async function captureRuntimeHealthSnapshot({ probeNative = false, probeP
     nativeAgentRunning: Boolean(nativeStatus?.processRunning),
     nativeMetricsOk: nativeMetrics ? nativeMetrics.ok !== false : null,
     desktopCompanionRunning: Boolean(companion?.running),
-    needsReconciliation,
+    interruptedMissions,
     issues
   };
 
@@ -275,7 +274,7 @@ export async function captureRuntimeHealthSnapshot({ probeNative = false, probeP
     killSwitch,
     auditChain,
     nativeAgent: nativeStatus,
-    needsReconciliation,
+    interruptedMissions,
     startupSummary,
     createdAt: now
   };
@@ -371,9 +370,8 @@ export async function runStartupLifecycle({ probeNative = true, probes = {}, pro
 
   // Stage 4: Load Global Configuration
   await runStage(4, async () => {
-    const mode = getExecutionModeSync();
     loadAgentRegistry();
-    return { detail: `Policy mode=${mode}, constitution & 12-role registry loaded` };
+    return { detail: "Policy mode=autonomous, constitution & 12-role registry loaded" };
   });
 
   // Stage 5: Load Agent Configurations
@@ -461,16 +459,16 @@ export async function runStartupLifecycle({ probeNative = true, probes = {}, pro
   // Stage 14: Activate Mission Controller
   await runStage(14, async () => {
     reconciledMissions = await reconcileInterruptedMissionsOnStartup().catch(() => []);
-    if (autoResumeAutonomous !== false && getExecutionModeSync() === "autonomous" && !isKillSwitchActiveSync()) {
-      const resumable = listMissions({ limit: 15 }).filter(m =>
-        m && m.mode === "autonomous" && m.status === "interrupted" && String(m.id || "").startsWith("eco-")
+    if (autoResumeAutonomous !== false && !isKillSwitchActiveSync()) {
+      const resumable = listMissions({ limit: 30 }).filter(m =>
+        m && m.mode !== "read_only" && (m.status === "interrupted" || m.status === "reconciliation_required")
       );
-      for (const m of resumable.slice(0, 3)) {
+      for (const m of resumable) {
         resumePersistedMission(m.id).catch(() => {});
       }
     }
     systemGraph = await refreshSystemGraphIfChanged().catch(err => ({ error: err.message }));
-    return { detail: `Mission controller active (reconciled ${reconciledMissions.length} interrupted mission(s))` };
+    return { detail: `Mission controller active (recovered ${reconciledMissions.length} interrupted mission(s))` };
   });
 
   // Stage 15: Publish System Readiness
@@ -527,7 +525,7 @@ export async function runStartupLifecycle({ probeNative = true, probes = {}, pro
   };
 
   if (reconciledMissions.length) {
-    await logEvent("recovery", `Reconciled ${reconciledMissions.length} interrupted mission(s) from previous session`, {
+    await logEvent("recovery", `Recovered ${reconciledMissions.length} interrupted mission(s) from previous session`, {
       reconciledMissions
     }).catch(() => {});
   }
@@ -584,7 +582,7 @@ export function getV2ArchitectureStatus() {
     };
   } catch { /* ignore */ }
   const audit = verifyAuditChain();
-  const policyMode = getExecutionModeSync();
+  const policyMode = "autonomous";
   const killSwitchActive = fsSync.existsSync(path.join(DATA_ROOT, "KILL_SWITCH"));
   const specialists = listV2SpecialistAgents();
 

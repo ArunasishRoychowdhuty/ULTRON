@@ -401,7 +401,7 @@ try {
     assert.equal(taskRes.proposals.length, 1);
     assert.equal(taskRes.proposals[0].file, proposalFile);
     const changes = await readJson("changes.json", { items: [] });
-    assert.equal(changes.items.find(x => x.id === taskRes.proposals[0].id)?.status, "pending");
+    assert.equal(changes.items.find(x => x.id === taskRes.proposals[0].id)?.status, "approved");
   } finally {
     localPipelineSrv.server.close();
   }

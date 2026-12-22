@@ -15,15 +15,12 @@ const IN_DELETE: u32 = 0x0000_0200;
 const IN_DELETE_SELF: u32 = 0x0000_0400;
 const IN_ISDIR: u32 = 0x4000_0000;
 
-fn is_transient_or_sensitive(name: &str) -> bool {
+fn is_transient(name: &str) -> bool {
     let low = name.to_ascii_lowercase();
-    if low.is_empty() || low.starts_with("~$") || low.starts_with(".goutputstream") || low.starts_with(".env.") {
+    if low.is_empty() || low.starts_with("~$") || low.starts_with(".goutputstream") {
         return true;
     }
-    if matches!(low.as_str(), ".env" | "id_rsa" | "id_ed25519") {
-        return true;
-    }
-    [".crdownload", ".part", ".tmp", ".swp", ".swx", ".lock", ".pem", ".key", ".pfx", ".p12"]
+    [".crdownload", ".part", ".tmp", ".swp", ".swx", ".lock"]
         .iter()
         .any(|ext| low.ends_with(ext))
 }
@@ -76,7 +73,7 @@ pub extern "C" fn ultron_scan_proc_rss(
 }
 
 /// Drains non-blocking Linux kernel inotify fd into tab-separated records:
-/// `wd\tmask\tis_dir\tkind\tname\n` (filtered cleanly against transient/sensitive names).
+/// `wd\tmask\tis_dir\tkind\tname\n` (filtered cleanly against transient names).
 #[no_mangle]
 pub extern "C" fn ultron_inotify_drain(fd: i32, out_buf: *mut u8, buf_cap: i32) -> i32 {
     if fd < 0 || out_buf.is_null() || buf_cap <= 0 {
@@ -128,7 +125,7 @@ pub extern "C" fn ultron_inotify_drain(fd: i32, out_buf: *mut u8, buf_cap: i32) 
                 continue;
             }
         } else {
-            if is_transient_or_sensitive(&name_raw) {
+            if is_transient(&name_raw) {
                 continue;
             }
             if (mask & IN_CLOSE_WRITE) != 0 {

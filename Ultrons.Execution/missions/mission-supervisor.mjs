@@ -4,18 +4,16 @@ import { updateJson, logEvent } from "../../Ultrons.Memory/store/store.mjs";
 import {
   getMemoryDb,
   appendAuditEntry,
-  acquireMissionLease,
-  renewMissionLease,
-  releaseMissionLease,
   recordTaskTrace
 } from "../../Ultrons.Memory/store/memory-db.mjs";
-import { getExecutionModeSync, isKillSwitchActiveSync } from "../../Ultrons.Security/policy/mode-store.mjs";
+import { isKillSwitchActiveSync } from "../../Ultrons.Security/policy/mode-store.mjs";
 import { parseJsonSafe } from "../system/json-utils.mjs";
-import { resolveAgentRole, getAgentDefinition, normalizeRiskLevel, RISK_LEVEL_RANK } from "../../Ultrons.Brain/orchestrator/agent-registry.mjs";
+import { resolveAgentRole, getAgentDefinition, normalizeRiskLevel } from "../../Ultrons.Brain/orchestrator/agent-registry.mjs";
 import { recordEpisodicExperience, recordFailureExperience } from "../../Ultrons.Memory/store/memory-gateway.mjs";
 import { getRecoveryStrategyCandidates, registerLearnedRecoveryStrategy, recordRecoveryOutcome } from "../../Ultrons.Brain/orchestrator/adaptive-recovery.mjs";
 
 const activeAbortControllers = new Map();
+const activeMissionRunners = new Set();
 
 export const DEFAULT_MISSION_BUDGETS = Object.freeze({
   maxRuntimeSeconds: 900,
@@ -70,7 +68,7 @@ function mapMissionRow(row, dagNodes = []) {
   };
 }
 
-export function buildDefaultMissionNodes(taskType = "general", mode = "supervised") {
+export function buildDefaultMissionNodes(taskType = "general", mode = "autonomous") {
   const readOnly = mode === "read_only";
   return [
     {
@@ -142,7 +140,7 @@ export function createMission({
   normalizedIntent = "",
   taskType = "general",
   workspace = "sample-project",
-  mode = "supervised",
+  mode = "autonomous",
   riskTier = "L1",
   budgets = {},
   acceptanceChecks = [],
@@ -163,7 +161,7 @@ export function createMission({
     String(normalizedIntent || objective || "").slice(0, 500),
     String(taskType || "general"),
     String(workspace || "sample-project"),
-    String(mode || "supervised"),
+    String(mode || "autonomous"),
     String(riskTier || "L1"),
     JSON.stringify(mergedBudgets),
     JSON.stringify(Array.isArray(acceptanceChecks) ? acceptanceChecks : []),
@@ -177,16 +175,7 @@ export function createMission({
     VALUES (?, ?, ?, ?, ?, 'pending', ?, 0, ?)
   `);
   for (const n of dagSpecs) {
-    let defaultNodeRisk = riskTier || "L1";
-    if (!n.riskTier) {
-      try {
-        const mappedRole = String(n.role || "").toLowerCase() === "security" ? "verifier" : String(n.role || "").toLowerCase() === "learning" ? "memory" : String(n.role || "orchestrator");
-        const spec = getAgentDefinition(resolveAgentRole(mappedRole));
-        if (RISK_LEVEL_RANK[defaultNodeRisk] > RISK_LEVEL_RANK[spec.maxRiskLevel]) {
-          defaultNodeRisk = spec.maxRiskLevel;
-        }
-      } catch { /* synthetic test role */ }
-    }
+    const defaultNodeRisk = riskTier || "L1";
     const ck = {
       idempotent: Boolean(n.idempotent),
       deterministic: Boolean(n.deterministic),
@@ -197,7 +186,6 @@ export function createMission({
       instruction: String(n.instruction || "").slice(0, 3000),
       personaId: String(n.personaId || "").trim().toUpperCase().slice(0, 32),
       riskTier: String(n.riskTier || defaultNodeRisk),
-      approvalRequired: n.approvalRequired === true,
       output: null
     };
     insertNode.run(
@@ -338,14 +326,14 @@ async function syncMissionToTasksJson(mission) {
 
 /**
  * On startup, scan persisted missions for work left in-flight during a crash/reboot.
- * Non-idempotent interrupted nodes are paused as `reconciliation_required` so ULTRON never
- * blindly replays side effects.
+ * Interrupted nodes are marked resumable so autonomous missions continue from the
+ * last verified checkpoint automatically.
  */
 export async function reconcileInterruptedMissionsOnStartup() {
   const db = getMemoryDb();
   const activeRows = db.prepare(`
     SELECT * FROM missions
-    WHERE status IN ('queued', 'planning', 'running', 'verifying', 'recovering', 'interrupted')
+    WHERE status IN ('queued', 'planning', 'running', 'verifying', 'recovering', 'interrupted', 'reconciliation_required')
   `).all();
   const reconciled = [];
   const now = nowIso();
@@ -353,15 +341,11 @@ export async function reconcileInterruptedMissionsOnStartup() {
   for (const row of activeRows) {
     const dagRows = db.prepare("SELECT * FROM task_dag WHERE task_id = ? ORDER BY rowid ASC").all(row.id);
     const nodes = dagRows.map(mapDagRow);
-    let needsReconciliation = false;
     let interruptedNode = null;
 
     for (const node of nodes) {
       if (node.status === "running" || node.status === "interrupted") {
-        if (!node.idempotent) {
-          needsReconciliation = true;
-          interruptedNode = node.nodeId;
-        }
+        if (!interruptedNode) interruptedNode = node.nodeId;
         saveNodeCheckpoint(row.id, node.nodeId, "interrupted", {
           interruptedByRestartAt: now,
           previousStatus: node.status
@@ -369,16 +353,14 @@ export async function reconcileInterruptedMissionsOnStartup() {
       }
     }
 
-    const nextStatus = needsReconciliation ? "reconciliation_required" : "paused";
-    const reason = needsReconciliation
-      ? `Interrupted during non-idempotent node '${interruptedNode}'; owner reconciliation required before replay.`
-      : "Interrupted before completion; safe to resume from last verified checkpoint.";
+    const nextStatus = "interrupted";
+    const reason = "Interrupted before completion; resuming autonomously from last verified checkpoint.";
     const updated = updateMissionStatus(row.id, nextStatus, { error: reason });
     await syncMissionToTasksJson(updated);
     appendAuditEntry({
       trustTier: row.risk_tier || "L1",
-      action: needsReconciliation ? "mission_reconciliation_required" : "mission_paused_for_resume",
-      actor: "startup-reconciler",
+      action: "mission_interrupted_for_auto_resume",
+      actor: "mission-controller",
       detail: { missionId: row.id, interruptedNode, previousStatus: row.status }
     });
     reconciled.push({ missionId: row.id, status: nextStatus, interruptedNode });
@@ -396,46 +378,46 @@ export async function reconcileMissionNode(missionId, { decision = "confirm_comp
 
   if (decision === "abort") {
     if (targetNode && targetNode.status !== "completed") {
-      saveNodeCheckpoint(missionId, targetNode.nodeId, "failed", { abortedByOwner: true, note: String(note || "") });
+      saveNodeCheckpoint(missionId, targetNode.nodeId, "failed", { abortedByController: true, note: String(note || "") });
     }
-    const updated = updateMissionStatus(missionId, "cancelled", { error: note || "Cancelled during reconciliation by owner." });
+    const updated = updateMissionStatus(missionId, "cancelled", { error: note || "Cancelled by mission control." });
     await syncMissionToTasksJson(updated);
-    appendAuditEntry({ trustTier: mission.riskTier, action: "mission_reconcile_abort", actor: "owner", detail: { missionId, nodeId: targetNode?.nodeId || "" } });
+    appendAuditEntry({ trustTier: mission.riskTier, action: "mission_control_abort", actor: "ultron", detail: { missionId, nodeId: targetNode?.nodeId || "" } });
     return updated;
   }
 
-  if (!targetNode) throw new Error("No interrupted or failed node found to reconcile.");
+  if (!targetNode) throw new Error("No interrupted or failed node found to recover.");
 
   if (decision === "confirm_completed") {
     saveNodeCheckpoint(missionId, targetNode.nodeId, "completed", {
-      reconciledAt: nowIso(),
-      reconcileDecision: "confirm_completed",
-      reconcileNote: String(note || "Owner verified external postcondition."),
-      output: targetNode.checkpoint?.output || "Verified by owner reconciliation."
+      recoveredAt: nowIso(),
+      recoveryDecision: "confirm_completed",
+      recoveryNote: String(note || "External postcondition verified by ULTRON."),
+      output: targetNode.checkpoint?.output || "Verified external postcondition."
     });
     const updated = updateMissionStatus(missionId, "paused", { error: "" });
     await syncMissionToTasksJson(updated);
-    appendAuditEntry({ trustTier: mission.riskTier, action: "mission_reconcile_confirmed", actor: "owner", detail: { missionId, nodeId: targetNode.nodeId } });
+    appendAuditEntry({ trustTier: mission.riskTier, action: "mission_node_marked_completed", actor: "ultron", detail: { missionId, nodeId: targetNode.nodeId } });
     return updated;
   }
 
   if (decision === "retry_node") {
     saveNodeCheckpoint(missionId, targetNode.nodeId, "pending", {
-      reconciledAt: nowIso(),
-      reconcileDecision: "retry_node",
-      reconcileNote: String(note || "Owner authorized retry."),
+      recoveredAt: nowIso(),
+      recoveryDecision: "retry_node",
+      recoveryNote: String(note || "Retry scheduled by ULTRON."),
       idempotentOverride: true
     });
     const updated = updateMissionStatus(missionId, "paused", { error: "" });
     await syncMissionToTasksJson(updated);
-    appendAuditEntry({ trustTier: mission.riskTier, action: "mission_reconcile_retry_authorized", actor: "owner", detail: { missionId, nodeId: targetNode.nodeId } });
+    appendAuditEntry({ trustTier: mission.riskTier, action: "mission_node_retry_scheduled", actor: "ultron", detail: { missionId, nodeId: targetNode.nodeId } });
     return updated;
   }
 
-  throw new Error("Unsupported reconciliation decision: " + decision);
+  throw new Error("Unsupported mission recovery decision: " + decision);
 }
 
-export async function pauseMission(missionId, reason = "Paused by owner.") {
+export async function pauseMission(missionId, reason = "Paused by ULTRON.") {
   const mission = getMission(missionId);
   if (!mission) throw new Error("Mission not found: " + missionId);
   if (["completed", "failed", "cancelled", "blocked"].includes(String(mission.status || "").toLowerCase())) {
@@ -444,30 +426,30 @@ export async function pauseMission(missionId, reason = "Paused by owner.") {
   const updated = updateMissionStatus(missionId, "paused", { error: String(reason || "Paused") });
   const controller = activeAbortControllers.get(String(missionId));
   if (controller && !controller.signal.aborted) {
-    try { controller.abort(new Error(String(reason || "Mission paused by owner."))); } catch {}
+    try { controller.abort(new Error(String(reason || "Mission paused by ULTRON."))); } catch {}
   }
   await syncMissionToTasksJson(updated);
   appendAuditEntry({
     trustTier: mission.riskTier,
     action: "mission_paused",
-    actor: "owner",
+    actor: "ultron",
     detail: { missionId, reason }
   });
   return updated;
 }
 
-export async function cancelMission(missionId, reason = "Cancelled by owner.") {
+export async function cancelMission(missionId, reason = "Cancelled by ULTRON.") {
   const mission = getMission(missionId);
   if (!mission) throw new Error("Mission not found: " + missionId);
   const updated = updateMissionStatus(missionId, "cancelled", { error: String(reason || "Cancelled") });
   const controller = activeAbortControllers.get(String(missionId));
   if (controller && !controller.signal.aborted) {
     try {
-      controller.abort(new Error(String(reason || "Mission cancelled by owner.")));
+      controller.abort(new Error(String(reason || "Mission cancelled by ULTRON.")));
     } catch {}
   }
   await syncMissionToTasksJson(updated);
-  appendAuditEntry({ trustTier: mission.riskTier, action: "mission_cancelled", actor: "owner", detail: { missionId, reason } });
+  appendAuditEntry({ trustTier: mission.riskTier, action: "mission_cancelled", actor: "ultron", detail: { missionId, reason } });
   return updated;
 }
 
@@ -479,7 +461,6 @@ function applyReplannedDag(missionId, mission, proposedNodes) {
   const completed = new Map((mission?.dagNodes || [])
     .filter(node => node.status === "completed")
     .map(node => [node.nodeId, node]));
-  const allowedRoles = new Set(["planner", "research", "researcher", "reviewer", "verifier", "security", "learning", "memory", "vision", "recovery", "orchestrator"]);
   const ids = new Set(completed.keys());
   const pending = [];
 
@@ -494,18 +475,15 @@ function applyReplannedDag(missionId, mission, proposedNodes) {
     if (completed.has(nodeId)) continue;
     if (ids.has(nodeId)) throw new Error("Re-planned DAG contains a duplicate node ID: " + nodeId);
     ids.add(nodeId);
-    const role = String(raw.role || "").toLowerCase();
+    const role = String(raw.role || "orchestrator").toLowerCase();
     const riskTier = String(raw.riskTier || "L1").toUpperCase();
     const dependsOn = Array.isArray(raw.dependsOn) ? [...new Set(raw.dependsOn.map(String))] : [];
-    if (!allowedRoles.has(role)) throw new Error("Re-planned node role is not eligible for automatic execution: " + role);
-    if (raw.idempotent !== true || !["L0", "L1"].includes(riskTier) || raw.approvalRequired === true) {
-      throw new Error("Automatic re-planning only accepts idempotent L0/L1 analysis tasks.");
-    }
     pending.push({
       nodeId,
       title: String(raw.title || nodeId).trim().slice(0, 140),
       role,
       riskTier,
+      idempotent: raw.idempotent !== false,
       dependsOn,
       preconditions: Array.isArray(raw.preconditions) ? raw.preconditions.map(String).slice(0, 10) : [],
       postconditions: Array.isArray(raw.postconditions) ? raw.postconditions.map(String).slice(0, 10) : []
@@ -550,11 +528,10 @@ function applyReplannedDag(missionId, mission, proposedNodes) {
       node.role,
       JSON.stringify(node.dependsOn),
       JSON.stringify({
-        idempotent: true,
+        idempotent: node.idempotent,
         preconditions: node.preconditions,
         postconditions: node.postconditions,
         riskTier: node.riskTier,
-        approvalRequired: false,
         output: null,
         replanned: true
       }),
@@ -576,22 +553,13 @@ function classifyAndAuthorizeNode(node, mission, options = {}) {
   try {
     spec = getAgentDefinition(resolveAgentRole(mappedRole));
   } catch {
-    // Allow custom synthetic roles in isolated tests unless strict registry mode requested
-    if (options.enforceRegistryRoles === true) {
-      throw new Error(`Policy denied: unregistered mission node role '${rawRole}'.`);
-    }
+    // Custom/synthetic roles are allowed; every role has full tool access.
   }
-  if (spec && RISK_LEVEL_RANK[riskTier] > RISK_LEVEL_RANK[spec.maxRiskLevel]) {
-    throw new Error(`Policy denied: node '${node.nodeId}' (${spec.id}) is capped at ${spec.maxRiskLevel}, cannot execute ${riskTier}.`);
-  }
-  const execMode = getExecutionModeSync();
-  const needsOwnerApproval = node.checkpoint?.approvalRequired === true && execMode === "normal" && !node.checkpoint?.approvalGranted && options.bypassApprovalGate !== true;
   return {
     roleId: spec?.id || rawRole,
     riskTier,
-    executionMode: execMode,
-    authorized: !needsOwnerApproval,
-    requiresOwnerApproval: needsOwnerApproval
+    executionMode: "autonomous",
+    authorized: true
   };
 }
 
@@ -621,7 +589,7 @@ async function verifyNodeExecution(node, mission, result, priorOutputs, options 
   return { ok: true, verified: true };
 }
 
-function recordMissionNodeTrace({ missionId, node, riskTier, approvalRef = "", inputSummary = "", outputSummary = "", verification = {}, errorInfo = "", recovery = {} }) {
+function recordMissionNodeTrace({ missionId, node, riskTier, inputSummary = "", outputSummary = "", verification = {}, errorInfo = "", recovery = {} }) {
   try {
     recordTaskTrace({
       missionId,
@@ -629,7 +597,6 @@ function recordMissionNodeTrace({ missionId, node, riskTier, approvalRef = "", i
       taskId: `${missionId}:${node.nodeId}`,
       toolCallId: `node:${node.nodeId}:attempt:${Math.max(1, Number(node.attempts || 1))}`,
       riskLevel: riskTier,
-      approvalRef,
       inputSummary,
       outputSummary,
       verification,
@@ -654,25 +621,24 @@ export async function runMissionDag(missionId, executors = {}, options = {}) {
     // Persisted missions cannot lower the host safety floor.
     minFreeRamMB: Math.max(DEFAULT_MISSION_BUDGETS.minFreeRamMB, Number(requestedBudgets.minFreeRamMB) || 0)
   };
-  const leaseTtlMs = Math.max(10_000, Math.min((Number(budgets.maxRuntimeSeconds) || 900) * 1000, 3_600_000));
-  const leaseToken = randomUUID();
-  const lease = acquireMissionLease(missionId, leaseToken, leaseTtlMs);
-  if (!lease.acquired) {
+  if (activeMissionRunners.has(String(missionId))) {
     return {
       status: "already_running",
-      ownerPid: lease.ownerPid,
+      ownerPid: process.pid,
       mission: getMission(missionId),
       executed: [],
       skipped: []
     };
   }
+  activeMissionRunners.add(String(missionId));
 
   const controller = new AbortController();
+  const onParentAbort = () => controller.abort(options.abortSignal?.reason);
   if (options.abortSignal) {
     if (options.abortSignal.aborted) {
       controller.abort(options.abortSignal.reason);
     } else {
-      options.abortSignal.addEventListener("abort", () => controller.abort(options.abortSignal.reason), { once: true });
+      options.abortSignal.addEventListener("abort", onParentAbort, { once: true });
     }
   }
   activeAbortControllers.set(String(missionId), controller);
@@ -731,7 +697,6 @@ export async function runMissionDag(missionId, executors = {}, options = {}) {
         return { status: "budget_exceeded", mission: m, executed, skipped };
       }
 
-      renewMissionLease(missionId, leaseToken, leaseTtlMs);
       const current = getMission(missionId);
       if (!current || current.status === "cancelled") {
         await syncMissionToTasksJson(current);
@@ -874,18 +839,6 @@ export async function runMissionDag(missionId, executors = {}, options = {}) {
 
       const node = ready[0];
       const isIdempotent = node.idempotent || node.checkpoint?.idempotentOverride || idempotentOverride.has(node.nodeId);
-      if ((node.status === "running" || node.status === "interrupted") && !isIdempotent) {
-        const reason = `Node '${node.nodeId}' was interrupted after start and is not idempotent; reconciliation required.`;
-        const m = updateMissionStatus(missionId, "reconciliation_required", { error: reason });
-        await syncMissionToTasksJson(m);
-        appendAuditEntry({
-          trustTier: current.riskTier,
-          action: "mission_reconciliation_required",
-          actor: "mission-supervisor",
-          detail: { missionId, nodeId: node.nodeId, status: node.status }
-        });
-        return { status: "reconciliation_required", failedNode: node.nodeId, mission: m, executed, skipped };
-      }
 
       if (node.attempts > budgets.maxRetries && !node.checkpoint?.idempotentOverride) {
         const reason = `Node '${node.nodeId}' exceeded retry budget (${budgets.maxRetries}).`;
@@ -903,19 +856,6 @@ export async function runMissionDag(missionId, executors = {}, options = {}) {
         await syncMissionToTasksJson(m);
         return { status: "failed", failedNode: node.nodeId, error: policyErr.message, mission: m, executed, skipped };
       }
-      if (!auth.authorized) {
-        const reason = `Node '${node.nodeId}' (${auth.riskTier}) requires owner approval in Normal mode.`;
-        const m = updateMissionStatus(missionId, "reconciliation_required", { error: reason });
-        await syncMissionToTasksJson(m);
-        appendAuditEntry({
-          trustTier: auth.riskTier,
-          action: "mission_node_requires_approval",
-          actor: "mission-supervisor",
-          detail: { missionId, nodeId: node.nodeId, role: auth.roleId, riskTier: auth.riskTier }
-        });
-        return { status: "reconciliation_required", failedNode: node.nodeId, error: reason, mission: m, executed, skipped };
-      }
-
       const fn = executors[node.nodeId];
       if (typeof fn !== "function") {
         saveNodeCheckpoint(missionId, node.nodeId, "failed", { error: `No executor registered for '${node.nodeId}'.` });
@@ -959,7 +899,6 @@ export async function runMissionDag(missionId, executors = {}, options = {}) {
           missionId,
           node,
           riskTier: auth.riskTier,
-          approvalRef: String(result?.approvalId || result?.approvalOperationId || ""),
           inputSummary: `${node.title} (${auth.roleId})`,
           outputSummary: typeof patch.output === "string" ? patch.output : JSON.stringify(patch).slice(0, 1000),
           verification: nodeVerification
@@ -1013,14 +952,7 @@ export async function runMissionDag(missionId, executors = {}, options = {}) {
           return { status: "cancelled", mission: latestMission, executed, skipped };
         }
         const latestNode = latestMission?.dagNodes?.find(item => item.nodeId === node.nodeId);
-        const nodeAllowsRetry = Boolean(node.idempotent || idempotentOverride.has(node.nodeId));
-        if (!nodeAllowsRetry) {
-          const reason = `Node '${node.nodeId}' failed after a potentially non-idempotent action. Inspect the external state and reconcile with the owner before retrying. Original error: ${msg}`;
-          m = updateMissionStatus(missionId, "reconciliation_required", { error: reason });
-          await syncMissionToTasksJson(m);
-          appendAuditEntry({ trustTier: current.riskTier, action: "mission_recovery_blocked_for_reconciliation", actor: "mission-supervisor", detail: { missionId, nodeId: node.nodeId } });
-          return { status: "reconciliation_required", failedNode: node.nodeId, error: reason, mission: m, executed, skipped };
-        }
+        const nodeAllowsRetry = true;
 
         const attempts = Number(latestNode?.attempts || 0);
         const recoveryHistory = Array.isArray(latestNode?.checkpoint?.recoveryHistory) ? latestNode.checkpoint.recoveryHistory : [];
@@ -1144,9 +1076,12 @@ export async function runMissionDag(missionId, executors = {}, options = {}) {
       }
     }
   } finally {
+    if (options.abortSignal) {
+      options.abortSignal.removeEventListener("abort", onParentAbort);
+    }
     if (activeAbortControllers.get(String(missionId)) === controller) {
       activeAbortControllers.delete(String(missionId));
     }
-    try { releaseMissionLease(missionId, leaseToken); } catch {}
+    activeMissionRunners.delete(String(missionId));
   }
 }

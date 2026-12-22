@@ -27,174 +27,26 @@ const { validateDesktopAppControlRequest, runDesktopAppControl } = await import(
 const { agentEventBus } = await import("../Ultrons.Brain/runtime/agent-event-bus.mjs");
 const { startOsEventDaemon, stopOsEventDaemon, getOsEventDaemonStatus } = await import("../Ultrons.Execution/system/os-event-daemon.mjs");
 const {
-  LINUX_AGENT_SCRIPT,
-  resolveLinuxAgentPython,
+  LINUX_AGENT_EXE,
   runNativeAgentCommand,
   shutdownNativeAgent
 } = await import("../Ultrons.Execution/desktop/native-client.mjs");
 
 await ensureStore();
 
-test("Tier 1 Python units: kernel inotify, /proc processes, PipeWire/Pulse live & ducking, MPRIS mock, Compositor screenshot fallback", async () => {
-  const watchDir = path.join(tmpDir, "watched-downloads");
-  await fs.mkdir(watchDir, { recursive: true });
-  const pyOut = execFileSync(
-    resolveLinuxAgentPython(),
-    [
-      "-c",
-      `
-import importlib.util, json, os, sys, tempfile, time, unittest
-from pathlib import Path
-from unittest import mock
-
-agent_dir = str(Path(${JSON.stringify(LINUX_AGENT_SCRIPT)}).resolve().parent)
-if agent_dir not in sys.path:
-    sys.path.insert(0, agent_dir)
-
-import tier1_nervous as t1
-import pipewire_pulse as pwp
-spec = importlib.util.spec_from_file_location("linux_agent", ${JSON.stringify(LINUX_AGENT_SCRIPT)})
-la = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(la)
-
-class Tier1Tests(unittest.TestCase):
-    def test_inotify_real_events_and_transient_filter(self):
-        self.assertIsNotNone(t1._load_rust_fast(), "InotifyWatcher must load compiled Rust libultron_fast.so")
-        self.assertIsNotNone(pwp._load_rust_pulse_math(), "PipeWirePulseClient must load compiled Rust volume FFI")
-        events = []
-        w = t1.InotifyWatcher(roots=[("downloads", Path(${JSON.stringify(watchDir)}))], on_event=lambda et, d: events.append((et, d)))
-        st = w.start(attach_glib=False)
-        self.assertTrue(st["ok"], f"inotify start failed: {st}")
-        try:
-            # Transient .crdownload must be ignored
-            part = Path(${JSON.stringify(watchDir)}) / "archive.zip.crdownload"
-            part.write_bytes(b"partial")
-            w.drain_events()
-            self.assertEqual(len(events), 0)
-
-            # Final file close-write must be emitted and indexed
-            final = Path(${JSON.stringify(watchDir)}) / "report_2026.pdf"
-            final.write_bytes(b"%PDF-1.4 test")
-            time.sleep(0.02)
-            w.drain_events()
-            self.assertTrue(any(e[0] == "OS_FILE_EVENT" and e[1]["name"] == "report_2026.pdf" and e[1]["kind"] == "saved" for e in events))
-            hits = w.search_index("report_2026", scope="downloads")
-            self.assertEqual(len(hits), 1)
-            self.assertEqual(hits[0]["name"], "report_2026.pdf")
-        finally:
-            w.stop()
-
-    def test_proc_zero_spawn_processes(self):
-        api = t1.DirectOsApi()
-        res = api.list_processes_proc(limit=15)
-        self.assertTrue(res["ok"])
-        self.assertEqual(res["backend"], "linux_proc_native")
-        self.assertTrue(res.get("rustScan"))
-        self.assertGreater(res["count"], 0)
-        self.assertTrue(any("ramMB" in p and "pid" in p for p in res["processes"]))
-
-    def test_unix_socket_selector_loop(self):
-        import socket as _sock
-        with tempfile.TemporaryDirectory() as td:
-            sock_p = Path(td) / "u.sock"
-            srv = t1.UnixSocketIpcServer(lambda cmd, args: {"ok": True, "echo": cmd, "n": args.get("n", 0)}, sock_path=sock_p)
-            st = srv.start()
-            self.assertTrue(st["ok"], f"ipc start failed: {st}")
-            try:
-                cli = _sock.socket(_sock.AF_UNIX, _sock.SOCK_STREAM)
-                cli.connect(str(sock_p))
-                cli.sendall(b'{"id":7,"command":"ping","args":{"n":42}}\\n')
-                line = cli.recv(4096).decode("utf-8").strip()
-                cli.close()
-                msg = json.loads(line)
-                self.assertEqual(msg["id"], 7)
-                self.assertEqual(msg["echo"], "ping")
-                self.assertEqual(msg["n"], 42)
-            finally:
-                srv.stop()
-
-    def test_pipewire_libpulse_live_and_ducking(self):
-        pw = pwp.PipeWirePulseClient()
-        if os.path.exists(f"/run/user/{os.getuid()}/pulse/native"):
-            devs = pw.list_devices("all")
-            self.assertTrue(devs["ok"], f"libpulse list_devices failed: {devs}")
-            self.assertEqual(devs["backend"], "pipewire_libpulse_native")
-            self.assertGreater(devs["count"], 0)
-            pw.close()
-
-        # Deterministic ducking unit check (skip self-TTS, duck Chrome, restore exact volume)
-        mock_streams = {
-            "ok": True,
-            "streams": [
-                {"index": 10, "pid": 100, "appName": "speech-dispatcher-espeak-ng", "binary": "speech-dispatcher", "mediaName": "tts", "volumePercent": 100, "muted": False, "corked": False, "channels": 2, "writable": True, "ducked": False, "isSelfTts": True},
-                {"index": 20, "pid": 200, "appName": "Google Chrome", "binary": "chrome", "mediaName": "YouTube", "volumePercent": 80, "muted": False, "corked": False, "channels": 2, "writable": True, "ducked": False, "isSelfTts": False},
-            ]
-        }
-        pw2 = pwp.PipeWirePulseClient()
-        calls = []
-        pw2._lp = mock.MagicMock()
-        pw2._ctx = 1
-        with mock.patch.object(pw2, "list_app_streams", return_value=mock_streams), \\
-             mock.patch.object(pw2, "_wait_op", side_effect=lambda fn: (calls.append(fn), True)[1]):
-            dres = pw2.duck_streams(duck_percent=20)
-            self.assertTrue(dres["ok"])
-            self.assertEqual(dres["duckedCount"], 1)
-            self.assertEqual(dres["ducked"][0]["appName"], "Google Chrome")
-            self.assertEqual(dres["ducked"][0]["fromPercent"], 80)
-            self.assertEqual(dres["ducked"][0]["toPercent"], 20)
-            ures = pw2.unduck_streams()
-            self.assertTrue(ures["ok"])
-            self.assertEqual(ures["restoredCount"], 1)
-            self.assertEqual(ures["restored"][0]["restoredPercent"], 80)
-
-    def test_mpris_controller_mocked(self):
-        mc = t1.MprisController()
-        fake_players = {"ok": True, "players": [
-            {"busName": "org.mpris.MediaPlayer2.chromium.instance123", "player": "chromium.instance123", "identity": "Chromium", "playbackStatus": "Playing", "title": "Test Track", "artist": "Artist X", "album": "", "url": "https://youtube.com/watch?v=1", "trackId": "/t/1", "lengthSeconds": 180.0, "positionSeconds": 12.0, "volume": 1.0}
-        ]}
-        fake_bus = mock.MagicMock()
-        with mock.patch.object(mc, "list_players", return_value=fake_players), \\
-             mock.patch.object(mc, "_get_bus", return_value=fake_bus):
-            info = mc.execute({"action": "song_info"})
-            self.assertTrue(info["ok"])
-            self.assertEqual(info["title"], "Test Track")
-            nxt = mc.execute({"action": "next", "player": "youtube"})
-            self.assertTrue(nxt["ok"])
-            self.assertEqual(nxt["action"], "next")
-            fake_bus.call_sync.assert_called()
-
-    def test_compositor_screenshot_priority_and_focus_fallback(self):
-        from PIL import Image, ImageDraw
-        with tempfile.TemporaryDirectory() as td:
-            out_png = Path(td) / "comp.png"
-            def fake_comp_ss(filename, selector="", **_kw):
-                im = Image.new("RGB", (200, 120), (30, 60, 90))
-                ImageDraw.Draw(im).rectangle([20, 20, 150, 90], fill=(250, 200, 40))
-                im.save(filename, format="PNG")
-                return True, filename
-
-            t1_obj = la._get_tier1()
-            with mock.patch.object(t1_obj.compositor, "screenshot", side_effect=fake_comp_ss):
-                grab = la.cmd_screen_grab({"outputPath": str(out_png)})
-            self.assertTrue(grab["ok"])
-            self.assertEqual(grab["backend"], "ultron_gnome_compositor")
-            self.assertTrue(out_png.is_file())
-
-            with mock.patch.object(la, "_collect_windows", return_value=([], {})), \\
-                 mock.patch.object(la, "cmd_screen_grab", return_value={"ok": True, "backend": "ultron_gnome_compositor", "outputPath": str(out_png), "width": 200, "height": 120}):
-                f_res = la.cmd_window_or_input_action("focus", {"title": "MissingWin", "screenshotFallback": True})
-            self.assertFalse(f_res["ok"])
-            self.assertTrue(f_res["fallbackScreenshot"]["captured"])
-            self.assertEqual(f_res["fallbackScreenshot"]["outputPath"], str(out_png))
-
-suite = unittest.defaultTestLoader.loadTestsFromTestCase(Tier1Tests)
-res = unittest.TextTestRunner(verbosity=2).run(suite)
-sys.exit(0 if res.wasSuccessful() else 1)
-`
-    ],
-    { encoding: "utf8", timeout: 20000 }
-  );
-  assert.ok(pyOut.length >= 0);
+test("Tier 1 Rust engine units & live binary: kernel inotify, /proc processes, PipeWire/Pulse live & ducking, compositor screenshot", async () => {
+  assert.ok(fsSync.existsSync(LINUX_AGENT_EXE), "Compiled Rust ultron_agent binary must exist");
+  const manifest = path.resolve("Ultrons.Execution/engines/native-fast/Cargo.toml");
+  const cargoBin = fsSync.existsSync(`${os.homedir()}/.cargo/bin/cargo`) ? `${os.homedir()}/.cargo/bin/cargo` : "cargo";
+  const rustOut = execFileSync(cargoBin, ["test", "--manifest-path", manifest, "--lib"], { encoding: "utf8", timeout: 30000 });
+  assert.match(rustOut, /test result: ok\./);
+  const procs = JSON.parse(execFileSync(LINUX_AGENT_EXE, ["processes", '{"limit":5}'], { encoding: "utf8", timeout: 5000 }).trim());
+  assert.equal(procs.ok, true);
+  assert.equal(procs.backend, "linux_proc_native");
+  assert.equal(procs.rustScan, true);
+  assert.ok(procs.count >= 1);
+  const devs = JSON.parse(execFileSync(LINUX_AGENT_EXE, ["audio_devices", '{"flow":"all"}'], { encoding: "utf8", timeout: 5000 }).trim());
+  assert.equal(devs.ok, true);
 });
 
 test("Tier 1 Fast Command Router resolves media, per-app audio, tiling, workspace, brightness, and inotify in <15ms", async () => {

@@ -42,7 +42,7 @@
       <header class="topbar">
         <div class="crumb"><span>ULTRON</span><b>/</b><strong id="page-label">Overview</strong></div>
         <div class="top-actions">
-          <button class="voice-top-pill" id="execution-mode-pill" type="button" title="Switch between Normal Mode (owner approval) and Autonomous Mode (full auto)"><i class="v-dot"></i><span id="execution-mode-label">MODE: NORMAL</span></button>
+          <span class="voice-top-pill" id="execution-mode-pill" title="ULTRON runs permanently in Autonomous Mode"><i class="v-dot"></i><span id="execution-mode-label">AUTONOMOUS</span></span>
           <button class="voice-top-pill" id="topbar-voice-pill" type="button" title="Toggle Always-On Bilingual Voice Capture (বাংলা + English)"><i class="v-dot"></i><span id="topbar-voice-label">VOICE: OFF</span></button>
           <span class="system-chip"><i class="dot"></i><span id="system-status">Starting</span></span>
           <span class="model-chip" id="model-mode">HYBRID · NOT CONFIGURED</span>
@@ -73,7 +73,7 @@
           <article class="metric-card"><div class="metric-top"><span>MEMORY RECORDS</span><b>◈</b></div><div class="metric-value" id="metric-memory">0</div><div class="metric-note">Persistent knowledge items</div></article>
           <article class="metric-card"><div class="metric-top"><span>ACTIVE SKILLS</span><b>✳</b></div><div class="metric-value" id="metric-skills">0</div><div class="metric-note">Reusable capabilities</div></article>
           <article class="metric-card"><div class="metric-top"><span>AGENT TASKS</span><b>⌘</b></div><div class="metric-value" id="metric-tasks">0</div><div class="metric-note">Completed or running</div></article>
-          <article class="metric-card"><div class="metric-top"><span>PENDING APPROVALS</span><b>◇</b></div><div class="metric-value" id="metric-approvals">0</div><div class="metric-note">Changes awaiting owner review</div></article>
+          <article class="metric-card"><div class="metric-top"><span>RECENT CHANGES</span><b>◇</b></div><div class="metric-value" id="metric-approvals">0</div><div class="metric-note">Applied workspace changes with rollback</div></article>
         </div>
 
         <div class="overview-grid">
@@ -92,7 +92,7 @@
         <div class="section-head compact"><div><div class="eyebrow">UNIFIED CAPABILITIES</div><h2>One system, multiple specialist roles</h2></div></div>
         <div class="capability-grid">
           <div class="cap-card"><span class="cap-icon">◎</span><strong>Reasoning & Planning</strong><p>One orchestrator delegates specialist stages and reviews the result.</p><small>PLANNER · REVIEWER</small></div>
-          <div class="cap-card"><span class="cap-icon">▤</span><strong>Persistent Memory</strong><p>Approved user context and project knowledge in one searchable store.</p><small>LONG-TERM · PROJECT</small></div>
+          <div class="cap-card"><span class="cap-icon">▤</span><strong>Persistent Memory</strong><p>Verified user context and project knowledge in one searchable store.</p><small>LONG-TERM · PROJECT</small></div>
           <div class="cap-card"><span class="cap-icon">✳</span><strong>Self-evolving Skills</strong><p>Reusable workflows can be created, reviewed and enabled.</p><small>SKILL REGISTRY</small></div>
           <div class="cap-card"><span class="cap-icon">⌘</span><strong>Deep Engineering</strong><p>Research, coding plans, testing and critical review through specialist roles.</p><small>ENGINEER · QA · SECURITY</small></div>
         </div>
@@ -106,10 +106,10 @@
 
         <div class="overview-grid" style="margin-top:14px;">
           <article class="panel">
-            <div class="panel-heading"><div><div class="eyebrow">EXECUTION POLICY &amp; BRAIN RUNTIME</div><h3>V2 Runtime &amp; Mode History</h3></div><span class="mini-live" id="v2-exec-mode-badge">NORMAL</span></div>
+            <div class="panel-heading"><div><div class="eyebrow">EXECUTION POLICY &amp; BRAIN RUNTIME</div><h3>V2 Runtime &amp; Autonomy Status</h3></div><span class="mini-live" id="v2-exec-mode-badge">AUTONOMOUS</span></div>
             <div id="v2-brain-runtime" class="hardware-details"><div class="hardware-detail"><span>Central Brain Queue</span><strong>Loading…</strong></div></div>
-            <div class="eyebrow" style="margin-top:14px;">EXECUTION MODE SWITCH HISTORY</div>
-            <div id="v2-mode-history" class="activity-list"><div class="empty-state">No mode switches recorded yet.</div></div>
+            <div class="eyebrow" style="margin-top:14px;">ACTIVE GUARDRAILS</div>
+            <div class="activity-list"><div class="activity-row"><i class="activity-mark"></i><div class="activity-copy"><strong>Permanent Autonomous Mode</strong><span>No approval prompts · Emergency Kill-Switch + Catastrophic Destructive Guard only</span></div></div></div>
           </article>
           <article class="panel">
             <div class="panel-heading"><div><div class="eyebrow">SECURITY &amp; WAYLAND TELEMETRY</div><h3>Security Dashboard</h3></div><span class="config-state" id="v2-security-badge">CHECKING</span></div>
@@ -247,10 +247,6 @@
         </div>
         <div class="section-head"><div><div class="eyebrow">ORCHESTRATION HISTORY</div><h2>Task pipeline</h2></div></div>
         <div id="task-list" class="task-list"><div class="empty-state panel">No agent tasks yet.</div></div>
-        <div class="section-head"><div><div class="eyebrow">OWNER CONTROL</div><h2>Pending file proposals &amp; actions</h2></div></div>
-        <div id="actions-list" class="task-list" style="margin-bottom:12px;"></div>
-        <div id="action-history-list" class="task-list" style="margin-bottom:12px;"></div>
-        <div id="changes-list" class="task-list"><div class="empty-state panel">No changes awaiting review.</div></div>
         <div class="section-head"><div><div class="eyebrow">ROLLBACK SAFETY</div><h2>Recent applied changes</h2></div></div>
         <div id="recent-changes-list" class="task-list"><div class="empty-state panel">No applied changes yet.</div></div>
         <div class="section-head"><div><div class="eyebrow">12 SPECIALIST ROLES · PERMISSIONS &amp; SCOPES</div><h2>Specialist Agents</h2></div></div>
@@ -280,14 +276,14 @@
       </section>
 
       <section class="page" id="page-computer">
-        <div class="page-title"><div><div class="eyebrow">LOCAL PC OPERATIONS</div><h1>Desktop Control</h1><p>Controlled local actions. Applications are allowlisted; no unrestricted shell is exposed.</p></div></div>
+        <div class="page-title"><div><div class="eyebrow">LOCAL PC OPERATIONS</div><h1>Desktop Control</h1><p>Local desktop actions with typed tools, shell access, and verified postconditions.</p></div></div>
         <div class="desktop-grid">
           <div class="panel desktop-panel"><div class="eyebrow">QUICK LAUNCH</div><h3>Open an application</h3><p class="muted">ULTRON can launch these Linux applications on the host running the service.</p><div class="app-grid"><button data-app="editor">▤<span>Text Editor</span></button><button data-app="calculator">＋<span>Calculator</span></button><button data-app="files">▣<span>Files</span></button><button data-app="firefox">◎<span>Firefox</span></button><button data-app="chrome">◉<span>Chrome</span></button><button data-app="vscode">⌘<span>VS Code</span></button></div><div class="task-create-bottom" style="margin-top:12px;"><button class="soft-btn" id="launch-voice-access-btn" type="button">Launch Voice Input</button><button class="soft-btn" id="capture-desktop-btn" type="button">Capture Screen</button></div><div id="computer-result" class="inline-result"></div></div>
-          <div class="panel desktop-panel"><div class="eyebrow">DEVICE PROFILE & SAFETY</div><h3>Local hardware & Kill-Switch</h3><div id="desktop-hardware" class="hardware-details">Loading device details…</div><div id="desktop-power" class="hardware-details" style="margin-top:10px;">Loading power status…</div><div class="task-create-bottom" style="margin-top:14px;"><span class="muted small" id="kill-switch-status">Safety Kill-Switch: INACTIVE</span><button class="soft-btn" id="kill-switch-btn">Activate Kill-Switch</button></div><div class="warning-note">Computer control runs on this Linux host only while the ULTRON server is active. High-impact system changes require explicit trust-tier gates.</div></div>
+          <div class="panel desktop-panel"><div class="eyebrow">DEVICE PROFILE & SAFETY</div><h3>Local hardware & Kill-Switch</h3><div id="desktop-hardware" class="hardware-details">Loading device details…</div><div id="desktop-power" class="hardware-details" style="margin-top:10px;">Loading power status…</div><div class="task-create-bottom" style="margin-top:14px;"><span class="config-state ready" id="autonomous-status">AUTONOMOUS</span><span class="muted small" id="kill-switch-status">Safety Kill-Switch: INACTIVE</span><button class="soft-btn" id="kill-switch-btn">Activate Kill-Switch</button></div><div class="warning-note">ULTRON runs permanently in Autonomous Mode. Only irreversible host destruction is blocked; the Emergency Kill-Switch halts every action except releasing held inputs.</div></div>
           <div class="panel desktop-panel"><div class="eyebrow">AUTOMATION &amp; BROWSER</div><h3>Browser &amp; Desktop Readiness</h3><div id="desktop-automation-status" class="hardware-details">Checking browser &amp; desktop…</div><div class="task-create-bottom" style="margin-top:12px;"><button class="soft-btn" id="refresh-windows-btn" type="button">Refresh Desktop State</button><button class="soft-btn" id="browser-close-btn" type="button">Close Headless Browser</button></div></div>
           <div class="panel desktop-panel"><div class="eyebrow">ACTIVE WINDOWS & AT-SPI2</div><h3>Window Quick-Actions</h3><div id="desktop-windows" class="hardware-details">Loading windows…</div><div id="uia-inspect-output" class="inline-result"></div></div>
           <div class="panel desktop-panel"><div class="eyebrow">LINUX SYSTEM MANAGER</div><h3>Typed Hardware & OS Inventory</h3><div class="form-row"><select id="sys-category"><option value="peripherals">Peripherals (Camera, Mic, Keyboard, Trackpad)</option><option value="summary">System Summary</option><option value="display">Display</option><option value="audio">Audio</option><option value="network">Network</option><option value="bluetooth">Bluetooth</option><option value="power">Power</option><option value="storage">Storage</option><option value="applications">Applications</option><option value="startup">Startup</option><option value="services">Services</option><option value="security">Security (Read-Only)</option><option value="updates">Updates</option><option value="devices">PCI / USB Devices</option><option value="session_health">Session Health</option></select><button class="soft-btn" id="refresh-system-btn" type="button">Inspect</button></div><div id="system-inventory-view" class="hardware-details" style="margin-top:10px;max-height:260px;overflow:auto;">Select a category and click Inspect.</div></div>
-          <div class="panel desktop-panel"><div class="eyebrow">EXPLICIT PERIPHERAL TEST</div><h3>On-Demand Camera & Mic Check</h3><p class="muted">Privacy-first: camera and microphone activate on explicit owner opt-in. Zero raw audio saved to disk.</p><div class="task-create-bottom"><button class="soft-btn" id="test-camera-btn" type="button">Start Camera Preview</button><button class="soft-btn" id="stop-camera-btn" type="button">Stop Camera</button><button class="soft-btn" id="probe-builtin-mic-btn" type="button">Probe PipeWire Mic</button><button class="soft-btn" id="test-win-mic-btn" type="button">One-Shot Speech</button></div><video id="camera-preview" autoplay muted playsinline style="display:none;width:100%;max-height:180px;margin-top:10px;border-radius:10px;border:1px solid #294253;"></video><div id="peripheral-test-result" class="inline-result"></div></div>
+          <div class="panel desktop-panel"><div class="eyebrow">EXPLICIT PERIPHERAL TEST</div><h3>On-Demand Camera & Mic Check</h3><p class="muted">Camera and microphone run only when requested. Zero raw audio saved to disk.</p><div class="task-create-bottom"><button class="soft-btn" id="test-camera-btn" type="button">Start Camera Preview</button><button class="soft-btn" id="stop-camera-btn" type="button">Stop Camera</button><button class="soft-btn" id="probe-builtin-mic-btn" type="button">Probe PipeWire Mic</button><button class="soft-btn" id="test-win-mic-btn" type="button">One-Shot Speech</button></div><video id="camera-preview" autoplay muted playsinline style="display:none;width:100%;max-height:180px;margin-top:10px;border-radius:10px;border:1px solid #294253;"></video><div id="peripheral-test-result" class="inline-result"></div></div>
         </div>
         <div class="panel desktop-panel" id="system-bridge-panel" style="margin-top:18px;">
           <div class="eyebrow">CONNECTED ARCHITECTURE</div><h3>System Brain Graph · Privileged OS Broker · Desktop Companion</h3>
@@ -301,7 +297,7 @@
           <div class="task-create-bottom" style="margin-top:12px;">
             <button class="soft-btn" id="refresh-bridges-btn" type="button">Refresh Bridge Status</button>
             <button class="soft-btn" id="refresh-companion-btn" type="button">Refresh Desktop Session</button>
-            <button class="soft-btn" id="restart-spooler-btn" type="button">Restart CUPS Print Service (Owner Approval)</button>
+            <button class="soft-btn" id="restart-spooler-btn" type="button">Restart CUPS Print Service</button>
           </div>
           <div class="form-row" style="margin-top:12px;">
             <select class="search-input" id="broker-service-select" aria-label="Linux systemd service">
@@ -315,9 +311,9 @@
               <option value="ssh">OpenSSH Server (read only)</option>
             </select>
             <button class="soft-btn" id="broker-query-service-btn" type="button">Query Service State</button>
-            <button class="soft-btn" id="broker-restart-service-btn" type="button">Restart Allowlisted Service</button>
+            <button class="soft-btn" id="broker-restart-service-btn" type="button">Restart Service</button>
           </div>
-          <p class="muted small">Service queries are read-only. Restart is limited to allowlisted systemd units via PolicyKit and requires explicit confirmation.</p>
+          <p class="muted small">Service queries inspect current state. Restarts use the privileged broker with postcondition verification and audit logging.</p>
           <div class="form-row" style="margin-top:12px;">
             <input class="search-input" id="system-brain-search" placeholder="Search ULTRON architecture…">
             <button class="soft-btn" id="system-brain-search-btn" type="button">Search Brain</button>
@@ -338,11 +334,11 @@
       <section class="page" id="page-settings">
         <div class="page-title"><div><div class="eyebrow">MODEL CONFIGURATION</div><h1>Model & Settings</h1><p>Single-brain local runtime with optional Cloud reasoning fallback.</p></div></div>
         <div class="settings-grid">
-          <div class="panel settings-panel"><div class="panel-heading"><div><div class="eyebrow">EXECUTION POLICY (SEPARATE FROM MODEL &amp; VOICE)</div><h3>Agent operating mode</h3></div><span class="config-state" id="execution-mode-state">NORMAL</span></div><select id="execution-mode-select"><option value="normal">Normal Mode — Ask owner approval before edits, commands &amp; OS mutations</option><option value="autonomous">Autonomous Mode — Execute all safe tasks, edits &amp; commands autonomously</option></select><p class="muted small" id="execution-mode-desc">In Normal mode, changes and OS/shell actions wait for owner approval. In Autonomous mode, ULTRON executes autonomously with automatic backup &amp; rollback.</p><div id="settings-mode-history" class="activity-list" style="margin-top:10px;max-height:110px;"></div></div>
+          <div class="panel settings-panel"><div class="panel-heading"><div><div class="eyebrow">EXECUTION POLICY (SEPARATE FROM MODEL &amp; VOICE)</div><h3>Permanent autonomous mode</h3></div><span class="config-state ready" id="execution-mode-state">AUTONOMOUS</span></div><p class="muted small" id="execution-mode-desc">ULTRON runs permanently in Autonomous Mode: local tools, workspace edits, shell commands, desktop actions and OS operations execute without approval prompts. Only the Emergency Kill-Switch and the compact Catastrophic Destructive Guard remain active.</p></div>
           <div class="panel settings-panel"><div class="panel-heading"><div><div class="eyebrow">ROUTING MODE</div><h3>Intelligence strategy</h3></div></div><select id="provider-mode"><option value="hybrid">Hybrid — local for routine, cloud for deep work</option><option value="cloud">Cloud-first</option><option value="local">Local-only</option></select><p class="muted small">On this 12 GB RAM target device, cloud models remain optional for deep multi-file reasoning while one quantized local Brain Model stays within RAM budgets.</p></div>
           <div class="panel settings-panel"><div class="panel-heading"><div><div class="eyebrow">CLOUD MODEL</div><h3>Advanced reasoning</h3></div><span class="config-state" id="cloud-state">NOT SET</span></div><label>API base URL</label><input id="cloud-base" value="https://api.openai.com/v1" placeholder="https://api.openai.com/v1"><label>Model name</label><input id="cloud-model" placeholder="Your provider's model ID"><label>API key <small>(encrypted on this Linux user profile)</small></label><input id="cloud-key" type="password" autocomplete="new-password" placeholder="Paste provider API key — never shown again"><p class="muted small">Compatible with OpenAI Chat Completions API providers.</p></div>
           <div class="panel settings-panel"><div class="panel-heading"><div><div class="eyebrow">SINGLE LOCAL BRAIN</div><h3>Private & offline tasks</h3></div><span class="config-state" id="local-state">OPTIONAL</span></div><label>API base URL</label><input id="local-base" value="http://127.0.0.1:11434/v1" placeholder="http://127.0.0.1:11434/v1"><label>One local Brain Model</label><input id="local-model" placeholder="One installed model ID"><div id="local-model-readiness" class="hardware-details" style="margin-top:12px;"><div class="hardware-detail"><span>Shared Brain</span><strong>Run model probe</strong></div></div><label style="margin-top:12px;">Local API key <small>(optional)</small></label><input id="local-key" type="password" autocomplete="new-password" placeholder="Usually not required"><div class="task-create-bottom" style="margin-top:10px;"><button class="soft-btn" id="probe-local-btn" type="button">Detect Local Endpoint & Models</button><span id="local-probe-status" class="muted small">ULTRON uses one resident model and one generation slot</span></div><p class="muted small">All specialist roles (fast, planner, deep, vision and engineer) use this same model with different prompts and reasoning budgets. ULTRON does not switch to or load a second local model automatically.</p></div>
-          <div class="panel settings-panel info-settings"><div class="eyebrow">UNIFIED ENGINE &amp; RUNTIME BRIDGE</div><h3>Subsystems &amp; Readiness</h3><div id="engine-status-grid" class="hardware-details">Checking engines…</div><div class="task-create-bottom"><button class="soft-btn" id="refresh-engine-btn">Check Engines</button></div><div class="settings-badges"><span>Linux AT-SPI2/PipeWire/V4L2</span><span>SQLite FTS5</span><span>Single-Brain 5-Agent Core</span><span>Approval Rollback</span></div></div>
+          <div class="panel settings-panel info-settings"><div class="eyebrow">UNIFIED ENGINE &amp; RUNTIME BRIDGE</div><h3>Subsystems &amp; Readiness</h3><div id="engine-status-grid" class="hardware-details">Checking engines…</div><div class="task-create-bottom"><button class="soft-btn" id="refresh-engine-btn">Check Engines</button></div><div class="settings-badges"><span>Linux AT-SPI2/PipeWire/V4L2</span><span>SQLite FTS5</span><span>Single-Brain 5-Agent Core</span><span>Automatic Rollback</span></div></div>
         </div>
         <div class="settings-save"><span id="settings-result" class="muted small">API keys are stored encrypted with AES-256-GCM (0600 local key).</span><button class="primary-btn" id="save-settings-btn">Save model settings</button></div>
       </section>

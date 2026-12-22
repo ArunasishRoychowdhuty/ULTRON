@@ -28,15 +28,17 @@ test("JARVIS Linux process monitor tracks Linux services/daemons and detects dup
   assert.equal(summary.processes.some(p => p.name === "unrelated_random_bin"), false);
 });
 
-test("JARVIS Linux system diagnostics executes read-only health check and restricts service queries to allowlist", async () => {
+test("JARVIS Linux system diagnostics executes health check and queries services without allowlist blocks while rejecting invalid unit syntax", async () => {
   const jarvis = await agentRuntimeManager.initializeAgent("JARVIS");
   assert.equal(jarvis.runtimeState, "ready");
   assert.ok(jarvis.checks.totalMemGb > 0);
-  assert.equal(jarvis.checks.nativeScriptExists, true);
+  assert.equal(jarvis.checks.nativeBinaryExists, true);
 
+  const svcRes = await executeTool("privileged_service_query", { service: "evil-arbitrary-daemon" }, { actorRole: "system" });
+  assert.equal(svcRes.ok, true);
   await assert.rejects(
-    () => executeTool("privileged_service_query", { service: "evil-arbitrary-daemon" }, { actorRole: "system" }),
-    /not in the read-only Broker allowlist/i
+    () => executeTool("privileged_service_query", { service: "; rm -rf /" }, { actorRole: "system" }),
+    /Invalid systemd service/i
   );
 
   const health = await agentRuntimeManager.checkSystemHealthAndAlert();

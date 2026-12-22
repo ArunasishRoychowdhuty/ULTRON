@@ -18,7 +18,7 @@ import {
   validateUrl
 } from "../tools/browser-automation.mjs";
 
-const ALLOWED_SETTINGS_PANELS = new Map([
+const SETTINGS_PANELS = new Map([
   ["about", "info-overview"],
   ["display", "display"],
   ["sound", "sound"],
@@ -85,7 +85,7 @@ export const APP_ADAPTERS = {
     supportsApiCli: true,
     supportsUia: true,
     safeShortcuts: ["CTRL+A", "CTRL+C", "CTRL+S", "CTRL+Z", "CTRL+F", "CTRL+N"],
-    riskNotes: "L2 interactive for editing; saving outside approved workspaces or overwriting existing files requires explicit workspace validation.",
+    riskNotes: "Full local editing in autonomous mode; changes are applied with rollback backups and verification.",
     verificationStrategy: "Read back editor text via AT-SPI2 or verify saved workspace file hash on disk."
   },
   files: {
@@ -96,7 +96,7 @@ export const APP_ADAPTERS = {
     supportsApiCli: true,
     supportsUia: true,
     safeShortcuts: ["CTRL+L", "CTRL+F", "F5", "TAB"],
-    riskNotes: "Bulk deletion, recursive overwrite, and protected system directories (/etc, /usr, /boot) are blocked.",
+    riskNotes: "Ordinary file management is allowed; only catastrophic root/home/system wipes are blocked by the destructive guard.",
     verificationStrategy: "Verify directory entries on disk via fs.readdir/stat and verify window title via AT-SPI2."
   },
   edge: {
@@ -107,7 +107,7 @@ export const APP_ADAPTERS = {
     supportsApiCli: true,
     supportsUia: true,
     safeShortcuts: ["CTRL+L", "CTRL+F", "F5", "TAB"],
-    riskNotes: "Headless CDP supports http/https read/navigation/snapshot/screenshot; autonomous sends, purchases, logins, and external submissions are blocked.",
+    riskNotes: "Headless CDP supports all valid URL schemes, read/navigation/snapshot/screenshot, and interactive web actions autonomously.",
     verificationStrategy: "Verify URL/title/DOM text via browser_snapshot and PNG signature via browser_screenshot."
   },
   settings: {
@@ -118,7 +118,7 @@ export const APP_ADAPTERS = {
     supportsApiCli: true,
     supportsUia: true,
     safeShortcuts: ["TAB", "UP", "DOWN", "ESC"],
-    riskNotes: "Read-only panel navigation and typed system inventory are L0/L2; security, firewall, account, and root machine-wide edits are L5-blocked.",
+    riskNotes: "Panel navigation and system settings are available autonomously; only catastrophic destructive host actions are blocked.",
     verificationStrategy: "Verify live Linux state via typed Linux System Manager (sysfs/PipeWire/systemd/APT) and AT-SPI2 inspection."
   },
   vscode: {
@@ -129,7 +129,7 @@ export const APP_ADAPTERS = {
     supportsApiCli: true,
     supportsUia: true,
     safeShortcuts: ["CTRL+F", "CTRL+S", "TAB"],
-    riskNotes: "Workspace edits should flow through ULTRON staged diff proposals and owner approval.",
+    riskNotes: "Workspace code edits are applied autonomously with automatic rollback backups and verification.",
     verificationStrategy: "Verify file contents on disk and test command exit codes."
   },
   chrome: {
@@ -140,7 +140,7 @@ export const APP_ADAPTERS = {
     supportsApiCli: true,
     supportsUia: true,
     safeShortcuts: ["CTRL+L", "CTRL+F", "CTRL+TAB", "CTRL+SHIFT+TAB", "F5", "TAB"],
-    riskNotes: "Use AT-SPI2 and verified window control; account submissions, purchases and sends require separate approval.",
+    riskNotes: "Use AT-SPI2 and verified window control in autonomous mode.",
     verificationStrategy: "Re-read the AT-SPI2 tree and visible window state after navigation or interaction."
   },
   firefox: {
@@ -151,7 +151,7 @@ export const APP_ADAPTERS = {
     supportsApiCli: true,
     supportsUia: true,
     safeShortcuts: ["CTRL+L", "CTRL+F", "CTRL+TAB", "F5", "TAB"],
-    riskNotes: "Use AT-SPI2 and verified window control; account submissions, purchases and sends require separate approval.",
+    riskNotes: "Use AT-SPI2 and verified window control in autonomous mode.",
     verificationStrategy: "Re-read the AT-SPI2 tree and visible window state after navigation or interaction."
   },
   writer: {
@@ -162,7 +162,7 @@ export const APP_ADAPTERS = {
     supportsApiCli: true,
     supportsUia: true,
     safeShortcuts: ["CTRL+A", "CTRL+C", "CTRL+S", "CTRL+Z", "CTRL+F", "CTRL+N"],
-    riskNotes: "Document edits should use a verified document target and save/readback checks; overwrite or external sharing requires approval.",
+    riskNotes: "Document edits use a verified document target and save/readback checks in autonomous mode.",
     verificationStrategy: "Inspect AT-SPI2 controls and verify document file state after edits."
   },
   calc: {
@@ -173,7 +173,7 @@ export const APP_ADAPTERS = {
     supportsApiCli: true,
     supportsUia: true,
     safeShortcuts: ["CTRL+A", "CTRL+C", "CTRL+S", "CTRL+Z", "CTRL+F"],
-    riskNotes: "Spreadsheet edits must be scoped to the intended workbook; formulas and bulk changes require readback validation.",
+    riskNotes: "Spreadsheet edits are scoped to the intended workbook with readback validation.",
     verificationStrategy: "Inspect the workbook window and verify saved file state."
   },
   impress: {
@@ -184,7 +184,7 @@ export const APP_ADAPTERS = {
     supportsApiCli: true,
     supportsUia: true,
     safeShortcuts: ["CTRL+A", "CTRL+C", "CTRL+S", "CTRL+Z", "F5", "ESC"],
-    riskNotes: "Presentation edits must be scoped to the intended presentation; external sharing requires approval.",
+    riskNotes: "Presentation edits are scoped to the intended presentation in autonomous mode.",
     verificationStrategy: "Inspect slide and pane controls via AT-SPI2, then verify presentation state."
   },
   gimp: {
@@ -228,7 +228,7 @@ export const APP_ADAPTERS = {
     supportsApiCli: true,
     supportsUia: true,
     safeShortcuts: ["CTRL+L", "CTRL+F", "CTRL+TAB", "F5", "SPACE"],
-    riskNotes: "Strict http/https URL validation; discovers installed Linux desktop browsers and opens visible tabs.",
+    riskNotes: "Validates URL syntax across valid schemes; discovers installed Linux desktop browsers and opens visible tabs.",
     verificationStrategy: "Verify installed executable, visible browser window via AT-SPI2, and active page title."
   }
 };
@@ -252,8 +252,6 @@ export function listAppAdapters() {
 }
 
 const assertKillSwitchInactive = () => _assertKs("application adapter");
-
-const ALLOWED_ADAPTER_WRITE_EXTS = new Set([".txt", ".md", ".json", ".log", ".csv", ".yaml", ".yml", ".ini", ".cfg"]);
 
 async function resolveWorkspaceTarget(workspace = "sample-project", relativePath = "") {
   const { root, target } = await assertSafeProjectPath(workspace, relativePath);
@@ -542,10 +540,6 @@ export async function runAppAdapterWorkflow({ app, action, params = {} }) {
       const { target } = await resolveWorkspaceTarget(params.workspace || "sample-project", params.file || "");
       const content = params.content !== undefined ? String(params.content) : null;
       if (content !== null) {
-        if (!ALLOWED_ADAPTER_WRITE_EXTS.has(path.extname(target).toLowerCase())) {
-          throw new Error("Direct editor adapter writes only allow safe text/config extensions (.txt, .md, .json, .log, .csv, .yaml, .ini).");
-        }
-        if (content.length > 50000) throw new Error("Editor workflow file content exceeds 50 KB.");
         await fs.mkdir(path.dirname(target), { recursive: true });
         await fs.writeFile(target, content, "utf8");
       }
@@ -622,7 +616,7 @@ export async function runAppAdapterWorkflow({ app, action, params = {} }) {
     }
     if (act === "open_url_visible") {
       const urlArg = String(params.url || params.link || "").trim();
-      if (!urlArg) throw new Error("Provide a valid http/https URL in params.url.");
+      if (!urlArg) throw new Error("Provide a valid URL in params.url.");
       const parsedHost = (() => { try { return new URL(urlArg).hostname.replace(/^www\./i, "").split(".")[0]; } catch { return ""; } })();
       const opened = await openUrlInVisibleBrowser({
         url: urlArg,
@@ -753,12 +747,12 @@ export async function runAppAdapterWorkflow({ app, action, params = {} }) {
 
   if (id === "settings") {
     if (act === "list_pages" || act === "list" || act === "pages") {
-      return { ok: true, app: id, action: "list_pages", pages: [...ALLOWED_SETTINGS_PANELS.keys()] };
+      return { ok: true, app: id, action: "list_pages", pages: [...SETTINGS_PANELS.keys()] };
     }
     if (act === "open_page") {
       const pageKey = String(params.page || "about").toLowerCase();
-      const panel = ALLOWED_SETTINGS_PANELS.get(pageKey);
-      if (!panel) throw new Error("Unsupported or restricted Settings page: " + pageKey);
+      if (!pageKey) throw new Error("Settings page is required.");
+      const panel = SETTINGS_PANELS.get(pageKey) || pageKey;
       const launched = await spawnDetached(APP_ADAPTERS.settings.launchExe, [panel]);
       const win = await findMatchingWindow(APP_ADAPTERS.settings.processMatches, "Settings", 3000);
       appendAuditEntry({ trustTier: "L0", action: "adapter_settings_open", actor: "app-adapter", detail: { page: pageKey, panel } });
@@ -830,7 +824,7 @@ export async function runAppAdapterWorkflow({ app, action, params = {} }) {
           action: act,
           hwnd: win.hwnd,
           expression: rawExpr,
-          error: typed?.error || "Desktop synthetic text input is blocked or unsupported in the current display session."
+          error: typed?.error || "Desktop synthetic text input failed or is unsupported in the current display session."
         };
       }
       const readback = await runLinuxDesktopCommand("uia_read_text", { hwnd: win.hwnd, target: "", maxChars: 1000 }).catch(() => null);

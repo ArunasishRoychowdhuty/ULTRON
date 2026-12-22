@@ -175,6 +175,28 @@ function extractModels(payload) {
   return [];
 }
 
+function extractModelContextLengths(payload) {
+  const out = {};
+  const list = Array.isArray(payload?.data) ? payload.data : (Array.isArray(payload?.models) ? payload.models : []);
+  for (const m of list) {
+    const id = String(m?.id || m?.name || m?.model || "").trim();
+    const ctx = Number(m?.context_length ?? m?.max_model_len ?? m?.context_window ?? m?.n_ctx ?? 0);
+    if (id && Number.isFinite(ctx) && ctx > 0) out[id] = ctx;
+  }
+  return out;
+}
+
+function resolveReportedContextLength(contextMap, expectedModel, models = []) {
+  const target = String(expectedModel || "").trim();
+  if (target && contextMap[target]) return contextMap[target];
+  if (target) {
+    const hit = Object.keys(contextMap).find(k => k === target || k.startsWith(target + ":") || k.split("/").pop() === target);
+    if (hit) return contextMap[hit];
+  }
+  if (models.length === 1 && contextMap[models[0]]) return contextMap[models[0]];
+  return null;
+}
+
 function matchesExpectedModel(models, expectedModel) {
   if (!expectedModel) return null;
   if (!models.length) return null;
@@ -247,12 +269,16 @@ export async function probeOpenAIBase(base, options = {}) {
         };
       }
       const models = extractModels(json);
+      const modelContextLengths = extractModelContextLengths(json);
+      const contextLength = resolveReportedContextLength(modelContextLengths, options.model, models);
       const portNum = Number(new URL(apiBase).port || 0);
       return {
         ok: true,
         reachable: true,
         apiBase,
         models,
+        modelContextLengths,
+        contextLength,
         modelFound: matchesExpectedModel(models, options.model),
         latencyMs: Date.now() - started,
         serverType: PORT_PROVIDER_HINTS[portNum] || "openai-compatible"

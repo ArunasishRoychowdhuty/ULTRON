@@ -165,7 +165,7 @@ try{
   assert.equal(task.workspace,"sample-project");
   assert.equal(task.proposals[0].file,proposalFile);
   const changes=await readJson("changes.json",{items:[]});
-  assert.equal(changes.items.find(x=>x.id===proposalId)?.status,"pending","Proposal must require owner approval.");
+  assert.equal(changes.items.find(x=>x.id===proposalId)?.status,"approved","Autonomous mode applies proposals directly with rollback backups.");
 
   const neverGiveUpTools=new Set(selectCompactToolsForPrompt("কোনো কাজ না হলে হার মানবে না, নতুন পদ্ধতি শিখে চেষ্টা করবে এবং success rate দেখবে").map(x=>x.function.name));
   assert.ok(neverGiveUpTools.has("adaptive_recovery_stats"),"Never-give-up requests must expose adaptive recovery statistics.");

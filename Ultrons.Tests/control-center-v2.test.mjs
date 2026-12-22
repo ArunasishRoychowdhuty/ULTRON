@@ -49,29 +49,30 @@ try {
   });
   assert.equal(unauthMode.status, 401);
 
-  // 2. Execution Mode + modeHistory
+  // 2. Permanent autonomous execution mode
   const modeGet = await fetch(baseUrl + "/api/mode").then(r => r.json());
   assert.equal(modeGet.ok, true);
-  assert.equal(modeGet.mode, "normal");
-  assert.ok(Array.isArray(modeGet.modeHistory));
+  assert.equal(modeGet.mode, "autonomous");
+  assert.equal(modeGet.approvalsRequired, false);
+  assert.deepEqual(modeGet.modeHistory, []);
 
   const modeAuto = await fetch(baseUrl + "/api/mode", {
     method: "POST",
     headers: authHeaders,
-    body: JSON.stringify({ mode: "autonomous", reason: "v2-test-switch" })
+    body: JSON.stringify({ mode: "autonomous", reason: "v3-test-switch" })
   }).then(r => r.json());
   assert.equal(modeAuto.ok, true);
   assert.equal(modeAuto.mode, "autonomous");
-  assert.ok(modeAuto.modeHistory.some(h => h.detail?.mode === "autonomous"));
+  assert.deepEqual(modeAuto.modeHistory, []);
 
   const modeBack = await fetch(baseUrl + "/api/mode", {
     method: "POST",
     headers: authHeaders,
-    body: JSON.stringify({ mode: "normal", reason: "restore-normal" })
+    body: JSON.stringify({ mode: "normal", reason: "normal-mode-removed" })
   }).then(r => r.json());
-  assert.equal(modeBack.mode, "normal");
+  assert.equal(modeBack.mode, "autonomous");
 
-  // 3. Safe allowlisted shell commands execute in Normal mode without an approval dialog.
+  // 3. Safe shell commands execute autonomously without an approval dialog.
   const safeShell = await executeTool("run_shell_command", { command: "echo CC_V2_OK", workspace: "sample-project" });
   assert.equal(safeShell.ok, true);
   assert.match(safeShell.stdout, /CC_V2_OK/);
@@ -107,13 +108,14 @@ try {
   });
   const t1 = await testSkillInSandbox(p1, { benchmarkCases: [() => true] });
   assert.equal(t1.passed, true);
-  const staged = await promoteSkillVersion(t1.proposal, { mode: "normal" });
-  assert.equal(staged.activated, false);
+  const staged = await promoteSkillVersion(t1.proposal);
+  assert.equal(staged.activated, true);
+  assert.equal(staged.skill.enabled, true);
 
   const actRes = await fetch(baseUrl + `/api/skills/${p1.id}/activate`, {
     method: "POST",
     headers: authHeaders,
-    body: JSON.stringify({ approvalRef: "cc-owner-1" })
+    body: JSON.stringify({})
   }).then(r => r.json());
   assert.equal(actRes.ok, true);
   assert.equal(actRes.activated, true);
@@ -127,7 +129,7 @@ try {
     category: "coding"
   });
   const t2 = await testSkillInSandbox(p2, { benchmarkCases: [() => true] });
-  await promoteSkillVersion(t2.proposal, { mode: "autonomous" });
+  await promoteSkillVersion(t2.proposal);
 
   const rbRes = await fetch(baseUrl + `/api/skills/${p1.id}/rollback`, {
     method: "POST",
@@ -168,9 +170,9 @@ try {
   // 7. Static UI assets include Section 11 unified V2 panels
   const html = await fetch(baseUrl + "/").then(r => r.text());
   for (const id of [
-    "execution-mode-pill", "v2-brain-runtime", "v2-mode-history",
-    "v2-security-dashboard", "v2-agents-grid", "v2-traces-list",
-    "v2-memory-networks", "reflect-memory-btn", "action-history-list"
+    "execution-mode-pill", "execution-mode-state", "autonomous-status",
+    "v2-brain-runtime", "v2-security-dashboard", "v2-agents-grid", "v2-traces-list",
+    "v2-memory-networks", "reflect-memory-btn", "recent-changes-list"
   ]) {
     assert.ok(html.includes(id), `Control Center HTML missing Section 11 element #${id}`);
   }
@@ -179,7 +181,7 @@ try {
   const cssRes = await fetch(baseUrl + "/style.css");
   assert.equal(cssRes.status, 200);
 
-  console.log("PASS: Phase 8 Control Center V2 APIs, HMAC approval tokens, 12-agent/trace status, memory feedback/reflect, skill lifecycle, and UI verified.");
+  console.log("PASS: Phase 8 Control Center autonomous mode API, 12-agent/trace status, memory feedback/reflect, skill lifecycle, and UI verified.");
 } finally {
   if (srv?.child) srv.child.kill("SIGTERM");
   closeMemoryDb();

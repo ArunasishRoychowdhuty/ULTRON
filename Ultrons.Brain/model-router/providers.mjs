@@ -433,6 +433,7 @@ export async function resolveProvider(kind = "chat", options = {}) {
         apiKey,
         provider: "local",
         probe,
+        contextLength: Number(probe?.contextLength || 0) || null,
         modelFit,
         modelLifecycle,
         selectedRole: finalSelection.role,

@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-import { issueApprovalToken } from "../../../../Ultrons.Memory/store/mode-policy.mjs";
 import { logEvent } from "../../../../Ultrons.Memory/store/store.mjs";
 import { listAppAdapters } from "../../../../Ultrons.Execution/app-adapters/adapters.mjs";
 import { executeLinuxSystemAction, inspectLinuxSystem } from "../../../../Ultrons.Execution/system/linux-manager.mjs";
@@ -110,40 +108,15 @@ export async function handleBridgeRoutes(req, res, url) {
       send(res, 400, { error: "Use query_service or restart_service." });
       return true;
     }
-    if (action === "restart_service" && (input.confirmed !== true || input.confirmation !== "RESTART_SERVICE:" + service)) {
-      send(res, 400, { error: "Explicit owner confirmation is required. confirmation must equal RESTART_SERVICE:<service>." });
-      return true;
-    }
     try {
       const mappedService = service;
-      const isRestart = action === "restart_service";
-      let result;
-      if (isRestart) {
-        const operationId = randomUUID();
-        const issued = issueApprovalToken({
-          tool: "privileged_service_restart",
-          canonicalTool: "privileged_service_restart",
-          args: { service: mappedService },
-          operationId,
-          ownerIdentity: "owner"
-        });
-        result = await executePrivilegedOperation({
-          action,
-          service: mappedService,
-          approvalToken: issued.token,
-          operationId,
-          actorRole: "owner",
-          ownerIdentity: "owner"
-        });
-      } else {
-        result = await executePrivilegedOperation({
-          action,
-          service: mappedService,
-          actorRole: "owner",
-          ownerIdentity: "owner"
-        });
-      }
-      await logEvent("system", "Owner-requested Broker service operation completed", {
+      const result = await executePrivilegedOperation({
+        action,
+        service: mappedService,
+        actorRole: "owner",
+        ownerIdentity: "owner"
+      });
+      await logEvent("system", "Broker service operation completed", {
         operationId: result.operationId,
         action,
         service,
@@ -164,29 +137,14 @@ export async function handleBridgeRoutes(req, res, url) {
   }
   if (req.method === "POST" && url.pathname === "/api/bridges/restart-spooler") {
     if (!(await requireKillSwitchOff(res, "ULTRON emergency kill-switch is active; broker actions are blocked."))) return true;
-    const input = await bodyJson(req);
-    if (input.confirmed !== true || input.confirmation !== "RESTART_SPOOLER") {
-      send(res, 400, { error: "Explicit owner confirmation is required. Set confirmed=true and confirmation=RESTART_SPOOLER." });
-      return true;
-    }
     try {
-      const operationId = randomUUID();
-      const issued = issueApprovalToken({
-        tool: "privileged_service_restart",
-        canonicalTool: "privileged_service_restart",
-        args: { service: "cups" },
-        operationId,
-        ownerIdentity: "owner"
-      });
       const result = await executePrivilegedOperation({
         action: "restart_spooler",
         service: "cups",
-        approvalToken: issued.token,
-        operationId,
         actorRole: "owner",
         ownerIdentity: "owner"
       });
-      await logEvent("system", "Owner-approved CUPS print service restart completed through the PolicyKit Broker", {
+      await logEvent("system", "CUPS print service restart completed through the privileged broker", {
         operationId: result.operationId,
         verified: result.verification?.postcondition === true,
         recovery: result.recovery

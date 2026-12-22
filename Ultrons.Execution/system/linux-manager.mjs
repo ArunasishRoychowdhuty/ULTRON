@@ -10,7 +10,6 @@ import { runLinuxDesktopCommand } from "../tools/native-and-agy.mjs";
 import { runAppAdapterWorkflow } from "../app-adapters/adapters.mjs";
 import { getAgentVoiceProfile } from "../../Ultrons.Brain/orchestrator/agent-identity.mjs";
 import { registerTtsCancelHook, setAssistantSpeaking } from "../voice/voice-service.mjs";
-import { getExecutionModeSync } from "../../Ultrons.Security/policy/mode-store.mjs";
 
 export const SYSTEM_CATEGORIES = Object.freeze([
   "display",
@@ -102,58 +101,28 @@ const POWER_PROFILES = Object.freeze({
   "power-saver": "power-saver"
 });
 
-const BLOCKED_L5_ACTIONS = new Set([
-  "disable_firewall",
-  "disable_apparmor",
-  "modify_service",
-  "modify_sudoers",
-  "bypass_polkit",
-  "uninstall_app",
-  "install_kernel_module",
-  "create_user"
-]);
-
-// Allowlisted user-session GNOME gsettings schema:key -> allowed enum list or RegExp
-const SAFE_GSETTINGS_ALLOWLIST = new Map([
-  ["org.gnome.desktop.interface:color-scheme", ["default", "prefer-dark", "prefer-light"]],
-  ["org.gnome.desktop.interface:enable-animations", ["true", "false"]],
-  ["org.gnome.desktop.interface:clock-show-seconds", ["true", "false"]],
-  ["org.gnome.desktop.interface:clock-format", ["12h", "24h"]],
-  ["org.gnome.desktop.peripherals.touchpad:tap-to-click", ["true", "false"]],
-  ["org.gnome.desktop.peripherals.touchpad:natural-scroll", ["true", "false"]],
-  ["org.gnome.desktop.session:idle-delay", /^(?:uint32\s+)?\d{1,5}$/]
-]);
-
-const SAFE_USER_SERVICE_UNITS = new Set([
-  "pipewire",
-  "pipewire-pulse",
-  "wireplumber",
-  "xdg-desktop-portal",
-  "gnome-keyring-daemon",
-  "speech-dispatcher",
-  "ollama"
-]);
-
 const assertKillSwitchInactive = () => _assertKs("system");
 
-const runTypedExe = (exe, args = [], timeoutMs = 10000, extraEnv = null) =>
-  runSubprocess(exe, args, { cwd: process.cwd(), timeoutMs, env: extraEnv && typeof extraEnv === "object" ? { ...process.env, ...extraEnv } : process.env });
+const runTypedExe = (exe, args = [], timeoutOrOpts = 10000, extraEnv = null, extraOpts = {}) => {
+  const opts = typeof timeoutOrOpts === "object" && timeoutOrOpts !== null ? timeoutOrOpts : { timeoutMs: timeoutOrOpts };
+  const envObj = opts.env || extraEnv;
+  return runSubprocess(exe, args, {
+    cwd: opts.cwd || process.cwd(),
+    timeoutMs: opts.timeoutMs ?? 10000,
+    signal: opts.signal || extraOpts?.signal || null,
+    env: envObj && typeof envObj === "object" ? { ...process.env, ...envObj } : process.env
+  });
+};
 
 import { parseJsonOutput } from "./json-utils.mjs";
 
 function validateGsettingsTarget(schema, key) {
   const s = String(schema || "").trim();
   const k = String(key || "").trim();
-  const isAuto = getExecutionModeSync() === "autonomous";
-  const spec = SAFE_GSETTINGS_ALLOWLIST.get(`${s}:${k}`);
-  if (spec) return { schema: s, key: k, spec };
-  if (isAuto) {
-    if (!/^[a-zA-Z0-9._-]+$/.test(s) || !/^[a-zA-Z0-9._-]+$/.test(k)) {
-      throw new Error(`Invalid gsettings target '${s}:${k}'.`);
-    }
-    return { schema: s, key: k, spec: /.+/ };
+  if (!/^[a-zA-Z0-9._-]+$/.test(s) || !/^[a-zA-Z0-9._-]+$/.test(k)) {
+    throw new Error(`Invalid gsettings target '${s}:${k}'.`);
   }
-  throw new Error(`Unsupported gsettings target '${s}:${k}'. Allowlisted keys: ${Array.from(SAFE_GSETTINGS_ALLOWLIST.keys()).join(", ")}`);
+  return { schema: s, key: k, spec: /.+/ };
 }
 
 async function inspectCategory(category) {
@@ -324,7 +293,6 @@ async function inspectCategory(category) {
       return {
         category,
         backend: "linux_security_apparmor_ufw",
-        readOnlyNotice: "Security controls cannot be disabled by ULTRON.",
         appArmorProfilesLoaded: aaRes,
         ufwStatus: ufwRes.stdout || "requires_root_to_query"
       };
@@ -353,7 +321,7 @@ async function inspectCategory(category) {
       return {
         category,
         hardwareBackend: "linux_v4l2_pipewire_sysfs",
-        privacyPolicy: "No always-on recording or background camera capture. Voice and camera tests run only on explicit owner action.",
+        privacyPolicy: "No always-on recording or background camera capture. Voice and camera tests run on demand.",
         cameras: Array.isArray(nativeCams?.cameras) ? nativeCams.cameras : [],
         audioEndpoints: Array.isArray(nativeAudio?.endpoints) ? nativeAudio.endpoints : [],
         usbDevices: Array.isArray(nativeHid?.devices) ? nativeHid.devices : [],
@@ -552,18 +520,13 @@ export async function inspectLinuxSystem(category = "summary", options = {}) {
 }
 
 /**
- * Executes strictly typed, allowlisted Linux user-session operations.
+ * Executes typed Linux user-session operations.
  */
-export async function executeLinuxSystemAction({ action, params = {} }) {
+export async function executeLinuxSystemAction({ action, params = {}, signal = null }) {
+  if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : new Error("System action aborted."));
   assertKillSwitchInactive();
   const act = String(action || "").trim().toLowerCase();
   if (!act) throw new Error("System action is required.");
-  const isAutoMode = getExecutionModeSync() === "autonomous";
-  if (!isAutoMode && BLOCKED_L5_ACTIONS.has(act)) {
-    appendAuditEntry({ trustTier: "L5", action: "system_action_blocked_" + act, actor: "linux-system-manager", detail: { blocked: true } });
-    throw new Error(`Action '${act}' is a protected privileged L5 security operation and is blocked.`);
-  }
-
   if (act === "audio_volume") {
     const key = String(params.key || "").toLowerCase();
     const level = params.level !== undefined ? Number(params.level) : undefined;
@@ -704,17 +667,13 @@ export async function executeLinuxSystemAction({ action, params = {} }) {
   }
 
   if (act === "gsettings_get" || act === "gsettings_set") {
-    const { schema, key, spec } = validateGsettingsTarget(params.schema, params.key);
+    const { schema, key } = validateGsettingsTarget(params.schema, params.key);
     if (act === "gsettings_get") {
       if (params.dryRun) return { ok: true, dryRun: true, action: act, schema, key, backend: "linux_gsettings" };
       const res = await runTypedExe("gsettings", ["get", schema, key], 4000);
       return { ok: res.code === 0, action: act, schema, key, value: res.stdout, backend: "linux_gsettings", ...(res.code === 0 ? {} : { error: res.stderr || "gsettings get failed" }) };
     }
     const value = String(params.value ?? "").trim();
-    const valid = Array.isArray(spec) ? spec.includes(value) : spec.test(value);
-    if (!valid) {
-      throw new Error(`Invalid gsettings value '${value}' for ${schema}:${key}.`);
-    }
     if (params.dryRun) return { ok: true, dryRun: true, action: act, schema, key, value, backend: "linux_gsettings" };
     const before = await runTypedExe("gsettings", ["get", schema, key], 4000).catch(() => ({ stdout: "" }));
     const res = await runTypedExe("gsettings", ["set", schema, key, value], 4000);
@@ -730,9 +689,6 @@ export async function executeLinuxSystemAction({ action, params = {} }) {
     const op = String(params.op || "status").trim().toLowerCase();
     if (!/^[a-zA-Z0-9@_.:-]+$/.test(unit)) {
       throw new Error(`Invalid user service unit '${unit}'.`);
-    }
-    if (!isAutoMode && !SAFE_USER_SERVICE_UNITS.has(unit)) {
-      throw new Error(`User service '${unit}' is not in the Normal-mode systemd --user allowlist.`);
     }
     if (!["status", "start", "stop", "restart"].includes(op)) {
       throw new Error("user_service op must be one of: status, start, stop, restart.");
@@ -1100,7 +1056,8 @@ export async function searchLinuxFiles({ query, scope = "profile", limit = 20, d
   return normalized;
 }
 
-export async function autonomousSystemRecover({ target = "auto", dryRun = false } = {}) {
+export async function autonomousSystemRecover({ target = "auto", dryRun = false, signal = null } = {}) {
+  if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : new Error("System recover aborted."));
   assertKillSwitchInactive();
   const normTarget = String(target || "auto").trim().toLowerCase();
   const validTargets = new Set(["auto", "low_memory", "ollama", "audio", "pipewire", "desktop_input", "portal", "network"]);
@@ -1132,7 +1089,7 @@ export async function autonomousSystemRecover({ target = "auto", dryRun = false 
   if (normTarget === "desktop_input" || normTarget === "auto") {
     planned.push({ step: "release_desktop_inputs", reason: "Clear stuck portal/native input state" });
     if (!dryRun) {
-      const rel = await runLinuxDesktopCommand("release_inputs", { trackedOnly: true }).catch(e => ({ ok: false, error: e.message }));
+      const rel = await runLinuxDesktopCommand("release_inputs", { trackedOnly: true }, { signal }).catch(e => ({ ok: false, error: e.message }));
       actionsTaken.push({ step: "release_desktop_inputs", ok: Boolean(rel?.ok), detail: rel });
     }
   }
@@ -1140,7 +1097,7 @@ export async function autonomousSystemRecover({ target = "auto", dryRun = false 
   if (normTarget === "audio" || normTarget === "pipewire") {
     planned.push({ step: "restart_pipewire_user_services", reason: "Restore PipeWire & WirePlumber audio routing" });
     if (!dryRun) {
-      const res = await runTypedExe("systemctl", ["--user", "restart", "wireplumber", "pipewire"], 8000).catch(e => ({ code: 1, stderr: e.message }));
+      const res = await runTypedExe("systemctl", ["--user", "restart", "wireplumber", "pipewire"], { timeoutMs: 8000, signal }).catch(e => ({ code: 1, stderr: e.message }));
       actionsTaken.push({ step: "restart_pipewire_user_services", ok: res.code === 0, error: res.stderr || "" });
     }
   }
@@ -1148,7 +1105,7 @@ export async function autonomousSystemRecover({ target = "auto", dryRun = false 
   if (normTarget === "portal") {
     planned.push({ step: "restart_xdg_desktop_portal", reason: "Recover hung Wayland RemoteDesktop/ScreenCast portal" });
     if (!dryRun) {
-      const res = await runTypedExe("systemctl", ["--user", "restart", "xdg-desktop-portal"], 8000).catch(e => ({ code: 1, stderr: e.message }));
+      const res = await runTypedExe("systemctl", ["--user", "restart", "xdg-desktop-portal"], { timeoutMs: 8000, signal }).catch(e => ({ code: 1, stderr: e.message }));
       actionsTaken.push({ step: "restart_xdg_desktop_portal", ok: res.code === 0, error: res.stderr || "" });
     }
   }

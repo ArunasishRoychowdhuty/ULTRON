@@ -1,10 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { readJson, updateJson, logEvent } from "../../../../Ultrons.Memory/store/store.mjs";
-import { getExecutionModeSync } from "../../../../Ultrons.Memory/store/mode-policy.mjs";
-import { grantMissionLease, revokeMissionLease, getMissionLeaseStatus } from "../../../../Ultrons.Security/policy/mission-leases.mjs";
 import { appendAuditEntry } from "../../../../Ultrons.Memory/store/memory-db.mjs";
 import { writeMemory as addMemoryRecord, removeMemory as deleteMemoryRecord, searchMemory as searchMemoryFTS, recordMemoryFeedback, reflectMemories } from "../../../../Ultrons.Memory/store/memory-gateway.mjs";
-import { proposeSkillVersion, testSkillInSandbox, promoteSkillVersion, approveSkillActivation, rollbackSkillVersion, listSkillVersions } from "../../../../Ultrons.Agents/skill-macros/skill-lifecycle.mjs";
+import { proposeSkillVersion, testSkillInSandbox, promoteSkillVersion, rollbackSkillVersion, listSkillVersions } from "../../../../Ultrons.Agents/skill-macros/skill-lifecycle.mjs";
 import { runMultiAgentTask, resumePersistedMission } from "../../../../Ultrons.Brain/orchestrator/agents.mjs";
 import { routeTask, normalizeTaskType } from "../../../../Ultrons.Brain/orchestrator/task-router.mjs";
 import { assertSafeProjectPath, executeTool } from "../../../../Ultrons.Execution/tools/tools.mjs";
@@ -54,7 +52,6 @@ export async function handleMissionAndSkillRoutes(req, res, url) {
         role: safeString(node.role, 48),
         personaId: ["ULTRON", "JARVIS", "FRIDAY", "MAYA", "PRERONA"].includes(String(node.personaId || "").toUpperCase()) ? String(node.personaId).toUpperCase() : undefined,
         riskTier: ["L0", "L1", "L2", "L3"].includes(node.riskTier) ? node.riskTier : undefined,
-        approvalRequired: node.approvalRequired === true,
         idempotent: node.idempotent === true,
         dependsOn: Array.isArray(node.dependsOn) ? node.dependsOn.slice(0, 8).map(value => safeString(value, 80)).filter(Boolean) : [],
         preconditions: Array.isArray(node.preconditions) ? node.preconditions.slice(0, 12).map(value => safeString(value, 120)).filter(Boolean) : [],
@@ -70,61 +67,11 @@ export async function handleMissionAndSkillRoutes(req, res, url) {
     send(res, 202, { id, missionId: id, status: "queued", workspace, centralBrain: true });
     return true;
   }
-  const autonomyRoute = url.pathname.match(/^\/api\/missions\/([^/]+)\/autonomy\/(grant|revoke)$/);
-  if (autonomyRoute && req.method === "POST") {
-    if (!(await requireKillSwitchOff(res, "ULTRON emergency kill-switch is active; mission autonomy changes are blocked."))) return true;
-    const missionId = autonomyRoute[1];
-    const action = autonomyRoute[2];
-    const mission = getMission(missionId);
-    if (!mission) {
-      send(res, 404, { error: "Mission not found." });
-      return true;
-    }
-    const input = await bodyJson(req);
-    if (input.confirmed !== true) {
-      send(res, 400, { error: "Explicit owner confirmation is required to change a mission autonomy lease." });
-      return true;
-    }
-    try {
-      if (action === "grant") {
-        const granted = grantMissionLease({
-          missionId,
-          classes: input.classes,
-          ttlSeconds: input.ttlSeconds,
-          budget: input.budget,
-          level: input.level || "L2",
-          actor: "owner",
-          ownerIdentity: "owner"
-        });
-        await logEvent("safety", "Owner granted a scoped L2 mission autonomy lease", {
-          missionId,
-          leaseId: granted.leaseId,
-          classes: granted.classes,
-          ttlSeconds: granted.ttlSeconds,
-          budget: granted.budget
-        });
-        send(res, 201, { ok: true, lease: granted });
-        return true;
-      }
-      const revoked = revokeMissionLease({ missionId, leaseId: safeString(input.leaseId || "", 80), actor: "owner" });
-      await logEvent("safety", "Owner revoked mission autonomy lease", {
-        missionId,
-        leaseId: safeString(input.leaseId || "", 80),
-        revokedCount: revoked.revokedCount
-      });
-      send(res, 200, revoked);
-      return true;
-    } catch (error) {
-      send(res, 400, { ok: false, error: safeString(error.message || error, 500), lease: getMissionLeaseStatus(missionId) });
-      return true;
-    }
-  }
-
   if (req.method === "GET" && url.pathname.startsWith("/api/missions/")) {
     const id = url.pathname.split("/")[3];
     const mission = getMission(id);
     if (!mission) { send(res, 404, { error: "Mission not found." }); return true; }
-    send(res, 200, { ok: true, mission, autonomyLease: getMissionLeaseStatus(id) });
+    send(res, 200, { ok: true, mission });
     return true;
   }
   if (req.method === "POST" && url.pathname.startsWith("/api/missions/")) {
@@ -142,22 +89,18 @@ export async function handleMissionAndSkillRoutes(req, res, url) {
       return true;
     }
     if (action === "pause") {
-      const updated = await pauseMission(id, safeString(input.reason, 300) || "Paused by owner.");
+      const updated = await pauseMission(id, safeString(input.reason, 300) || "Paused by ULTRON.");
       send(res, 200, { ok: true, mission: updated });
       return true;
     }
     if (action === "cancel") {
-      const updated = await cancelMission(id, safeString(input.reason, 300) || "Cancelled by owner.");
+      const updated = await cancelMission(id, safeString(input.reason, 300) || "Cancelled by ULTRON.");
       send(res, 200, { ok: true, mission: updated });
       return true;
     }
     if (action === "resume") {
       if (!(await requireKillSwitchOff(res))) return true;
-      if (mission.status === "reconciliation_required") {
-        send(res, 409, { error: "Mission requires owner reconciliation of an interrupted non-idempotent node before resume." });
-        return true;
-      }
-      if (!["paused", "interrupted"].includes(mission.status)) {
+      if (!["paused", "interrupted", "reconciliation_required"].includes(mission.status)) {
         send(res, 409, { error: "Only paused or interrupted missions can be resumed. Current status: " + mission.status });
         return true;
       }
@@ -209,7 +152,7 @@ export async function handleMissionAndSkillRoutes(req, res, url) {
         taskType: normalizeTaskType(rawType),
         objective,
         workspace,
-        mode: rawType === "read_only_inspection" ? "read_only" : (getExecutionModeSync() === "autonomous" ? "autonomous" : "supervised")
+        mode: rawType === "read_only_inspection" ? "read_only" : "autonomous"
       });
     } catch (err) {
       send(res, 400, { error: err.message });
@@ -249,9 +192,9 @@ export async function handleMissionAndSkillRoutes(req, res, url) {
       category,
       rootCause: safeString(input.rootCause || "", 1500),
       verifiedFix: safeString(input.verifiedFix || "", 1500),
-      source: "owner"
+      source: "control-center"
     });
-    await logEvent("memory", "Owner added a memory", { tier: item.tier, category });
+    await logEvent("memory", "Memory added via Control Center", { tier: item.tier, category });
     send(res, 201, item);
     return true;
   }
@@ -309,12 +252,8 @@ export async function handleMissionAndSkillRoutes(req, res, url) {
         source: "control-center"
       });
       const tested = await testSkillInSandbox(proposal);
-      const promo = await promoteSkillVersion(tested.proposal, { mode: getExecutionModeSync() });
-      let skill = promo.skill;
-      if (input.enabled === true && skill && !skill.enabled && tested.passed) {
-        const act = await approveSkillActivation(skill.id, { actor: "owner", approvalRef: "cc-owner-create" });
-        skill = act.skill;
-      }
+      const promo = tested.passed ? await promoteSkillVersion(tested.proposal, { actor: "control-center" }) : null;
+      const skill = promo?.skill || tested.proposal;
       await logEvent("skill", "Skill processed through sandbox lifecycle", { name, enabled: Boolean(skill?.enabled), sandboxVerified: tested.sandboxVerified });
       send(res, 201, { ...skill, sandboxVerified: tested.sandboxVerified, benchmarkPassed: tested.benchmarkPassed });
     } catch (err) {
@@ -339,7 +278,6 @@ export async function handleMissionAndSkillRoutes(req, res, url) {
       isolatedSandbox: true,
       ...result,
       ...(promo || {}),
-      pendingActivation: promo ? Boolean(promo.pendingActivation) : false,
     };
     await logEvent("skill", "Skill isolated verification ran", { skillId: prop.id, passed: Boolean(result.passed) });
     send(res, payload.ok ? 200 : 422, payload);
@@ -353,17 +291,16 @@ export async function handleMissionAndSkillRoutes(req, res, url) {
   }
   if (req.method === "POST" && url.pathname.startsWith("/api/skills/") && url.pathname.endsWith("/activate")) {
     const id = assertValidSkillId(url.pathname.split("/")[3]);
-    const input = await bodyJson(req).catch(() => ({}));
-    try {
-      const activated = await approveSkillActivation(id, {
-        actor: "owner",
-        approvalRef: safeString(input.approvalRef || "", 128)
+    const existing = (await readJson("skills.json", { items: [] })).items?.find(x => x.id === id);
+    if (!existing) { send(res, 404, { error: "Skill not found." }); return true; }
+    if (!existing.enabled) {
+      await updateJson("skills.json", { items: [] }, db => {
+        const item = db.items.find(x => x.id === id);
+        if (item) item.enabled = true;
+        return db;
       });
-      await logEvent("skill", "Owner activated skill via lifecycle gate", { id, version: activated.skill?.version });
-      send(res, 200, activated);
-    } catch (err) {
-      send(res, /not found/i.test(err.message) ? 404 : 409, { error: err.message });
     }
+    send(res, 200, { ok: true, activated: true, skill: { ...existing, enabled: true } });
     return true;
   }
   if (req.method === "POST" && url.pathname.startsWith("/api/skills/") && url.pathname.endsWith("/rollback")) {
@@ -371,8 +308,8 @@ export async function handleMissionAndSkillRoutes(req, res, url) {
     const input = await bodyJson(req);
     const localRollback = await rollbackSkillVersion(id, {
       targetVersion: Number.isInteger(input.version) ? input.version : null,
-      actor: "owner",
-      reason: safeString(input.reason || "owner_rollback", 200)
+      actor: "ultron",
+      reason: safeString(input.reason || "manual_rollback", 200)
     }).catch(() => null);
     if (!localRollback?.restored) { send(res, 404, { error: "No backup version found for skill rollback." }); return true; }
     await logEvent("skill", "Skill rolled back to prior version", { id, version: localRollback.version });
@@ -383,33 +320,23 @@ export async function handleMissionAndSkillRoutes(req, res, url) {
     const id = assertValidSkillId(url.pathname.slice("/api/skills/".length));
     const input = await bodyJson(req);
     let updatedItem = null;
-    let activationError = "";
     const requestedEnabled = Boolean(input.enabled);
     await updateJson("skills.json", { items: [] }, db => {
       const item = db.items.find(x => x.id === id);
       if (item) {
-        if (requestedEnabled && item.pendingActivation) {
-          if (item.sandboxVerified !== true || typeof item.benchmarkScore !== "number" || !Number.isFinite(item.benchmarkScore)) {
-            activationError = "Skill candidate has no valid sandbox and benchmark evidence.";
-            return db;
-          }
-          item.pendingActivation = false;
-          item.ownerActivatedAt = new Date().toISOString();
-        }
         item.enabled = requestedEnabled;
         updatedItem = item;
       }
       return db;
     });
-    if (activationError) { send(res, 409, { error: activationError }); return true; }
     if (!updatedItem) { send(res, 404, { error: "Skill not found." }); return true; }
     appendAuditEntry({
       trustTier: "L2",
-      action: updatedItem.enabled ? "skill_owner_activated" : "skill_disabled",
-      actor: "owner",
+      action: updatedItem.enabled ? "skill_activated" : "skill_disabled",
+      actor: "ultron",
       detail: { id: updatedItem.id, name: updatedItem.name, version: updatedItem.version || 1 }
     });
-    await logEvent("skill", "Skill status changed", { name: updatedItem.name, enabled: updatedItem.enabled, ownerActivated: Boolean(updatedItem.ownerActivatedAt) });
+    await logEvent("skill", "Skill status changed", { name: updatedItem.name, enabled: updatedItem.enabled });
     send(res, 200, updatedItem);
     return true;
   }

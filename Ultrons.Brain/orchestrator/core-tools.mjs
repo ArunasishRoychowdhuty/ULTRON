@@ -7,85 +7,117 @@ const tool = (name, description, properties, required = ["action"]) => ({
   }
 });
 
-const str = (maxLength = 180) => ({ type: "string", maxLength });
-const num = (minimum = 0, maximum = 1000000) => ({ type: "integer", minimum, maximum });
+const str = () => ({ type: "string" });
+const num = () => ({ type: "integer" });
+
+export const TOOL_SEARCH_DEFINITION = Object.freeze({
+  type: "function",
+  function: {
+    name: "tool_search",
+    description: "Search ULTRON tools by keyword to load schemas on demand.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Keywords or task goal (e.g. 'wifi', 'patch file', 'battery', 'youtube')." },
+        category: { type: "string", enum: ["all", "os", "ui", "files", "browser", "memory", "code", "system"] },
+        limit: { type: "integer", description: "Max tools to load (1-6, default 4)." }
+      },
+      required: ["query"],
+      additionalProperties: false
+    }
+  }
+});
+
+/**
+ * Canonical replacements for overlapping legacy tools so tool_search never
+ * surfaces duplicate tools that perform the same operation.
+ */
+export const REDUNDANT_TOOL_CANONICAL_MAP = Object.freeze({
+  linux_focus: "linux_compositor",
+  linux_manage_window: "linux_compositor",
+  linux_metrics: "get_pc_status",
+  privileged_service_restart: "privileged_service_control",
+  open_url: "browser_open",
+  engineering_status: "engineering_propose_changes",
+  engineering_inspect: "engineering_propose_changes",
+  linux_perceive: "linux_system_inspect"
+});
 
 export const CORE_TOOL_DEFINITIONS = Object.freeze([
-  tool("linux_app", "Open an installed Linux app, list installed apps/adapters, run an app workflow, open an HTTP/HTTPS URL, manage Ubuntu APT/Snap packages (pkg_search, pkg_show, pkg_install, pkg_upgrade), or run CLI-Anything.", {
+  tool("linux_app", "Launch Linux apps/URLs or manage APT/Snap packages.", {
     action: { type: "string", enum: ["open", "list", "adapters", "workflow", "url", "pkg_status", "pkg_list", "pkg_search", "pkg_show", "pkg_upgrades", "pkg_install", "pkg_upgrade", "pkg_open_store", "cli_hub"] },
-    app: str(160), query: str(120), id: str(120), manager: { type: "string", enum: ["apt", "snap"] }, scope: { type: "string", enum: ["user", "machine", "system"] },
-    limit: num(1, 100), url: str(2048), workflow: { type: "object" },
+    app: str(), query: str(), id: str(), manager: { type: "string", enum: ["apt", "snap"] }, scope: { type: "string", enum: ["user", "machine", "system"] },
+    limit: num(), url: str(), workflow: { type: "object" },
     cliAction: { type: "string", enum: ["status", "local_harnesses", "list", "search", "info", "install"] },
-    name: str(64), dryRun: { type: "boolean" }
+    name: str(), dryRun: { type: "boolean" }
   }),
-  tool("linux_ui", "Inspect live Linux windows, read AT-SPI2 accessibility/OCR/events/Wayland portals, focus/tile/switch workspaces via Compositor, manage a verified window, or capture a screenshot.", {
-    action: { type: "string", enum: ["windows", "metrics", "inspect", "read_text", "focus", "manage", "tile", "workspaces", "switch_workspace", "move_workspace", "compositor_status", "screenshot", "ocr", "perceive", "desktop_events", "wayland_portal", "app_control"] },
-    hwnd: num(0, Number.MAX_SAFE_INTEGER), title: str(160), app: str(120), target: str(200),
-    maxDepth: num(1, 4), maxNodes: num(1, 120), maxChars: num(1, 20000),
-    windowAction: { type: "string", enum: ["minimize", "maximize", "restore", "move_resize", "tile", "close_safe"] },
+  tool("linux_ui", "Inspect windows/AT-SPI2/OCR/Wayland, tile, or screenshot.", {
+    action: { type: "string", enum: ["windows", "inspect", "read_text", "tile", "workspaces", "switch_workspace", "move_workspace", "compositor_status", "screenshot", "ocr", "perceive", "desktop_events", "wayland_portal", "app_control"] },
+    hwnd: num(), title: str(), app: str(), target: str(),
+    maxDepth: num(), maxNodes: num(), maxChars: num(),
     tileMode: { type: "string", enum: ["left", "right", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right", "center", "maximize", "restore"] },
-    workspaceIndex: num(0, 32),
-    x: num(-3840, 7680), y: num(-2160, 4320), width: num(100, 3840), height: num(100, 2160),
-    mode: str(40), imagePath: str(500), lang: str(32), durationMs: num(50, 3000), maxEvents: num(1, 100), eventTypes: { type: "array", items: str(60) },
+    workspaceIndex: num(),
+    x: num(), y: num(), width: num(), height: num(),
+    mode: str(), imagePath: str(), lang: str(), durationMs: num(), maxEvents: num(), eventTypes: { type: "array", items: str() },
     portal: { type: "string", enum: ["status", "screencast", "remotedesktop"] }, portalAction: { type: "string", enum: ["status", "prepare", "start", "close"] },
-    sessionHandle: str(200), keepSession: { type: "boolean" }, dryRun: { type: "boolean" },
-    purpose: str(300), fresh: { type: "boolean" }, timeoutMs: num(500, 90000), params: { type: "object" }
+    sessionHandle: str(), keepSession: { type: "boolean" }, dryRun: { type: "boolean" },
+    purpose: str(), fresh: { type: "boolean" }, timeoutMs: num(), params: { type: "object" }
   }),
-  tool("linux_input", "Perform safety-bounded foreground AT-SPI2 or input, type text, send an allowlisted key combination, click/drag, or release tracked inputs.", {
+  tool("linux_input", "Send AT-SPI2 UIA actions, typing, shortcuts, or mouse input.", {
     action: { type: "string", enum: ["type_text", "key_combo", "mouse", "uia_action", "release"] },
-    hwnd: num(1, Number.MAX_SAFE_INTEGER), target: str(200), value: str(2000),
+    hwnd: num(), target: str(), value: str(),
     uiaAction: { type: "string", enum: ["auto", "invoke", "toggle", "select", "expand", "collapse", "set_text"] },
-    text: str(4000), combo: str(80), x: num(-3840, 7680), y: num(-2160, 4320),
+    text: str(), combo: str(), x: num(), y: num(),
     mouseAction: { type: "string", enum: ["move", "click", "left_click", "double_click", "right_click", "scroll_up", "scroll_down", "drag", "hold"] },
-    endX: num(-3840, 7680), endY: num(-2160, 4320), steps: num(2, 20), durationMs: num(0, 4000),
-    purpose: str(300), dryRun: { type: "boolean" }
+    endX: num(), endY: num(), steps: num(), durationMs: num(),
+    purpose: str(), dryRun: { type: "boolean" }
   }),
-  tool("linux_file", "Safely inspect, edit, patch, git-manage, or test files in user folders and workspaces.", {
+  tool("linux_file", "List, read, edit, patch, git-manage, or test files.", {
     action: { type: "string", enum: ["roots", "list", "info", "read", "write", "mkdir", "copy", "move", "rename", "trash", "search", "inotify_status", "inotify_events", "workspace_list", "workspace_read", "workspace_propose", "workspace_patch", "git", "test_loop", "analyze_code", "open_in_editor"] },
-    scope: { type: "string", enum: ["desktop", "downloads", "documents", "home", "projects", "tmp", "custom"] }, path: str(500),
-    destScope: { type: "string", enum: ["desktop", "downloads", "documents", "home", "projects", "tmp", "custom"] }, destPath: str(500),
-    filter: str(120), limit: num(1, 200), overwrite: { type: "boolean" }, dryRun: { type: "boolean" },
-    query: str(500), workspace: str(100), file: str(500), content: str(150000), reason: str(1000),
-    target: str(4000), replacement: str(4000), edits: { type: "array", items: { type: "object" } },
+    scope: { type: "string", enum: ["desktop", "downloads", "documents", "home", "projects", "tmp", "custom"] }, path: str(),
+    destScope: { type: "string", enum: ["desktop", "downloads", "documents", "home", "projects", "tmp", "custom"] }, destPath: str(),
+    filter: str(), limit: num(), overwrite: { type: "boolean" }, dryRun: { type: "boolean" },
+    query: str(), workspace: str(), file: str(), content: str(), reason: str(),
+    target: str(), replacement: str(), edits: { type: "array", items: { type: "object" } },
     gitAction: { type: "string", enum: ["status", "diff", "log", "branches", "create_branch", "checkout", "stage", "commit"] },
-    branch: str(120), message: str(500), files: { type: "array", items: str(240) }, diffTarget: str(120)
+    branch: str(), message: str(), files: { type: "array", items: str() }, diffTarget: str()
   }),
-  tool("linux_sys", "Read Ubuntu Linux PC/RAM/battery/LLM/OS health, control PipeWire audio & MPRIS media, capture audio/camera, run system recovery, manage processes/services/hardware, or run shell/PTY.", {
+  tool("linux_sys", "Inspect PC/power/processes/services, audio/MPRIS, or shell/PTY.", {
     action: { type: "string", enum: ["status", "power", "volume", "audio_apps", "audio_duck", "mpris", "dbus", "processes", "process_monitor", "inspect", "service", "service_logs", "service_restart", "service_control", "system_recover", "hardware", "serial", "audio_devices", "camera_devices", "mic_capture", "camera_capture", "system_action", "shell", "terminal", "local_llm", "companion_status", "companion_refresh", "broker_status"] },
     key: { type: "string", enum: ["get", "set", "mute", "unmute", "toggle_mute", "volume_up", "volume_down", "list", "duck", "unduck"] },
-    level: num(0, 150), app: str(120), player: str(120), op: str(40), percent: num(5, 100), offsetSeconds: { type: "number" },
-    query: str(120), sortBy: { type: "string", enum: ["memory", "cpu", "name", "pid"] },
-    limit: num(1, 100), pid: num(1, 2147483647), name: str(120), purpose: str(300), force: { type: "boolean" },
-    intervalMs: num(15000, 120000), category: str(40), service: str(32), filter: str(64), lines: num(1, 100),
-    command: str(4000), workspace: str(120), cwd: str(500),
-    mode: str(40), actionName: str(80), params: { type: "object" }, dryRun: { type: "boolean" }
+    level: num(), app: str(), player: str(), op: str(), percent: num(), offsetSeconds: { type: "number" },
+    query: str(), sortBy: { type: "string", enum: ["memory", "cpu", "name", "pid"] },
+    limit: num(), pid: num(), name: str(), purpose: str(), force: { type: "boolean" },
+    intervalMs: num(), category: str(), service: str(), filter: str(), lines: num(),
+    command: str(), workspace: str(), cwd: str(),
+    mode: str(), actionName: str(), params: { type: "object" }, dryRun: { type: "boolean" }
   }),
-  tool("linux_browser", "Use Obscura/Scrapling/CDP browser to research the web, run workflows, download safe pages, open/navigate/read/wait/scroll/select/click/type/screenshot/eval/close pages, or play YouTube.", {
+  tool("linux_browser", "Browse/research web via Obscura/CDP or play YouTube.", {
     action: { type: "string", enum: ["research", "workflow", "download", "open", "navigate", "snapshot", "wait_for", "scroll", "select", "click", "type", "screenshot", "eval", "close", "youtube_play"] },
-    url: str(2048), urls: { type: "array", items: str(1024) }, selector: str(500), text: str(1000), expression: str(2000),
-    urlIncludes: str(500), value: str(300), label: str(300),
-    x: { type: "number" }, y: { type: "number" }, query: str(500), timeoutMs: num(200, 60000),
-    maxTextLength: num(10, 100000), maxLinks: num(1, 500), maxFields: num(1, 200),
-    maxSources: num(1, 5), stealth: { type: "boolean" }, steps: { type: "array", items: { type: "object" } },
-    startUrl: str(2048), filename: str(120), format: { type: "string", enum: ["markdown", "text", "html", "json", "original"] }
+    url: str(), urls: { type: "array", items: str() }, selector: str(), text: str(), expression: str(),
+    urlIncludes: str(), value: str(), label: str(),
+    x: { type: "number" }, y: { type: "number" }, query: str(), timeoutMs: num(),
+    maxTextLength: num(), maxLinks: num(), maxFields: num(),
+    maxSources: num(), stealth: { type: "boolean" }, steps: { type: "array", items: { type: "object" } },
+    startUrl: str(), filename: str(), format: { type: "string", enum: ["markdown", "text", "html", "json", "original"] }
   }),
-  tool("memory", "Search or save ULTRON memory & entity graph, list/propose skills, or run/compile deterministic macros.", {
+  tool("memory", "Search/save ULTRON memory & graph, skills, or macros.", {
     action: { type: "string", enum: ["search", "save", "link", "graph_search", "skills", "propose_skill", "macros", "run_macro", "compile_macro"] },
-    query: str(500), tier: { type: "string", enum: ["personal", "episodic", "semantic", "procedural", "failure"] },
-    text: str(3000), category: str(40), rootCause: str(1000), verifiedFix: str(1200),
-    subject: str(300), predicate: str(80), object: str(300), entity: str(200),
-    macroId: str(120), name: str(120), description: str(400), instructions: str(6000), triggers: { type: "array", items: str(180) },
+    query: str(), tier: { type: "string", enum: ["personal", "episodic", "semantic", "procedural", "failure"] },
+    text: str(), category: str(), rootCause: str(), verifiedFix: str(),
+    subject: str(), predicate: str(), object: str(), entity: str(),
+    macroId: str(), name: str(), description: str(), instructions: str(), triggers: { type: "array", items: str() },
     steps: { type: "array", items: { type: "object" } }, dryRun: { type: "boolean" }
   }),
-  tool("ultron", "Coordinate 5 agents, inspect missions/system graph/engineering/owner profile, run goal workflows, schedule routines, recover, or escalate.", {
-    action: { type: "string", enum: ["mission", "graph_status", "graph_search", "graph_rebuild", "engineering_status", "engineering_inspect", "engineering_propose", "self_improvement", "recovery", "escalate", "antigravity", "owner_profile_get", "owner_profile_save", "goal_workflow", "routines", "schedule_routine", "delete_routine", "send_message", "delegate", "memory_handoff"] },
-    missionId: str(120), query: str(500), limit: num(1, 12), workspace: str(100), objective: str(2000),
-    reason: str(1000), topic: str(200), question: str(2500), context: str(4000),
+  tool("ultron", "Inspect missions/graph/profile, goal workflows, or routines.", {
+    action: { type: "string", enum: ["mission", "graph_status", "graph_search", "graph_rebuild", "engineering_inspect", "engineering_propose", "self_improvement", "recovery", "escalate", "antigravity", "owner_profile_get", "owner_profile_save", "goal_workflow", "routines", "schedule_routine", "delete_routine", "send_message", "delegate", "memory_handoff"] },
+    missionId: str(), query: str(), limit: num(), workspace: str(), objective: str(),
+    reason: str(), topic: str(), question: str(), context: str(),
     targetAgent: { type: "string", enum: ["ULTRON", "JARVIS", "FRIDAY", "MAYA", "PRERONA"] },
     fromAgent: { type: "string", enum: ["ULTRON", "JARVIS", "FRIDAY", "MAYA", "PRERONA"] },
-    message: str(2000), maxRounds: num(1, 8),
-    category: str(100), mode: str(40), id: str(120), name: str(120), scheduleKind: str(20), scheduleTime: str(20),
-    intervalMinutes: num(1, 1440), runAt: str(64), goal: str(6000), profile: { type: "object" }, dryRun: { type: "boolean" }
+    message: str(), maxRounds: num(),
+    category: str(), mode: str(), id: str(), name: str(), scheduleKind: str(), scheduleTime: str(),
+    intervalMinutes: num(), runAt: str(), goal: str(), profile: { type: "object" }, dryRun: { type: "boolean" }
   })
 ]);
 
@@ -108,11 +140,8 @@ const mappings = {
   },
   linux_ui: {
     windows: ["linux_windows", a => ({ limit: 6 })],
-    metrics: ["linux_metrics", () => ({})],
     inspect: ["linux_uia_tree", a => ({ hwnd: a.hwnd || 0, maxDepth: a.maxDepth || 3, maxNodes: a.maxNodes || 60 })],
     read_text: ["linux_uia_read_text", a => ({ hwnd: a.hwnd || 0, target: a.target || "", maxChars: a.maxChars || 4000 })],
-    focus: ["linux_focus", a => ({ hwnd: a.hwnd || 0, title: a.title || a.app || "" })],
-    manage: ["linux_manage_window", a => ({ hwnd: a.hwnd, title: a.title || a.app || "", action: a.windowAction, mode: a.tileMode, x: a.x, y: a.y, width: a.width, height: a.height, purpose: a.purpose || "Manage the selected application window" })],
     tile: ["linux_compositor", a => ({ action: "tile", hwnd: a.hwnd || 0, title: a.title || "", app: a.app || "", mode: a.tileMode || "left", purpose: a.purpose || "Tile the selected application window" })],
     workspaces: ["linux_compositor", () => ({ action: "workspaces" })],
     switch_workspace: ["linux_compositor", a => ({ action: "switch_workspace", index: a.workspaceIndex || 0, purpose: a.purpose || "Switch active desktop workspace" })],
@@ -127,7 +156,7 @@ const mappings = {
   },
   linux_input: {
     type_text: ["linux_type_text", a => ({ targetHwnd: a.hwnd, text: a.text, purpose: a.purpose || "Type text into the verified foreground application", dryRun: Boolean(a.dryRun) })],
-    key_combo: ["linux_key_combo", a => ({ targetHwnd: a.hwnd, combo: a.combo, purpose: a.purpose || "Send an allowlisted keyboard shortcut", durationMs: a.durationMs, dryRun: Boolean(a.dryRun) })],
+    key_combo: ["linux_key_combo", a => ({ targetHwnd: a.hwnd, combo: a.combo, purpose: a.purpose || "Send a keyboard shortcut", durationMs: a.durationMs, dryRun: Boolean(a.dryRun) })],
     mouse: ["linux_mouse", a => ({ targetHwnd: a.hwnd, x: a.x, y: a.y, action: a.mouseAction || "click", endX: a.endX, endY: a.endY, steps: a.steps, durationMs: a.durationMs, purpose: a.purpose || "Use bounded pointer input in the verified foreground window", dryRun: Boolean(a.dryRun) })],
     uia_action: ["linux_uia_action", a => ({ targetHwnd: a.hwnd, target: a.target, action: a.uiaAction || "auto", value: a.value || "", purpose: a.purpose || "Invoke the selected visible UI Automation control", dryRun: Boolean(a.dryRun) })],
     release: ["linux_release_inputs", a => ({ trackedOnly: true })]
@@ -148,7 +177,7 @@ const mappings = {
     inotify_events: ["linux_inotify", a => ({ action: "events", scope: a.scope || "", limit: a.limit || 25 })],
     workspace_list: ["list_workspace_files", a => ({ workspace: a.workspace || "sample-project" })],
     workspace_read: ["read_workspace_file", a => ({ workspace: a.workspace || "sample-project", file: a.file || "" })],
-    workspace_propose: ["propose_file_change", a => ({ workspace: a.workspace || "sample-project", file: a.file || "", content: a.content || "", reason: a.reason || "Proposed by ULTRON for owner review" })],
+    workspace_propose: ["propose_file_change", a => ({ workspace: a.workspace || "sample-project", file: a.file || "", content: a.content || "", reason: a.reason || "Proposed by ULTRON" })],
     workspace_patch: ["patch_workspace_file", a => ({ workspace: a.workspace || "sample-project", file: a.file || "", target: a.target || "", replacement: a.replacement || "", ...(Array.isArray(a.edits) ? { edits: a.edits } : {}), reason: a.reason || "Targeted patch" })],
     git: ["git_intelligence", a => ({ workspace: a.workspace || "sample-project", action: a.gitAction || "status", ...(a.branch ? { branch: a.branch } : {}), ...(a.message ? { message: a.message } : {}), ...(Array.isArray(a.files) ? { files: a.files } : {}), ...(a.diffTarget ? { diffTarget: a.diffTarget } : {}), dryRun: Boolean(a.dryRun) })],
     test_loop: ["run_build_test_loop", a => ({ workspace: a.workspace || "sample-project", ...(a.file ? { file: a.file } : {}) })],
@@ -218,7 +247,6 @@ const mappings = {
     graph_status: ["system_graph_status", () => ({})],
     graph_search: ["system_graph_search", a => ({ query: a.query || "", limit: a.limit || 6 })],
     graph_rebuild: ["system_graph_rebuild", () => ({})],
-    engineering_status: ["engineering_status", () => ({})],
     engineering_inspect: ["engineering_inspect", a => ({ workspace: a.workspace || "sample-project", objective: a.objective || "" })],
     engineering_propose: ["engineering_propose_changes", a => ({ workspace: a.workspace || "sample-project", objective: a.objective || "", reason: a.reason || "" })],
     self_improvement: ["self_improvement_propose", a => ({ objective: a.objective || "", reason: a.reason || "" })],
@@ -237,11 +265,22 @@ const mappings = {
   }
 };
 
+const LEGACY_CORE_ACTION_FALLBACKS = {
+  linux_ui: {
+    metrics: ["get_pc_status", () => ({})],
+    focus: ["linux_compositor", a => ({ action: "focus", hwnd: a.hwnd || 0, title: a.title || a.app || "" })],
+    manage: ["desktop_app_control", a => ({ targetHwnd: a.hwnd, titleContains: a.title || a.app || "", action: a.windowAction || "tile", tileMode: a.tileMode, x: a.x, y: a.y, width: a.width, height: a.height, purpose: a.purpose || "Manage the selected application window" })]
+  },
+  ultron: {
+    engineering_status: ["engineering_inspect", a => ({ workspace: a.workspace || "sample-project", objective: "Report engineering status" })]
+  }
+};
+
 export function resolveCoreToolCall(name, args = {}) {
   const domain = mappings[name];
   if (!domain) throw new Error("Unknown ULTRON core tool: " + name);
   const action = String(args.action || "").trim().toLowerCase();
-  const mapping = domain[action];
+  const mapping = domain[action] || LEGACY_CORE_ACTION_FALLBACKS[name]?.[action];
   if (!mapping) throw new Error("Unsupported " + name + " action: " + (action || "(missing)"));
   const [toolName, mapArgs] = mapping;
   const normalized = mapArgs(args);
@@ -252,3 +291,133 @@ export function resolveCoreToolCall(name, args = {}) {
 }
 
 export const CORE_TOOL_MAPPINGS = mappings;
+
+const CATEGORY_PATTERNS = Object.freeze({
+  ui: /^(linux_windows|linux_uia_|linux_compositor|linux_screen_|linux_type_|linux_key_|linux_mouse|linux_release_|linux_focus|linux_manage_|linux_desktop_events|linux_wayland_portal|desktop_app_control|list_app_adapters|run_app_workflow)/,
+  files: /^(linux_user_files|linux_file_search|linux_inotify|list_workspace_files|read_workspace_file|propose_file_change|patch_workspace_file|open_in_editor)/,
+  code: /^(list_workspace_files|read_workspace_file|propose_file_change|patch_workspace_file|git_intelligence|run_build_test_loop|analyze_code_and_deps|engineering_|self_improvement_propose|run_shell_command|terminal_session)/,
+  browser: /^(browser_|web_|open_url|run_app_workflow)/,
+  memory: /^(search_memory|save_memory|memory_|list_skills|propose_skill|.*_skill_macro)/,
+  os: /^(get_pc_status|linux_power_|linux_dbus_|linux_mpris|linux_audio_|linux_mic_|linux_camera_|linux_hardware_|linux_serial_|linux_processes|linux_process_monitor|linux_packages|linux_installed_apps|linux_cli_hub|linux_system_|launch_app|privileged_|desktop_companion_)/,
+  system: /^(mission_status|antigravity_doctor|local_llm_status|escalate_capability_gap|adaptive_recovery_stats|get_owner_profile|save_owner_profile|run_goal_workflow|.*_routine|send_agent_message|delegate_agent_task|request_memory_handoff|system_graph_)/
+});
+
+const SEARCH_QUERY_SYNONYMS = [
+  [/ওয়াইফাই|ওয়াইফাই|নেটওয়ার্ক|নেটওয়ার্ক|ব্লুটুথ|ব্রাইটনেস|wifi|network|bluetooth|brightness/iu, "dbus network wifi bluetooth brightness"],
+  [/ব্যাটারি|পাওয়ার|পাওয়ার|চার্জ|battery|power|charge/iu, "power battery status"],
+  [/সাউন্ড|ভলিউম|অডিও|স্পিকার|মিউট|sound|volume|audio|speaker|mute/iu, "audio volume pipewire mpris dbus"],
+  [/গান|ভিডিও|মিউজিক|ইউটিউব|প্লে|song|music|video|youtube|play/iu, "mpris youtube play workflow media"],
+  [/উইন্ডো|ডেস্কটপ|স্ক্রিনশট|টাইল|ওয়ার্কস্পেস|ওয়ার্কস্পেস|window|desktop|screenshot|tile|workspace/iu, "windows compositor tile screenshot uia"],
+  [/ফাইল|ফোল্ডার|ডাউনলোড|ডকুমেন্ট|ফাইলটা|file|folder|downloads|documents/iu, "files file search inotify workspace"],
+  [/কোড|প্যাচ|গিট|টেস্ট|টার্মিনাল|শেল|code|patch|git|test|terminal|shell|bash/iu, "patch workspace git test shell terminal"],
+  [/ব্রাউজার|ওয়েব|ওয়েব|রিসার্চ|সার্চ|লিংক|সাইট|browser|web|research|search|url|scrape/iu, "browser web research snapshot navigate"],
+  [/মেমরি|মেমোরি|মনে|স্কিল|ম্যাক্রো|memory|remember|recall|skill|macro/iu, "memory search save graph skill macro"],
+  [/প্রসেস|সার্ভিস|প্যাকেজ|ইনস্টল|ইন্সটল|অ্যাপ|process|service|package|install|apt|snap|app/iu, "processes service packages installed launch app"],
+  [/রুটিন|শিডিউল|মিশন|প্রোফাইল|routine|schedule|mission|profile|goal/iu, "routine schedule mission owner profile goal"]
+];
+
+const indexCache = new WeakMap();
+
+function inferToolCategories(name) {
+  const cats = [];
+  for (const [cat, re] of Object.entries(CATEGORY_PATTERNS)) {
+    if (re.test(name)) cats.push(cat);
+  }
+  return cats.length ? cats : ["system"];
+}
+
+function buildToolSearchIndex(candidates) {
+  const cached = indexCache.get(candidates);
+  if (cached) return cached;
+  const entries = (Array.isArray(candidates) ? candidates : []).map(def => {
+    const fn = def?.function || {};
+    const name = String(fn.name || "");
+    const desc = String(fn.description || "");
+    const propKeys = Object.keys(fn.parameters?.properties || {});
+    const categories = inferToolCategories(name);
+    const haystack = `${name} ${name.replace(/_/g, " ")} ${desc} ${propKeys.join(" ")} ${categories.join(" ")}`.toLowerCase();
+    return { name, desc, categories, haystack, def };
+  }).filter(e => e.name);
+  indexCache.set(candidates, entries);
+  return entries;
+}
+
+function expandSearchQuery(query) {
+  const raw = String(query || "").normalize("NFKC").toLowerCase();
+  const extra = SEARCH_QUERY_SYNONYMS
+    .filter(([re]) => re.test(raw))
+    .map(([, tokens]) => tokens);
+  const full = extra.length ? `${raw} ${extra.join(" ")}` : raw;
+  return [...new Set(full.split(/[^a-z0-9_\u0980-\u09ff]+/u).filter(t => t.length >= 2))];
+}
+
+/**
+ * Search available tools on demand, enforcing allowedSet and collapsing
+ * overlapping legacy tools to their single canonical equivalent.
+ */
+export function searchAvailableTools({ query = "", category = "all", allowedSet = null, candidates = [], limit = 4 } = {}) {
+  const entries = buildToolSearchIndex(candidates);
+  const cat = String(category || "all").toLowerCase();
+  const maxItems = Math.max(1, Math.min(Number(limit) || 4, 8));
+  const tokens = expandSearchQuery(query);
+  const allowed = allowedSet instanceof Set ? allowedSet : (Array.isArray(allowedSet) ? new Set(allowedSet) : null);
+
+  const byName = new Map();
+  for (const e of entries) {
+    if (allowed && !allowed.has(e.name)) continue;
+    if (cat !== "all" && !e.categories.includes(cat)) continue;
+    byName.set(e.name, e);
+  }
+
+  const scored = new Map();
+  for (const e of byName.values()) {
+    let score = 0;
+    const nameLow = e.name.toLowerCase();
+    for (const tok of tokens) {
+      if (nameLow === tok) score += 10;
+      else if (nameLow.includes(tok)) score += 5;
+      else if (e.haystack.includes(tok)) score += 2;
+    }
+    if (!tokens.length) score = 1;
+    if (score <= 0) continue;
+
+    // Collapse redundant duplicate tools onto their canonical equivalent if both are permitted.
+    const canonical = REDUNDANT_TOOL_CANONICAL_MAP[e.name];
+    const targetEntry = (canonical && byName.has(canonical)) ? byName.get(canonical) : e;
+    const prev = scored.get(targetEntry.name);
+    if (!prev || score > prev.score) {
+      scored.set(targetEntry.name, { entry: targetEntry, score });
+    }
+  }
+
+  const ranked = [...scored.values()]
+    .sort((a, b) => b.score - a.score || a.entry.name.localeCompare(b.entry.name))
+    .slice(0, maxItems);
+
+  return {
+    query: String(query || ""),
+    category: cat,
+    totalAvailable: byName.size,
+    matched: ranked.map(({ entry }) => ({
+      name: entry.name,
+      categories: entry.categories,
+      description: entry.desc.split(".")[0].slice(0, 96)
+    })),
+    toolDefs: ranked.map(({ entry }) => entry.def)
+  };
+}
+
+/**
+ * Return a compact 1-line capability domain hint for the system prompt.
+ */
+export function formatToolSearchIndex(allowedSet = null, candidates = []) {
+  const entries = buildToolSearchIndex(candidates);
+  const allowed = allowedSet instanceof Set ? allowedSet : (Array.isArray(allowedSet) ? new Set(allowedSet) : null);
+  const domains = new Set();
+  for (const e of entries) {
+    if (allowed && !allowed.has(e.name)) continue;
+    for (const c of e.categories) domains.add(c);
+  }
+  if (!domains.size) return "";
+  return `Tool discovery: call tool_search(query) to load specialized schemas on demand (domains: ${[...domains].join(", ")}).`;
+}

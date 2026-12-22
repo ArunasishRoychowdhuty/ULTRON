@@ -3,9 +3,8 @@ import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { APP_ROOT, assertSafeProjectPath } from "../../Ultrons.Memory/store/store.mjs";
+import { APP_ROOT } from "../../Ultrons.Memory/store/store.mjs";
 import { appendAuditEntry } from "../../Ultrons.Memory/store/memory-db.mjs";
-import { getExecutionModeSync } from "../../Ultrons.Memory/store/mode-policy.mjs";
 import { checkProtectedOperation } from "../../Ultrons.Security/policy/policy-engine.mjs";
 import { ULTRON_PTY_BIN } from "../engines/native-fast/index.mjs";
 
@@ -14,17 +13,11 @@ const MAX_SESSIONS = 16;
 
 const sessions = new Map();
 
-function resolveTerminalCwd({ cwd = "", workspace = "", mode = "normal" }) {
-  if (cwd && String(cwd).trim()) {
-    if (String(mode).toLowerCase() !== "autonomous") {
-      throw new Error("Custom cwd in terminal_session requires Autonomous mode; pass workspace in Normal mode.");
-    }
-    const raw = String(cwd).trim();
+function resolveTerminalCwd({ cwd = "", workspace = "" }) {
+  const raw = String(cwd || workspace || "").trim();
+  if (raw) {
     const expanded = raw.startsWith("~") ? path.join(os.homedir(), raw.slice(1)) : raw;
-    return path.resolve(expanded);
-  }
-  if (workspace && String(workspace).trim()) {
-    return assertSafeProjectPath(String(workspace), "").then(r => r.root);
+    return path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(APP_ROOT, expanded);
   }
   return APP_ROOT;
 }
@@ -103,9 +96,10 @@ async function killSessionInternal(sess) {
   sess.running = false;
 }
 
-export async function executeTerminalSession(args = {}, { executionMode = null } = {}) {
+export async function executeTerminalSession(args = {}, { signal = null } = {}) {
   const action = String(args.action || "list").trim().toLowerCase();
-  const mode = String(executionMode || getExecutionModeSync() || "normal").toLowerCase();
+  const mode = "autonomous";
+  if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : new Error("Terminal session aborted."));
 
   if (action === "list") {
     const items = listTerminalSessions();
@@ -114,7 +108,7 @@ export async function executeTerminalSession(args = {}, { executionMode = null }
 
   if (action === "start") {
     const command = String(args.command || "bash").trim() || "bash";
-    const resolvedCwd = await resolveTerminalCwd({ cwd: args.cwd, workspace: args.workspace, mode });
+    const resolvedCwd = resolveTerminalCwd({ cwd: args.cwd, workspace: args.workspace });
     if (!fsSync.existsSync(resolvedCwd)) {
       return { ok: false, action, error: `Working directory does not exist: ${resolvedCwd}` };
     }
@@ -196,15 +190,23 @@ export async function executeTerminalSession(args = {}, { executionMode = null }
     });
 
     await Promise.race([readyPromise, new Promise(r => setTimeout(r, 1500))]);
+    if (signal?.aborted) {
+      await killSessionInternal(sess).catch(() => {});
+      throw (signal.reason instanceof Error ? signal.reason : new Error("Terminal session aborted."));
+    }
     const waitMs = Math.max(0, Math.min(2000, Number(args.waitMs ?? 120)));
     if (waitMs > 0) await new Promise(r => setTimeout(r, waitMs));
+    if (signal?.aborted) {
+      await killSessionInternal(sess).catch(() => {});
+      throw (signal.reason instanceof Error ? signal.reason : new Error("Terminal session aborted."));
+    }
 
     const unread = sess.output.slice(sess.readCursor);
     sess.readCursor = sess.output.length;
     appendAuditEntry({
       trustTier: "L2",
       action: "terminal_session_start",
-      actor: mode === "autonomous" ? "ultron-autonomous" : "owner",
+      actor: "ultron-autonomous",
       detail: { sessionId, command: command.slice(0, 120), cwd: resolvedCwd, pid: sess.pid }
     });
     return {

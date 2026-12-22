@@ -25,7 +25,7 @@ Startup permission যাচাই:
 .\Ultrons.Runtime/scripts\verify-admin-startup.ps1
 ```
 
-ULTRON-এর আলাদা `ULTRONPrivilegedBroker` LocalSystem service-এর জন্য Native Broker binary build করে একবার Admin PowerShell থেকে `Ultrons.Runtime/scripts\install-privileged-broker.ps1` চালাতে হবে। Broker-এর কাজ সীমাবদ্ধ ও allowlisted; পরিবর্তনকারী privileged operation-এ owner confirmation লাগবে। UAC বন্ধ করা হয় না।
+ULTRON-এর আলাদা `ULTRONPrivilegedBroker` LocalSystem service-এর জন্য Native Broker binary build করে একবার Admin PowerShell থেকে `Ultrons.Runtime/scripts\install-privileged-broker.ps1` চালাতে হবে। Broker-এর কাজ সীমাবদ্ধ ও allowlisted; v3 permanent Autonomous Mode-এ পরিবর্তনকারী privileged operation approval token ছাড়াই চলে, শুধু Emergency Kill-Switch ও Catastrophic Destructive Guard প্রযোজ্য। UAC বন্ধ করা হয় না।
 
 ## ২. Model configure করো
 

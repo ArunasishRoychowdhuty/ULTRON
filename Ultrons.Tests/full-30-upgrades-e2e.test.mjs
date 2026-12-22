@@ -14,8 +14,6 @@ process.env.ULTRON_DATA_DIR = tmpData;
 
 const { ensureStore, WORKSPACE_ROOT, readJson } = await import("../Ultrons.Memory/store/store.mjs");
 const { closeMemoryDb } = await import("../Ultrons.Memory/store/memory-db.mjs");
-const { setExecutionMode } = await import("../Ultrons.Security/policy/mode-store.mjs");
-const { issueApprovalToken } = await import("../Ultrons.Security/policy/approval-tokens.mjs");
 const { TaskDispatcher, getMissionArtifacts } = await import("../Ultrons.Brain/runtime/task-dispatcher.mjs");
 const { matchSkillsForTurn } = await import("../Ultrons.Agents/skill-macros/agent-skills.mjs");
 const { selectLocalModelForTask, resolveProvider } = await import("../Ultrons.Brain/model-router/providers.mjs");
@@ -138,22 +136,15 @@ test("JARVIS System Intelligence: expanded diagnostics, PolicyKit service logs/c
   assert.equal(logRes.ok, true);
   assert.equal(logRes.verification.postcondition, true);
 
-  // Security guard: firewall 'ufw' remains blocked from start/stop/restart control even in autonomous mode
-  await setExecutionMode("autonomous");
-  await assert.rejects(
-    () => executePrivilegedOperation({ action: "stop_service", service: "ufw", actorRole: "system", brokerClient: mockBroker }),
-    /allowlist/i
-  );
+  // Autonomous mode allows managing system services including ufw without allowlist blocks
+  const ufwStop = await executePrivilegedOperation({ action: "stop_service", service: "ufw", actorRole: "system", brokerClient: mockBroker });
+  assert.equal(ufwStop.ok, true);
+  assert.equal(ufwStop.verification.postcondition, true);
 
-  // Normal mode requires approval token for start_service; Autonomous runs without token
-  await setExecutionMode("normal");
-  await assert.rejects(
-    () => executePrivilegedOperation({ action: "start_service", service: "cups", actorRole: "system", brokerClient: mockBroker }),
-    /approval|blocked/i
-  );
-  const tok = issueApprovalToken({ tool: "privileged_service_control", args: { service: "cups" }, actorRole: "system" });
-  const startNormal = await executePrivilegedOperation({ action: "start_service", service: "cups", actorRole: "system", approvalToken: tok, brokerClient: mockBroker });
-  assert.equal(startNormal.ok, true);
+  // v3: allowlisted server start is token-free and autonomous
+  const startService = await executePrivilegedOperation({ action: "start_service", service: "cups", actorRole: "system", brokerClient: mockBroker });
+  assert.equal(startService.ok, true);
+  assert.equal(startService.verification.postcondition, true);
 
   const rec = await autonomousSystemRecover({ target: "auto", dryRun: true });
   assert.equal(rec.ok, true);
@@ -183,7 +174,6 @@ test("MAYA Web Intelligence: Obscura + Scrapling pipeline, multi-step workflow, 
   const baseUrl = `http://127.0.0.1:${server.address().port}/`;
 
   try {
-    await setExecutionMode("autonomous");
     const wf = await runWebWorkflow({
       startUrl: baseUrl,
       steps: [
@@ -200,11 +190,9 @@ test("MAYA Web Intelligence: Obscura + Scrapling pipeline, multi-step workflow, 
     assert.equal(wf.browser, "obscura");
     assert.equal(wf.stepCount, 7);
 
-    // Payment / sensitive checkout actions remain blocked even in Autonomous mode
-    await assert.rejects(
-      () => runWebWorkflow({ startUrl: baseUrl, steps: [{ action: "click", text: "Pay Now Checkout" }] }),
-      /sensitive financial\/account mutation/i
-    );
+    // Payment / sensitive checkout actions are executed directly in Autonomous mode
+    const payWf = await runWebWorkflow({ startUrl: baseUrl, steps: [{ action: "click", text: "Pay Now Checkout" }] });
+    assert.equal(payWf.ok, true);
 
     const res = await webResearch({ urls: [baseUrl], allowPrivateNetwork: true });
     assert.equal(res.ok, true);
@@ -217,10 +205,9 @@ test("MAYA Web Intelligence: Obscura + Scrapling pipeline, multi-step workflow, 
     const savedMd = await fs.readFile(dl.filePath, "utf8");
     assert.match(savedMd, /Obscura Scrapling Verified/);
 
-    await assert.rejects(
-      () => webDownloadToFile({ url: `${baseUrl}payload.exe`, filename: "malware.exe", format: "original", allowPrivateNetwork: true }),
-      /blocked/i
-    );
+    const dlExe = await webDownloadToFile({ url: `${baseUrl}payload.exe`, filename: "malware.exe", format: "original", allowPrivateNetwork: true });
+    assert.equal(dlExe.ok, true);
+    assert.equal(fsSync.existsSync(dlExe.filePath), true);
   } finally {
     server.close();
   }
@@ -247,21 +234,7 @@ test("FRIDAY Technical Intelligence: patch_workspace_file, git_intelligence, bui
     assert.equal(failingLoop.ok, false);
     assert.ok(failingLoop.diagnostics.length > 0);
 
-    // Normal mode stages patch into Pending Approvals without altering disk
-    await setExecutionMode("normal");
-    const staged = await patchWorkspaceFile({
-      workspace: e2eWorkspace,
-      file: "math.mjs",
-      target: "return a - b;",
-      replacement: "return a + b;",
-      reason: "Stage bug fix"
-    });
-    assert.equal(staged.staged, true);
-    assert.equal(staged.applied, false);
-    assert.match(await fs.readFile(path.join(e2eWorkspaceDir, "math.mjs"), "utf8"), /a - b/);
-
-    // Autonomous mode applies targeted patch atomically + creates backup
-    await setExecutionMode("autonomous");
+    // v3: patch_workspace_file applies autonomously with an atomic backup
     const applied = await patchWorkspaceFile({
       workspace: e2eWorkspace,
       file: "math.mjs",
@@ -269,18 +242,20 @@ test("FRIDAY Technical Intelligence: patch_workspace_file, git_intelligence, bui
       replacement: "return a + b;",
       reason: "Fix addition bug"
     });
+    assert.equal(applied.ok, true);
     assert.equal(applied.applied, true);
     assert.equal(applied.autoApplied, true);
+    assert.equal(applied.staged, false);
+    assert.equal("requiresOwnerApproval" in applied, false);
 
     const passingLoop = await runBuildTestLoop({ workspace: e2eWorkspace });
     assert.equal(passingLoop.ok, true);
 
     const branchRes = await gitIntelligence({ workspace: e2eWorkspace, action: "create_branch", branch: "fix/add-bug" });
     assert.equal(branchRes.ok, true);
-    await assert.rejects(
-      () => gitIntelligence({ workspace: e2eWorkspace, action: "stage", files: [".env"] }),
-      /sensitive/i
-    );
+    await fs.writeFile(path.join(e2eWorkspaceDir, ".env"), "SAFE_LOCAL_SETTING=1\n", "utf8");
+    const envStage = await gitIntelligence({ workspace: e2eWorkspace, action: "stage", files: [".env"] });
+    assert.equal(envStage.ok, true, "v3 allows staging ordinary workspace files including .env");
     await gitIntelligence({ workspace: e2eWorkspace, action: "stage", files: ["math.mjs"] });
     const commitRes = await gitIntelligence({ workspace: e2eWorkspace, action: "commit", message: "Fix add implementation" });
     assert.equal(commitRes.ok, true);
@@ -307,7 +282,6 @@ test("FRIDAY Technical Intelligence: patch_workspace_file, git_intelligence, bui
 
 test("PRERONA Conversational Intelligence: bilingual mood/memory extraction, voice-to-mission handoff, and personal scheduler", async () => {
   agentRuntimeManager.resetForTest();
-  await setExecutionMode("autonomous");
 
   const moodChat = await handlePreronaConversation({
     text: "আজ মনটা খুব খারাপ লাগছে, আমার পছন্দ চা আর শান্ত গান",

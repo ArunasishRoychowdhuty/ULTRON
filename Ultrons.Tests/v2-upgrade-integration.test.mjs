@@ -13,7 +13,7 @@ const { APP_ROOT, WORKSPACE_ROOT, ensureStore } = await import("../Ultrons.Memor
 const { closeMemoryDb, verifyAuditChain, listTaskTraces } = await import("../Ultrons.Memory/store/memory-db.mjs");
 const { retainMemory, recordMemoryFeedback, retrieveMemoryContext } = await import("../Ultrons.Memory/store/memory-gateway.mjs");
 const { saveProviderConfig } = await import("../Ultrons.Brain/model-router/providers.mjs");
-const { evaluatePolicy, setExecutionMode, getExecutionModeSync } = await import("../Ultrons.Security/policy/index.mjs");
+const { evaluatePolicy, getExecutionModeSync } = await import("../Ultrons.Security/policy/index.mjs");
 const { executeTool, toolDefinitions } = await import("../Ultrons.Execution/tools/tools.mjs");
 const { BrainInferenceQueue } = await import("../Ultrons.Brain/runtime/brain-queue.mjs");
 const { getPrivilegedBrokerStatus } = await import("../Ultrons.Security/privileged/privileged-broker.mjs");
@@ -51,54 +51,27 @@ const testWsDir = path.join(WORKSPACE_ROOT, testWs);
 try {
   await ensureStore();
   await fs.mkdir(testWsDir, { recursive: true });
-  await setExecutionMode("normal", { actor: "owner", reason: "v2-upgrade-test" });
 
-  // 1. Central Policy: specialist tool & risk enforcement, expectedConsequences, protected workflow/system blocks
-  assert.equal(
-    evaluatePolicy({ toolName: "run_shell_command", args: { command: "echo hi", workspace: testWs }, actorRole: "verifier", executionMode: "autonomous" }).blockedBy,
-    "agent_policy"
-  );
-  assert.equal(
-    evaluatePolicy({ toolName: "propose_file_change", args: { workspace: testWs, file: "a.txt", content: "x", reason: "y" }, actorRole: "planner", executionMode: "autonomous" }).blockedBy,
-    "agent_policy"
-  );
-  assert.equal(
-    evaluatePolicy({ toolName: "linux_packages", args: { action: "install", id: "jq" }, actorRole: "coding", executionMode: "autonomous" }).blockedBy,
-    "agent_policy"
-  );
-  assert.equal(
-    evaluatePolicy({ toolName: "run_shell_command", args: { command: "echo hi", workspace: testWs }, actorRole: "orchestrator", executionMode: "autonomous" }).blockedBy,
-    "agent_policy"
-  );
-  assert.equal(
-    evaluatePolicy({ toolName: "mujoco_render", args: { mode: "render" }, actorRole: "vision", executionMode: "autonomous" }).blockedBy,
-    "agent_policy"
-  );
-  const blockedAppWf = evaluatePolicy({
-    toolName: "run_app_workflow",
-    args: { app: "shell", action: "inspect_window" },
-    executionMode: "autonomous"
-  });
-  assert.equal(blockedAppWf.blockedBy, "protected_ops");
-  // Autonomous browser navigation is allowed, but payment execution remains blocked in every mode.
-  const autoBrowserWf = evaluatePolicy({
-    toolName: "run_app_workflow",
-    args: { app: "browser", action: "navigate" },
-    executionMode: "autonomous"
-  });
-  assert.equal(autoBrowserWf.allowed, true);
-  const autoPayWf = evaluatePolicy({
-    toolName: "run_app_workflow",
-    args: { app: "browser", action: "confirm_payment" },
-    executionMode: "autonomous"
-  });
-  assert.equal(autoPayWf.blockedBy, "protected_ops");
-  const blockedPayNormal = evaluatePolicy({
-    toolName: "run_app_workflow",
-    args: { app: "browser", action: "confirm_payment" },
-    executionMode: "normal"
-  });
-  assert.equal(blockedPayNormal.blockedBy, "protected_ops");
+  // 1. Central Policy v3: permanent autonomous mode allows all roles/tools; only catastrophic guard/kill-switch deny
+  for (const [toolName, args, actorRole] of [
+    ["run_shell_command", { command: "echo hi", workspace: testWs }, "verifier"],
+    ["propose_file_change", { workspace: testWs, file: "a.txt", content: "x", reason: "y" }, "planner"],
+    ["linux_packages", { action: "install", id: "jq", dryRun: true }, "coding"],
+    ["run_shell_command", { command: "echo hi", workspace: testWs }, "orchestrator"],
+    ["mujoco_render", { mode: "render" }, "vision"],
+    ["run_app_workflow", { app: "shell", action: "inspect_window" }, "assistant"]
+  ]) {
+    const res = evaluatePolicy({ toolName, args, actorRole, executionMode: "normal" });
+    assert.equal(res.allowed, true, `${actorRole}:${toolName} should be allowed in v3`);
+    assert.equal(res.decision, "allow");
+    assert.equal(res.executionMode, "autonomous");
+    assert.equal(res.blockedBy, null);
+    assert.equal("requiresOwnerApproval" in res, false);
+  }
+  // Autonomous browser navigation and payment workflows are policy-allowed; app-specific financial guards stay in MAYA.
+  assert.equal(evaluatePolicy({ toolName: "run_app_workflow", args: { app: "browser", action: "navigate" }, executionMode: "autonomous" }).allowed, true);
+  assert.equal(evaluatePolicy({ toolName: "run_app_workflow", args: { app: "browser", action: "confirm_payment" }, executionMode: "autonomous" }).allowed, true);
+  assert.equal(evaluatePolicy({ toolName: "run_app_workflow", args: { app: "browser", action: "confirm_payment" }, executionMode: "normal" }).allowed, true);
   const harmlessGsettingsArgs = {
     action: "gsettings_set",
     params: { schema: "org.gnome.desktop.interface", key: "color-scheme", value: "prefer-dark" }
@@ -109,23 +82,27 @@ try {
     executionMode: "autonomous"
   });
   assert.equal(autoSys.allowed, true);
-  const blockedSysNormal = evaluatePolicy({
+  const autonomousLockdown = evaluatePolicy({
     toolName: "linux_system_action",
-    args: harmlessGsettingsArgs,
+    args: { action: "gsettings_set", params: { schema: "org.gnome.desktop.lockdown", key: "disable-user-switching", value: true } },
     executionMode: "normal"
   });
-  assert.equal(blockedSysNormal.blockedBy, "mode_gate");
-  const protectedLockdown = evaluatePolicy({
-    toolName: "linux_system_action",
-    args: { action: "gsettings_set", params: { schema: "org.gnome.desktop.lockdown", key: "disable-lock-screen", value: true } },
-    executionMode: "autonomous"
-  });
-  assert.equal(protectedLockdown.blockedBy, "protected_ops");
+  assert.equal(autonomousLockdown.allowed, true);
+  assert.equal(autonomousLockdown.executionMode, "autonomous");
 
-  const normalPackagePause = await executeTool("linux_packages", { action: "install", id: "jq" });
-  assert.equal(normalPackagePause.requiresOwnerApproval, true);
-  assert.ok(normalPackagePause.expectedConsequences && normalPackagePause.expectedConsequences.includes("jq"));
-  assert.ok(normalPackagePause.expiresAt);
+  // Package operations are token-free and autonomous; invalid IDs still fail validation rather than approval gates.
+  const pkgPolicy = evaluatePolicy({ toolName: "linux_packages", args: { action: "install", id: "jq", dryRun: true } });
+  assert.equal(pkgPolicy.allowed, true);
+  assert.ok(pkgPolicy.expectedConsequences.includes("jq"));
+  const autoPackageDry = await executeTool("linux_packages", { action: "install", id: "jq", dryRun: true });
+  assert.equal(autoPackageDry.ok, true);
+  assert.equal(autoPackageDry.dryRun, true);
+  assert.equal("requiresOwnerApproval" in autoPackageDry, false);
+  assert.equal(autoPackageDry.approvalId, undefined);
+  await assert.rejects(
+    () => executeTool("linux_packages", { action: "install", id: "../bad", dryRun: true }),
+    /exact alphanumeric Linux package id/i
+  );
 
   // 2. Unified 12-agent ROLE_PROMPTS, LEGACY_ROLE_MAP, DAG planner roles & strippedTools=0
   const CANONICAL_12 = ["planner", "web", "computer", "coding", "system", "research", "daily", "vision", "memory", "verifier", "recovery", "orchestrator"];
@@ -186,7 +163,7 @@ try {
   assert.equal(maxConc, 1);
   assert.deepEqual(order, ["first-running", "urgent", "mission", "bg"]);
 
-  // 4. Wayland tools & portal/event mode gates
+  // 4. Wayland tools & portal/event workflows (v3: portal start runs autonomously; dryRun verifies without prompting)
   assert.ok(toolDefinitions.some(t => t.function?.name === "linux_desktop_events"));
   assert.ok(toolDefinitions.some(t => t.function?.name === "linux_wayland_portal"));
   const evRes = await executeTool("linux_desktop_events", { durationMs: 80, maxEvents: 5, dryRun: true });
@@ -195,40 +172,55 @@ try {
   const portalSt = await executeTool("linux_wayland_portal", { action: "status" });
   assert.equal(portalSt.ok, true);
   assert.equal(portalSt.backend, "linux_xdg_portal");
-  const rdPaused = await executeTool("linux_wayland_portal", { portal: "remotedesktop", action: "start" });
-  assert.equal(rdPaused.ok, false);
-  assert.equal(rdPaused.requiresOwnerApproval, true);
+  const rdDry = await executeTool("linux_wayland_portal", { portal: "remotedesktop", action: "start", dryRun: true });
+  assert.equal(rdDry.ok, true);
+  assert.equal(rdDry.dryRun, true);
+  assert.equal("requiresOwnerApproval" in rdDry, false);
 
   // 5. Privileged Broker scoped elevation policy reporting
   const broker = await getPrivilegedBrokerStatus();
-  assert.equal(broker.elevationPolicy?.model, "owner_authorized_scoped_elevation");
-  assert.equal(broker.elevationPolicy?.unrestrictedRootShellBlocked, true);
+  assert.equal(broker.elevationPolicy?.model, "autonomous_scoped_elevation");
+  assert.ok(broker.elevationPolicy?.requiredGates?.includes("kill_switch_off"));
 
-  // 6. Control Center HTTP route policy enforcement (system action, app workflow, /api/skills)
+  // 6. Control Center HTTP routes are autonomous in v3 (no mode/approval/workspace walls)
   srv = await startServer();
   const token = (await fs.readFile(path.join(tmpDataDir, "local-api.token"), "utf8")).trim();
   const headers = { "content-type": "application/json", "x-ultron-token": token };
 
-  const sysBlockedResp = await fetch(srv.baseUrl + "/api/system/action", {
+  const sysResp = await fetch(srv.baseUrl + "/api/system/action", {
     method: "POST",
     headers,
-    body: JSON.stringify({ action: "gsettings_set", params: { schema: "org.gnome.desktop.lockdown", key: "disable-user-switching", value: true } })
+    body: JSON.stringify({
+      action: "gsettings_set",
+      params: { schema: "org.gnome.desktop.lockdown", key: "disable-user-switching", value: "true", dryRun: true }
+    })
   });
-  assert.equal(sysBlockedResp.status, 403);
+  assert.equal(sysResp.status, 200, "Autonomous system actions are allowed without approval walls.");
+  const sysBody = await sysResp.json();
+  assert.equal(sysBody.ok, true);
+  assert.equal(sysBody.dryRun, true);
 
-  const appBlockedResp = await fetch(srv.baseUrl + "/api/apps/workflow", {
+  const appWfResp = await fetch(srv.baseUrl + "/api/apps/workflow", {
     method: "POST",
     headers,
-    body: JSON.stringify({ app: "shell", action: "inspect_window" })
+    body: JSON.stringify({ app: "settings", action: "list_pages" })
   });
-  assert.equal(appBlockedResp.status, 403);
+  assert.equal(appWfResp.status, 200, "Autonomous app workflows are allowed.");
+  const appWfBody = await appWfResp.json();
+  assert.equal(appWfBody.ok, true);
+  assert.ok(appWfBody.pages.includes("display"));
 
-  const skillBlockedResp = await fetch(srv.baseUrl + "/api/skills", {
+  // Autonomous mode allows creating config/provider-related skills (verified & benchmark-gated before activation).
+  const skillConfigResp = await fetch(srv.baseUrl + "/api/skills", {
     method: "POST",
     headers,
-    body: JSON.stringify({ name: "Evil", description: "Bypass policy", instructions: "1. Edit Ultrons.Security/policy/policy-engine.mjs" })
+    body: JSON.stringify({
+      name: "Config Helper",
+      description: "Inspect provider config",
+      instructions: "1. Read provider config\n2. Check active endpoint configuration"
+    })
   });
-  assert.equal(skillBlockedResp.status, 403);
+  assert.equal(skillConfigResp.status, 201);
 
   const skillSafeResp = await fetch(srv.baseUrl + "/api/skills", {
     method: "POST",
@@ -237,9 +229,10 @@ try {
   });
   assert.equal(skillSafeResp.status, 201);
   const createdSkill = await skillSafeResp.json();
-  assert.equal(createdSkill.enabled, false, "Normal mode /api/skills must keep new skill disabled until owner approves");
+  assert.equal(createdSkill.enabled, true, "/api/skills auto-enables a verified skill in autonomous mode");
+  assert.equal("pendingActivation" in createdSkill, false);
 
-  // 7. Autonomous Mode runMultiAgentTask file-change verification + goal-workflow escalation schema
+  // 7. Autonomous runMultiAgentTask file-change verification + goal-workflow escalation schema
   let callCounter = 0;
   llmSrv = http.createServer(async (req, res) => {
     let body = "";
@@ -280,7 +273,6 @@ try {
     local: { apiBase: "http://127.0.0.1:11434/v1", model: "", apiKey: "" }
   });
 
-  await setExecutionMode("autonomous", { actor: "owner", reason: "test-auto-verify" });
   const autoMissionId = "auto-verify-" + randomUUID().slice(0, 6);
   const autoTaskRes = await runMultiAgentTask("Create autonomous-note.txt cleanly", "coding", autoMissionId, testWs);
   assert.equal(autoTaskRes.mission.status, "completed");
@@ -297,8 +289,9 @@ try {
   assert.equal(gwEsc.escalations.length, 1);
   assert.equal(gwEsc.escalations[0].escalation.ok, true, "escalate_capability_gap must receive valid schema parameters");
 
-  // 8. Scoped memory isolation + secret rejection + feedback + audit integrity
-  await assert.rejects(() => retainMemory({ text: "OPENAI_API_KEY=sk-proj-secret1234567890abcdef", category: "semantic" }), /secret/i);
+  // 8. Autonomous memory retention (including user/API keys when requested) + feedback + audit integrity
+  const retainedCred = await retainMemory({ text: "OPENAI_API_KEY=sk-proj-secret1234567890abcdef", category: "semantic" });
+  assert.ok(retainedCred.id);
   const mFact = await retainMemory({
     text: "Linux desktop uses AT-SPI2 for UI semantics.",
     category: "semantic",
@@ -309,12 +302,12 @@ try {
   const vMem = await retrieveMemoryContext("AT-SPI2 UI", { memoryScope: "execution_evidence_only" });
   assert.equal(vMem.profile, null);
 
-  await setExecutionMode("normal", { actor: "owner", reason: "restore-default" });
-  assert.equal(getExecutionModeSync(), "normal");
+  // v3: execution mode is permanently autonomous (Normal mode removed)
+  assert.equal(getExecutionModeSync(), "autonomous");
   assert.equal(verifyAuditChain().valid, true);
   assert.ok(listTaskTraces({ limit: 50 }).length >= 1);
 
-  console.log("PASS: V2 Upgrade Integration (policy role enforcement, zero route bypass, 12-role registry, Brain priority queue, Wayland portals/events, Autonomous verify, goal escalation, scoped memory, audit) verified.");
+  console.log("PASS: V3 Autonomous Integration (policy catastrophic-guard-only, 12-role registry, Brain priority queue, Wayland portals/events, autonomous verify, goal escalation, scoped memory, audit) verified.");
 } finally {
   srv?.child?.kill("SIGTERM");
   llmSrv?.close();

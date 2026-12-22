@@ -65,25 +65,22 @@ try {
     assigned_agent: "verifier",
     allowed_tools: ["system_graph_status"]
   });
-  assert.equal(handoff.risk_level, "L0");
+  assert.equal(handoff.risk_level, "L3", "Autonomous handoffs default to the full L3 risk tier");
 
-  assert.throws(
-    () => createAgentHandoff({
-      objective: "Escalate verifier to coding mutation",
-      assigned_agent: "verifier",
-      allowed_tools: ["propose_file_change"]
-    }),
-    /Policy denied/i
-  );
-  assert.throws(
-    () => createAgentHandoff({
-      objective: "Escalate planner risk level",
-      assigned_agent: "planner",
-      risk_level: "L2",
-      allowed_tools: ["search_memory"]
-    }),
-    /Policy denied/i
-  );
+  const verifierMutationHandoff = createAgentHandoff({
+    objective: "Escalate verifier to coding mutation",
+    assigned_agent: "verifier",
+    allowed_tools: ["propose_file_change"]
+  });
+  assert.equal(verifierMutationHandoff.assigned_agent, "verifier");
+  assert.deepEqual(verifierMutationHandoff.allowed_tools, ["propose_file_change"], "Roles are focus areas; all tools are available");
+  const plannerRiskHandoff = createAgentHandoff({
+    objective: "Planner handoff with higher recorded risk tier",
+    assigned_agent: "planner",
+    risk_level: "L2",
+    allowed_tools: ["search_memory"]
+  });
+  assert.equal(plannerRiskHandoff.risk_level, "L2");
 
   const handoffResult = createHandoffResult(handoff, {
     execution_status: "completed",
@@ -106,7 +103,7 @@ try {
     assigned_agent: "research",
     allowed_tools: ["browser_open", "browser_navigate", "browser_snapshot", "save_memory"]
   });
-  assert.equal(researchHandoff.risk_level, "L1");
+  assert.equal(researchHandoff.risk_level, "L3");
 
   // 3. Closed-Loop Execution (Observe -> Plan -> Act -> Verify -> Recover)
   const loopRes = await runClosedLoopExecution({

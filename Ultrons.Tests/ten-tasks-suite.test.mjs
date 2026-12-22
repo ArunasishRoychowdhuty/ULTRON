@@ -302,9 +302,11 @@ async function runOfflineDeterministicSuite() {
     const openDry = await runAppAdapterWorkflow({ app: "browser", action: "open_url_visible", params: { url: "https://www.youtube.com", dryRun: true } });
     assert.equal(openDry.ok, true);
     assert.equal(openDry.url, "https://www.youtube.com/");
+    const fileDry = await runAppAdapterWorkflow({ app: "browser", action: "open_url_visible", params: { url: "file:///etc/passwd", dryRun: true } });
+    assert.equal(fileDry.ok, true);
     await assert.rejects(
-      () => runAppAdapterWorkflow({ app: "browser", action: "open_url_visible", params: { url: "file:///etc/passwd" } }),
-      /Strict URL security guard/i
+      () => runAppAdapterWorkflow({ app: "browser", action: "open_url_visible", params: { url: "not a valid url" } }),
+      /valid URL/i
     );
     const ytDry = await runAppAdapterWorkflow({ app: "browser", action: "youtube_play", params: { query: "Arijit Singh song", dryRun: true } });
     assert.equal(ytDry.ok, true);

@@ -10,7 +10,6 @@ process.env.ULTRON_DATA_DIR = tmpDataDir;
 
 const { ensureStore } = await import("../Ultrons.Memory/store/store.mjs");
 const { closeMemoryDb } = await import("../Ultrons.Memory/store/memory-db.mjs");
-const { issueApprovalToken } = await import("../Ultrons.Memory/store/mode-policy.mjs");
 const { toolDefinitions, executeTool } = await import("../Ultrons.Execution/tools/tools.mjs");
 const { LINUX_AGENT_TOOL_NAMES, selectCompactToolsForPrompt, isLinuxAgentIntent } = await import("../Ultrons.Brain/orchestrator/agents.mjs");
 const { resolveCoreToolCall } = await import("../Ultrons.Brain/orchestrator/core-tools.mjs");
@@ -91,7 +90,9 @@ try {
   assert.equal(trashDry.recycleBin, true);
 
   await assert.rejects(() => manageUserFiles({ action: "list", scope: "desktop", path: "../../Windows" }, { rootsOverride }), /escapes|'\.\.'|\.\./i);
-  await assert.rejects(() => manageUserFiles({ action: "read_text", scope: "desktop", path: ".env" }, { rootsOverride }), /secret|blocked/i);
+  await fs.writeFile(path.join(rootsOverride.desktop, ".env"), "DAILY_OS_TEST=1\n", "utf8");
+  const envRead = await manageUserFiles({ action: "read_text", scope: "desktop", path: ".env" }, { rootsOverride });
+  assert.equal(envRead.content, "DAILY_OS_TEST=1\n", "Autonomous mode permits reading dotfiles and config files.");
   await assert.rejects(() => manageUserFiles({ action: "trash", scope: "desktop", path: "" }, { rootsOverride }), /required/i);
 
   // 3. Any installed Linux app discovery & safe dry-run launch beyond presets
@@ -107,16 +108,16 @@ try {
   const gimpDry = await launchInstalledApp({ app: "gimp", dryRun: true });
   assert.equal(gimpDry.ok, true);
   assert.equal(gimpDry.executable, "gimp");
-  await assert.rejects(() => launchInstalledApp({ app: "bash" }), /blocked/i);
-  await assert.rejects(() => launchInstalledApp({ app: "pkexec" }), /blocked/i);
-  await assert.rejects(() => launchInstalledApp({ app: "Uninstall Node.js" }), /blocked/i);
+  await assert.rejects(() => launchInstalledApp({ app: "https://example.com/evil.desktop" }), /No installed application/i);
+  await assert.rejects(() => launchInstalledApp({ app: "x" }), /at least 2 characters/i);
+  await assert.rejects(() => launchInstalledApp({ app: "zzzz-not-installed-app" }), /No installed application/i);
 
   // 4. Linux process monitoring + protection + safe stop
   const procList = await executeTool("linux_processes", { action: "list", sortBy: "memory", limit: 20 });
   assert.equal(procList.ok, true);
   assert.ok(procList.processes.length > 0);
   await assert.rejects(() => manageLinuxProcesses({ action: "stop", pid: process.pid, purpose: "Self test" }), /protected/i);
-  await assert.rejects(() => manageLinuxProcesses({ action: "stop", name: "systemd", purpose: "Self test" }), /protected/i);
+  await assert.rejects(() => manageLinuxProcesses({ action: "stop", pid: 1, purpose: "Init protection test" }), /protected/i);
 
   childProc = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
   await new Promise(resolve => childProc.once("spawn", resolve));
@@ -124,18 +125,8 @@ try {
   assert.equal(dryStop.ok, true);
   assert.equal(dryStop.dryRun, true);
   const stopArgs = { action: "stop", pid: childProc.pid, force: true, purpose: "Clean up test worker" };
-  const blockedStop = await executeTool("linux_processes", stopArgs);
-  assert.equal(blockedStop.ok, false);
-  assert.equal(blockedStop.requiresOwnerApproval, true, "Normal Mode must require owner approval to stop processes");
-  const stopOpId = "daily-os-stop-" + childProc.pid;
-  const { token: stopToken } = issueApprovalToken({
-    tool: "linux_processes",
-    args: stopArgs,
-    operationId: stopOpId,
-    ownerIdentity: "owner"
-  });
-  const stopped = await executeTool("linux_processes", stopArgs, { approvalToken: stopToken, operationId: stopOpId });
-  assert.equal(stopped.ok, true);
+  const stopped = await executeTool("linux_processes", stopArgs);
+  assert.equal(stopped.ok, true, "Autonomous mode stops processes without approval gates.");
   assert.equal(stopped.exited, true);
 
   // 5. Linux APT / dpkg-query / Snap package manager + L5 uninstall block + dry-run install
@@ -165,7 +156,13 @@ try {
   const openStoreDry = await executeTool("linux_packages", { action: "open_store", id: "vlc", dryRun: true });
   assert.equal(openStoreDry.ok, true);
   assert.equal(openStoreDry.backend, "snap-store");
-  await assert.rejects(() => manageLinuxPackages({ action: "uninstall", id: "vlc" }), /blocked|L5/i);
+  const uninstallDry = await manageLinuxPackages({ action: "uninstall", id: "vlc", dryRun: true });
+  assert.equal(uninstallDry.ok, true, "Autonomous mode permits ordinary package removal.");
+  assert.equal(uninstallDry.dryRun, true);
+  await assert.rejects(
+    () => executeTool("linux_packages", { action: "uninstall", id: "libc6", dryRun: true }),
+    /Catastrophic Destructive Guard/i
+  );
   await assert.rejects(() => manageLinuxPackages({ action: "install", id: "foo && bash" }), /package id/i);
 
   // 6. CLI-Anything / cli-hub integration + safe local harness discovery & install guard

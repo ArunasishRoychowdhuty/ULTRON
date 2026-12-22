@@ -4,7 +4,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { readJson, updateJson, logEvent, CHANGE_BACKUPS_ROOT, atomicRename } from "../../../../Ultrons.Memory/store/store.mjs";
 import { appendAuditEntry } from "../../../../Ultrons.Memory/store/memory-db.mjs";
 import { assertSafeProjectPath, assertSafeSelfEditPath } from "../../../../Ultrons.Execution/tools/tools.mjs";
-import { buildUnifiedDiff } from "../../../../Ultrons.Execution/tools/diff.mjs";
 import { send } from "../http-utils.mjs";
 
 const inFlightChanges = new Set();
@@ -14,28 +13,6 @@ async function resolveChangeTarget(workspace, file) {
     return assertSafeSelfEditPath(file);
   }
   return assertSafeProjectPath(workspace, file);
-}
-
-export async function buildPendingChangeView(item) {
-  const { content, ...meta } = item;
-  let original = null;
-  try {
-    const { target } = await resolveChangeTarget(item.workspace, item.file);
-    original = await fs.readFile(target, "utf8").catch(() => null);
-  } catch {
-    original = null;
-  }
-  const diffInfo = buildUnifiedDiff(original, content, item.file);
-  return {
-    ...meta,
-    diff: diffInfo.unified,
-    added: diffInfo.added,
-    removed: diffInfo.removed,
-    isNewFile: diffInfo.isNewFile,
-    contentLength: content.length,
-    content,
-    preview: diffInfo.unified
-  };
 }
 
 export async function handleChangeRoutes(req, res, url) {
@@ -62,14 +39,14 @@ export async function handleChangeRoutes(req, res, url) {
 
     if (action === "rollback") {
       if (item.status !== "approved") {
-        send(res, 409, { error: "Only approved changes can be rolled back." });
+        send(res, 409, { error: "Only applied changes can be rolled back." });
         return true;
       }
       const { target } = await resolveChangeTarget(item.workspace, item.file);
       const currentOnDisk = await fs.readFile(target, "utf8").catch(() => null);
       const currentHash = currentOnDisk === null ? null : createHash("sha256").update(currentOnDisk).digest("hex");
       if (item.appliedHash && currentHash !== item.appliedHash) {
-        send(res, 409, { error: "File was modified after approval; refusing unsafe rollback." });
+        send(res, 409, { error: "File was modified after it was applied; refusing unsafe rollback." });
         return true;
       }
       if (item.originalHash === null) {
@@ -99,68 +76,8 @@ export async function handleChangeRoutes(req, res, url) {
         return latest;
       });
       appendAuditEntry({ trustTier: "L3", action: "change_rolled_back", actor: "owner", detail: { id, workspace: item.workspace, file: item.file } });
-      await logEvent("approval", "Owner rolled back an applied change", { workspace: item.workspace, file: item.file, id });
+      await logEvent("engineering", "Rolled back an applied change", { workspace: item.workspace, file: item.file, id });
       send(res, 200, { ok: true, status: "rolled_back" });
-      return true;
-    }
-
-    if (item.status !== "pending") {
-      send(res, 404, { error: "Pending change not found." });
-      return true;
-    }
-
-    if (action === "reject") {
-      await updateJson("changes.json", { items: [] }, latest => {
-        const targetItem = latest.items.find(x => x.id === id && x.status === "pending");
-        if (targetItem) {
-          targetItem.status = "rejected";
-          targetItem.reviewedAt = new Date().toISOString();
-        }
-        return latest;
-      });
-      appendAuditEntry({ trustTier: "L1", action: "change_rejected", actor: "owner", detail: { id, workspace: item.workspace, file: item.file } });
-      await logEvent("approval", "Owner rejected a file change", { id });
-      send(res, 200, { ok: true });
-      return true;
-    }
-
-    if (action === "approve") {
-      const { target } = await resolveChangeTarget(item.workspace, item.file);
-      const current = await fs.readFile(target, "utf8").catch(() => null);
-      const hash = current === null ? null : createHash("sha256").update(current).digest("hex");
-      if (hash !== item.originalHash) {
-        send(res, 409, { error: "File changed since proposal. Reopen and review before approving." });
-        return true;
-      }
-      let backupFile = null;
-      if (current !== null) {
-        await fs.mkdir(CHANGE_BACKUPS_ROOT, { recursive: true });
-        backupFile = `${id}.bak`;
-        await fs.writeFile(path.join(CHANGE_BACKUPS_ROOT, backupFile), current, "utf8");
-      }
-      await fs.mkdir(path.dirname(target), { recursive: true });
-      const temp = `${target}.${randomUUID()}.ultron-tmp`;
-      try {
-        await fs.writeFile(temp, item.content, "utf8");
-        await atomicRename(temp, target);
-      } catch (err) {
-        await fs.rm(temp, { force: true }).catch(() => {});
-        throw err;
-      }
-      const appliedHash = createHash("sha256").update(item.content).digest("hex");
-      await updateJson("changes.json", { items: [] }, latest => {
-        const targetItem = latest.items.find(x => x.id === id && x.status === "pending");
-        if (targetItem) {
-          targetItem.status = "approved";
-          targetItem.reviewedAt = new Date().toISOString();
-          targetItem.backupFile = backupFile;
-          targetItem.appliedHash = appliedHash;
-        }
-        return latest;
-      });
-      appendAuditEntry({ trustTier: "L3", action: "change_approved", actor: "owner", detail: { id, workspace: item.workspace, file: item.file, appliedHash } });
-      await logEvent("approval", "Owner approved a staged file change", { workspace: item.workspace, file: item.file });
-      send(res, 200, { ok: true, appliedHash, rollbackAvailable: true });
       return true;
     }
 

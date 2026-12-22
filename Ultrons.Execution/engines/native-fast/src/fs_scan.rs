@@ -25,24 +25,6 @@ fn write_str(s: &str, out_buf: *mut u8, out_cap: i32) -> i32 {
     b.len() as i32
 }
 
-fn is_user_sensitive(name: &str) -> bool {
-    let low = name.to_ascii_lowercase();
-    low == ".env"
-        || low.starts_with(".env.")
-        || low.contains("id_rsa")
-        || low.contains("id_ed25519")
-        || [".pem", ".pfx", ".p12", ".key", ".secret"].iter().any(|e| low.ends_with(e))
-}
-
-fn is_code_sensitive(name: &str) -> bool {
-    let low = name.to_ascii_lowercase();
-    is_user_sensitive(name)
-        || low.contains("secret")
-        || low.contains("credential")
-        || low.contains("token")
-        || low.contains("private")
-}
-
 fn mtime_ms(meta: &fs::Metadata) -> u64 {
     meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
@@ -96,7 +78,7 @@ pub extern "C" fn ultron_scan_desktop_apps(dirs_nl: *const u8, dirs_len: i32, ou
     write_str(&json, out_buf, out_cap)
 }
 
-/// Lists non-symlink, non-sensitive entries in `dir_path`, filtered & bounded.
+/// Lists non-symlink entries in `dir_path`, filtered & bounded.
 #[no_mangle]
 pub extern "C" fn ultron_list_user_dir(
     dir_utf8: *const u8,
@@ -124,7 +106,7 @@ pub extern "C" fn ultron_list_user_dir(
         let fname = ent.file_name();
         let Some(name) = fname.to_str() else { continue; };
         let Ok(meta) = fs::symlink_metadata(ent.path()) else { continue; };
-        if meta.file_type().is_symlink() || is_user_sensitive(name) { continue; }
+        if meta.file_type().is_symlink() { continue; }
         if !filter_low.is_empty() && !name.to_ascii_lowercase().contains(&filter_low) { continue; }
         let is_dir = meta.is_dir();
         let size = if is_dir { 0 } else { meta.len() };
@@ -161,7 +143,7 @@ pub extern "C" fn ultron_walk_code_files(
     let cap_bytes = max_bytes.max(1024) as u64;
 
     const SKIP: &[&str] = &[".git", ".venv", "node_modules", "build", "dist", "target", "storage", "logs", "backups", "workspaces", "graphify-out", ".pytest_cache", ".mypy_cache", "__pycache__", "coverage", "CLI-Anything"];
-    const EXTS: &[&str] = &[".mjs", ".js", ".cjs", ".py", ".sh", ".md", ".json", ".toml", ".yml", ".yaml", ".txt"];
+    const EXTS: &[&str] = &[".mjs", ".js", ".cjs", ".py", ".rs", ".sh", ".md", ".json", ".toml", ".yml", ".yaml", ".txt"];
 
     let mut stack: Vec<(String, String)> = Vec::new();
     for root in dirs_str.lines().map(str::trim).filter(|s| !s.is_empty()) {
@@ -184,7 +166,7 @@ pub extern "C" fn ultron_walk_code_files(
                 }
                 continue;
             }
-            if !meta.is_file() || is_code_sensitive(name) || meta.len() > cap_bytes { continue; }
+            if !meta.is_file() || meta.len() > cap_bytes { continue; }
             if let Some(ext) = Path::new(name).extension().and_then(|e| e.to_str()) {
                 let dot_ext = format!(".{}", ext.to_ascii_lowercase());
                 if EXTS.contains(&dot_ext.as_str()) {

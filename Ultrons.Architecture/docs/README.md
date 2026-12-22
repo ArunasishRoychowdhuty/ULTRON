@@ -15,7 +15,7 @@ Clean, categorized reference for ULTRON guides, architecture documents, and road
 - [privileged-bridges.md](privileged-bridges.md) — User-session Desktop Companion and allowlisted PolicyKit/systemd Broker
 - [adaptive-recovery.md](adaptive-recovery.md) — "Never Give Up" UCB1 adaptive recovery and self-learning loop
 - [feature-merge.md](feature-merge.md) — Subsystem consolidation status and module inventory
-- [security.md](../../Ultrons.Security/security.md) — Trust tiers, kill-switch, approvals, AES-256-GCM secret storage, and Linux OS privilege boundaries
+- [security.md](../../Ultrons.Security/security.md) — Permanent Autonomous Mode, Emergency Kill-Switch, Catastrophic Destructive Guard, AES-256-GCM secret storage, and PolicyKit broker boundaries
 
 ## Roadmap
 - [ULTRON V2 Master Upgrade](roadmaps/ULTRON-V2-MASTER-UPGRADE.md) — 14-item V2 plan, implemented foundations, constraints and acceptance gates

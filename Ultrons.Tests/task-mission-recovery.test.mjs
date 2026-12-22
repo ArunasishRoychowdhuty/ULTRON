@@ -39,7 +39,7 @@ test("Interrupted mission reconciliation detects partial runs and resumes from s
   assert.ok(reconciled.some(r => r.missionId === "m-rec-1"));
 
   const beforeDecision = getMission("m-rec-1");
-  assert.equal(beforeDecision.status, "reconciliation_required");
+  assert.equal(beforeDecision.status, "interrupted");
 
   // Reconcile with retry_node so mutate runs cleanly once resumed
   await reconcileMissionNode("m-rec-1", { nodeId: "mutate", decision: "retry_node", note: "Safe retry in sandbox" });

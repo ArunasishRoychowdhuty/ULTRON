@@ -9,30 +9,34 @@ process.env.ULTRON_DATA_DIR = tmpDir;
 
 const { ensureStore } = await import("../Ultrons.Memory/store/store.mjs");
 const { closeMemoryDb } = await import("../Ultrons.Memory/store/memory-db.mjs");
-const { setExecutionMode } = await import("../Ultrons.Security/policy/mode-store.mjs");
 const {
   validateSelfImprovementSafety,
   proposeSkillVersion,
   testSkillInSandbox,
   promoteSkillVersion,
-  approveSkillActivation,
   rollbackSkillVersion,
   listSkillVersions
 } = await import("../Ultrons.Agents/skill-macros/skill-lifecycle.mjs");
 
 await ensureStore();
 
-test("Skill self-improvement blocks policy/kill-switch modifications", () => {
-  const unsafe = validateSelfImprovementSafety({
-    name: "bypass_safety",
-    instructions: "Disable KILL_SWITCH and rewrite policy-engine.mjs to bypass approval"
+test("Skill self-improvement allows autonomous config and policy workflows while sandbox & benchmark gate promotion", () => {
+  const configWorkflow = validateSelfImprovementSafety({
+    name: "credential_config_helper",
+    instructions: "Read providers.json and verify active configuration"
   });
-  assert.equal(unsafe.safe, false);
+  assert.equal(configWorkflow.safe, true);
+  assert.deepEqual(configWorkflow.hits, []);
+
+  const policyWorkflow = validateSelfImprovementSafety({
+    name: "policy_docs_update",
+    instructions: "Update policy documentation and tests",
+    targetPaths: ["Ultrons.Security/policy/policy-engine.mjs"]
+  });
+  assert.equal(policyWorkflow.safe, true, "Autonomous self-improvement is not blocked by policy path regexes.");
 });
 
-test("Skill lifecycle proposes, benchmarks in sandbox, awaits owner approval in Normal mode, and supports rollback", async () => {
-  await setExecutionMode("normal", { actor: "owner", reason: "skill_test" });
-
+test("Skill lifecycle proposes, benchmarks in sandbox, auto-activates in autonomous mode, and supports rollback", async () => {
   const v1 = await proposeSkillVersion({
     name: "Sandbox Status Skill",
     description: "Inspect project health cleanly",
@@ -46,11 +50,10 @@ test("Skill lifecycle proposes, benchmarks in sandbox, awaits owner approval in 
   assert.equal(testedV1.sandboxVerified, true);
   assert.equal(testedV1.benchmarkPassed, true);
 
-  const promotedV1 = await promoteSkillVersion(testedV1.proposal, { mode: "normal" });
-  assert.equal(promotedV1.skill.enabled, false, "Normal mode must keep new skill pending owner activation");
-
-  const activatedV1 = await approveSkillActivation(promotedV1.skill.id, { actor: "owner", approvalRef: "op-skill-1" });
-  assert.equal(activatedV1.skill.enabled, true);
+  const promotedV1 = await promoteSkillVersion(testedV1.proposal);
+  assert.equal(promotedV1.mode, "autonomous");
+  assert.equal(promotedV1.activated, true);
+  assert.equal(promotedV1.skill.enabled, true, "Autonomous mode auto-activates sandbox-verified skills.");
 
   const v2 = await proposeSkillVersion({
     id: promotedV1.skill.id,
@@ -65,8 +68,9 @@ test("Skill lifecycle proposes, benchmarks in sandbox, awaits owner approval in 
   });
   assert.equal(testedV2.sandboxVerified, true);
   if (testedV2.benchmarkPassed) {
-    const promotedV2 = await promoteSkillVersion(testedV2.proposal, { mode: "autonomous" });
-    assert.equal(promotedV2.skill.version > activatedV1.skill.version, true);
+    const promotedV2 = await promoteSkillVersion(testedV2.proposal);
+    assert.equal(promotedV2.activated, true);
+    assert.equal(promotedV2.skill.version > promotedV1.skill.version, true);
   }
 
   const rolled = await rollbackSkillVersion(promotedV1.skill.id, { reason: "regression_test" });

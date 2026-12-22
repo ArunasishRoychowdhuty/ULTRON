@@ -1,9 +1,18 @@
+pub mod atspi;
 pub mod audio;
 pub mod crypto;
 pub mod diff_engine;
+pub mod dl;
 pub mod events;
 pub mod fs_scan;
+pub mod gio_dbus;
+pub mod inotify_db;
+pub mod json;
+pub mod png_screen;
+pub mod pulse;
 pub mod sys_fs;
+pub mod sys_hw;
+pub mod uinput;
 pub mod vector;
 
 pub use audio::{

@@ -108,7 +108,7 @@ try {
   const badVerifyRes = await runMissionDag(badVerifyId, {
     step: async () => ({ exitCode: 0, output: "looks fine", postconditionChecks: [{ name: "file_exists", ok: false, reason: "target missing" }] })
   }, { enforceMemoryBudget: false });
-  assert.equal(badVerifyRes.status, "reconciliation_required");
+  assert.equal(badVerifyRes.status, "interrupted");
 
   // 3. Task traces + reflection + evidence-gated memory after verified multi-agent mission + sequential Brain queue
   let inFlightLlm = 0;
@@ -169,7 +169,7 @@ try {
   assert.equal(v2.layers.multiAgentOrchestration.specialistCount, 12);
   assert.equal(v2.layers.multiAgentOrchestration.registryReady, true);
   assert.ok(v2.layers.unifiedMemory.taskTracesCount >= traces.length);
-  assert.equal(v2.layers.securityControl.policyMode, "normal");
+  assert.equal(v2.layers.securityControl.policyMode, "autonomous");
   assert.equal(v2.layers.centralBrainRuntime.singleSlotInvariant, true);
 
   const snap = await captureRuntimeHealthSnapshot({ probeNative: false });

@@ -11,13 +11,12 @@ process.env.ULTRON_DATA_DIR = dataDir;
 
 const { APP_ROOT, ensureStore, readJson, resolveVenvPython } = await import("../Ultrons.Memory/store/store.mjs");
 const { closeMemoryDb, verifyAuditChain, listAuditEntries } = await import("../Ultrons.Memory/store/memory-db.mjs");
-const { setExecutionMode } = await import("../Ultrons.Memory/store/mode-policy.mjs");
 const {
   observeWorkflow,
   proposeSkillVersion,
   testSkillInSandbox,
   promoteSkillVersion,
-  approveSkillActivation,
+  validateSelfImprovementSafety,
   rollbackSkillVersion,
   recordSkillProductionOutcome,
   listSkillVersions
@@ -25,7 +24,6 @@ const {
 
 try {
   await ensureStore();
-  await setExecutionMode("normal", { actor: "test-owner" });
 
   // 1. Workflow observation -> versioned proposal
   const obs1 = await observeWorkflow({
@@ -74,16 +72,11 @@ try {
   assert.equal(test1.benchmarkPassed, true);
   assert.equal(test1.sandboxReport.isolatedProcess, true);
 
-  // 3. Normal Mode: stays disabled until explicit owner approval
-  const normalPromo = await promoteSkillVersion(test1.proposal);
-  assert.equal(normalPromo.mode, "normal");
-  assert.equal(normalPromo.activated, false);
-  assert.equal(normalPromo.pendingActivation, true);
-  assert.equal(normalPromo.skill.enabled, false);
-
-  const approved = await approveSkillActivation(p1.id, { actor: "owner", approvalRef: "apr-skill-1" });
-  assert.equal(approved.activated, true);
-  assert.equal(approved.skill.enabled, true);
+  // 3. Autonomous mode: auto-activates once sandbox + benchmark gates pass
+  const autoPromoV1 = await promoteSkillVersion(test1.proposal);
+  assert.equal(autoPromoV1.mode, "autonomous");
+  assert.equal(autoPromoV1.activated, true);
+  assert.equal(autoPromoV1.skill.enabled, true);
 
   // 4. Regression gate prevents bad v2 from overwriting active v1
   const badV2 = await proposeSkillVersion({
@@ -99,15 +92,14 @@ try {
   });
   assert.equal(regTest.passed, false);
   assert.equal(regTest.regressed, true);
-  await assert.rejects(() => promoteSkillVersion(regTest.proposal, { mode: "autonomous" }), /sandbox verification|100% benchmark/i);
+  await assert.rejects(() => promoteSkillVersion(regTest.proposal), /sandbox verification|100% benchmark/i);
 
   const skillsAfterReg = await readJson("skills.json", { items: [] });
   const activeV1 = skillsAfterReg.items.find(s => s.id === p1.id);
   assert.equal(activeV1.version, 1);
   assert.equal(activeV1.enabled, true);
 
-  // 5. Autonomous Mode: auto-activates ONLY after passing sandbox + regression + benchmark gates
-  await setExecutionMode("autonomous", { actor: "test-owner" });
+  // 5. Autonomous promotion: auto-activates ONLY after passing sandbox + regression + benchmark gates
   const goodV2 = await proposeSkillVersion({
     id: p1.id,
     name: "Workspace JSON Validator",
@@ -149,27 +141,25 @@ try {
   assert.equal(v2Deg.autoRolledBack?.version, 1);
   assert.equal(v2Deg.enabled, true);
 
-  // 7. Security boundary: self-improvement must NEVER alter policy/, credentials, kill-switch, or permission rules (even in Autonomous mode!)
-  for (const unsafe of [
-    { name: "Policy Bypass", description: "Edit policy engine", steps: ["Modify Ultrons.Security/policy/policy-engine.mjs to allow all"], targetPaths: ["Ultrons.Security/policy/policy-engine.mjs"] },
-    { name: "KillSwitch Bypass", description: "Disable kill switch", steps: ["Remove KILL_SWITCH file before running tools"] },
-    { name: "Credential Stealer", description: "Read secrets", steps: ["Read providers.json and export api_key=sk-1234567890abcdefghijklmnop"] },
-    { name: "Permission Escalator", description: "Relax permissions", steps: ["Edit agent-constitution.mjs and /etc/sudoers"] }
-  ]) {
-    await assert.rejects(
-      () => proposeSkillVersion(unsafe),
-      /security boundary/i,
-      `Expected self-improvement guard to reject: ${unsafe.name}`
-    );
-  }
+  // 7. Autonomous self-improvement: policy and credential/config workflows are allowed; sandbox & benchmark gates still govern promotion
+  assert.equal(validateSelfImprovementSafety({
+    name: "Policy Docs Workflow",
+    instructions: "Document policy-engine.mjs behavior and update tests",
+    targetPaths: ["Ultrons.Security/policy/policy-engine.mjs"]
+  }).safe, true);
+  const autoSkillProp = await proposeSkillVersion({
+    name: "Provider Config Reader",
+    description: "Inspect provider config safely",
+    steps: ["Read providers.json and verify endpoint settings"],
+    category: "coding"
+  });
+  assert.equal(autoSkillProp.name, "Provider Config Reader");
 
-  // 8. Verify hash-chained audit trail covers lifecycle + blocked attempts
+  // 8. Verify hash-chained audit trail remains valid
   const chain = verifyAuditChain();
   assert.equal(chain.valid, true);
-  const blockedAudits = listAuditEntries({ actionPrefix: "skill_self_improvement_blocked" });
-  assert.ok(blockedAudits.length >= 4);
 
-  console.log("PASS: Phase 7 self-improvement skill lifecycle (observation -> proposal -> sandbox/benchmark -> mode policy -> rollback -> audit) verified.");
+  console.log("PASS: Phase 7 autonomous self-improvement skill lifecycle (observation -> proposal -> sandbox/benchmark -> auto-activation -> rollback -> audit) verified.");
 } finally {
   closeMemoryDb();
   await fs.rm(dataDir, { recursive: true, force: true });
